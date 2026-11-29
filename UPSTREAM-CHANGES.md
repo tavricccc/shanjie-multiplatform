@@ -1,5 +1,7 @@
 # 上游差異
 
+子模組與模型查詢改用原作者改名後的 `Nanako0129/BopoMola`。Discover 以新網址核對附件，僅倉庫改名且附件完全相同時沿用已發布配套的 ID。Windows 仍接受原作者舊網址及鏡像的既有收據。 [原作者 #155](https://github.com/Nanako0129/BopoMola/pull/155)
+
 一般右錨點漢字候選沿用上游預測列的 reading／start／key、變體排序及模糊讀音索引，數字鍵解成漢字音節後也保留原數字候選。選取、忘記與原有 mixed／數字 token／倚天分支仍各按既有跨度處理。Windows 操作範本繼續採自己的 caller 政策，沒有切換到上游 scheme1；被動預測首格補上 Tab 提示。
 
 上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。學習暫停在 TSF 讀前文之前判斷 Windows scope、原生密碼欄位與宿主名稱，並在 local／resident 核心清除舊前文及過期語意工作；不改使用者設定或學習檔格式。這是對應 Windows 邊界的移植，並非直接複製 macOS API 或 bundle ID。
@@ -26,7 +28,7 @@ Windows 外觀新增 `[appearance] font_family`，預設空白，沿用原本的
 
 加詞常駐輔助程式定期核對已放開的非 Ctrl 按鍵，避免漏收放開事件後永久將雙 Ctrl 判為組合鍵；Ctrl 的按放序列仍由手勢處理。有限日誌記錄手勢阻擋、狀態核對、取詞開始／逾時與設定 Shell 啟動失敗等階段，不記錄按鍵值、反白字詞或文件內容。此回復路徑已隔離回歸，尚不代表已確認使用者遇到的所有浮層失效都出於同一原因。
 
-使用 [善解](https://github.com/Nanako0129/shanjie)（原作者 Nanako0129）主線提交 `de7d69c5`（v0.9.1 之後 38 個提交）的核心與完整詞庫。詞庫新增「為啥」（ㄨㄟˋ ㄕㄚˊ）、「不足為外人道」（ㄅㄨˋ ㄗㄨˊ ㄨㄟˋ ㄨㄞˋ ㄖㄣˊ ㄉㄠˋ）及「部署」（ㄅㄨˋ ㄕㄨˇ）的讀音，並含口語變調與疊字陰平 `colloq` 讀音及教育部兩部辭典使用說明。沿用 v0.9.0 的完整模型配套，包括會意 `SJ-SR-10-31M`（格式 `SJTL0006`、`L=62`、`K=4` 與 `[SEP]` 邊界標記）及 `bigram`、`classes`、`kn`、`trigram` 和 `colloquial`。固定提交以 `UPSTREAM.json` 為準。模型清單與 Windows UI 同步支援 `SJTL0001`–`SJTL0006` 及 KN 配對雜湊解析。子模組初始化、模型清單與附件均優先官方，無法讀取才改用 [鏡像](https://github.com/tavricccc/shanjie-upstream-backup)；附件大小與 SHA-256 照常核對，既有收據的來源與 ID 不重寫。同名模型以實際讀取的模型名稱識別，跨來源／配套 ID 仍顯示已下載；附件或 release 有新版時保留舊版並提供更新，不因同名略過更新。各版變更見 [Changelog](Changelog.md)。
+使用 [善解](https://github.com/Nanako0129/BopoMola)（原作者 Nanako0129）主線提交 `de7d69c5`（v0.9.1 之後 38 個提交）的核心與完整詞庫。詞庫新增「為啥」（ㄨㄟˋ ㄕㄚˊ）、「不足為外人道」（ㄅㄨˋ ㄗㄨˊ ㄨㄟˋ ㄨㄞˋ ㄖㄣˊ ㄉㄠˋ）及「部署」（ㄅㄨˋ ㄕㄨˇ）的讀音，並含口語變調與疊字陰平 `colloq` 讀音及教育部兩部辭典使用說明。沿用 v0.9.0 的完整模型配套，包括會意 `SJ-SR-10-31M`（格式 `SJTL0006`、`L=62`、`K=4` 與 `[SEP]` 邊界標記）及 `bigram`、`classes`、`kn`、`trigram` 和 `colloquial`。固定提交以 `UPSTREAM.json` 為準。模型清單與 Windows UI 同步支援 `SJTL0001`–`SJTL0006` 及 KN 配對雜湊解析。子模組初始化、模型清單與附件均優先官方，無法讀取才改用 [鏡像](https://github.com/tavricccc/shanjie-upstream-backup)；附件大小與 SHA-256 照常核對，既有收據的來源與 ID 不重寫。同名模型以實際讀取的模型名稱識別，跨來源／配套 ID 仍顯示已下載；附件或 release 有新版時保留舊版並提供更新，不因同名略過更新。各版變更見 [Changelog](Changelog.md)。
 
 Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）與「挨到」（ㄞ ㄉㄠˋ），再套用 #125 從疊加層移除 533 個會擠掉常見讀音的詞，共 549 筆讀音。出貨的 `overlay-add.tsv` 與原作者提交 `5ab7307ad11c` 逐位元相同，測試匯出同步採用相符的數字、解碼與預測基準。詞庫由 Windows 直接載入，生成工具與裁剪清單由上游維護。 [上游 PR #123](https://github.com/Nanako0129/shanjie/pull/123) · [上游 PR #125](https://github.com/Nanako0129/shanjie/pull/125)
 
