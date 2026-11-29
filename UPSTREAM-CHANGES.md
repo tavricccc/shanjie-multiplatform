@@ -2,6 +2,13 @@
 
 子模組與模型查詢改用原作者改名後的 `Nanako0129/BopoMola`。Discover 以新網址核對附件，僅倉庫改名且附件完全相同時沿用已發布配套的 ID。Windows 仍接受原作者舊網址及鏡像的既有收據。 [原作者 #155](https://github.com/Nanako0129/BopoMola/pull/155)
 
+固定點仍為 de7d69c5。經審查的核心功能在 platform/upstream/ 以來源 patch 回補，先套上游改動，再套 Windows 覆蓋。原作者新增的單元、整合及評測測試會一起匯出。已接入 #134 的高信心片段跳過語意模型、#136 的緊密數字／英文表、#149 的串流詞庫及 #152 的 24-byte 預測索引。Windows 的 .winmap、個人詞典、詞包共用、TSF 與重排排程由原有模組處理。
+
+新增第六個模糊輸入選項「單一注音打錯」（[engine] fuzzy_one_sym=0），預設關閉，標準與倚天均可使用。原鍵混打也接受相同替代讀音，學習只記錄已確認的合法讀音。 [原作者 #142](https://github.com/Nanako0129/BopoMola/pull/142)
+
+「可省略韻母」（[engine] abbreviation=0）沿用 #126 的 R3 切分與合併預測列，預設關閉。開啟時顯示預測列，按 Tab 進入後選字。原有中英混打設定保留，縮寫期間暫停。拼音不啟用，純注音輸出優先。此選項可隨操作預設匯入／匯出，候選長度限制保持核心預設關閉。 [原作者 #126](https://github.com/Nanako0129/BopoMola/pull/126) · [原作者 #127](https://github.com/Nanako0129/BopoMola/pull/127)
+
+
 一般右錨點漢字候選沿用上游預測列的 reading／start／key、變體排序及模糊讀音索引，數字鍵解成漢字音節後也保留原數字候選。選取、忘記與原有 mixed／數字 token／倚天分支仍各按既有跨度處理。Windows 操作範本繼續採自己的 caller 政策，沒有切換到上游 scheme1；被動預測首格補上 Tab 提示。
 
 上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。學習暫停在 TSF 讀前文之前判斷 Windows scope、原生密碼欄位與宿主名稱，並在 local／resident 核心清除舊前文及過期語意工作；不改使用者設定或學習檔格式。這是對應 Windows 邊界的移植，並非直接複製 macOS API 或 bundle ID。
@@ -36,7 +43,9 @@ Windows 外觀新增 `[appearance] font_family`，預設空白，沿用原本的
 
 Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）與「挨到」（ㄞ ㄉㄠˋ），再套用 #125 從疊加層移除 533 個會擠掉常見讀音的詞，共 549 筆讀音。出貨的 `overlay-add.tsv` 與原作者提交 `5ab7307ad11c` 逐位元相同，測試匯出同步採用相符的數字、解碼與預測基準。詞庫由 Windows 直接載入，生成工具與裁剪清單由上游維護。 [上游 PR #123](https://github.com/Nanako0129/shanjie/pull/123) · [上游 PR #125](https://github.com/Nanako0129/shanjie/pull/125)
 
-Windows 採用原作者提交 `dfbeb954bb63` 的 8,441 詞專名層與來源紀錄，包含新增的「浮洲站」、「善解輸入法」及「小檜溪」讀音。出貨授權檔與來源標示帶入 47 個政府開放資料集的資料集編號與機關，詞庫測試採用相符的數字、預測及解碼基準。專名層與原有疊加詞庫一起載入。 [上游 PR #131](https://github.com/Nanako0129/shanjie/pull/131)
+Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，補齊「唯音」「唯音輸入法」、口語新詞、創作者／店家與迷因詞包，連同來源、授權及評測資料回補。既有罕詞裁剪保留，「善解」「善解輸入法」使用原作者單一詞條。 [原作者 #139](https://github.com/Nanako0129/BopoMola/pull/139) · [原作者 #148](https://github.com/Nanako0129/BopoMola/pull/148)
+
+原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 及 install_lm／Pack bitmaps #162 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。Prefix KV Cache #161 及 macOS 設定介面 #133 亦不移植。
 
 [上游 PR #102](https://github.com/Nanako0129/shanjie/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
 
@@ -71,9 +80,9 @@ Windows 兩套範本、缺少設定鍵的舊 profile 及 WinUI 都以 `[input] e
 | `core/src/engine.rs` 選字學習 | 數字鍵、Enter、滑鼠及預測選字先建立可回復的學習；提交時保存一次，分段 Enter 保留前綴的讀音與選字標記，取消／刪改回復暫存學習 | `prepare-selection-learning.ps1`、`platform/selection_learning_windows.rs`、`platform/selection_journal_windows.rs` |
 | `core/src/engine.rs`、`core/src/engine/digit_layer.rs` 組字 | `key` 改為 Windows 入口（上游原函式改名 `key_original`）：字面數字與標點、可選的「標點保留未完成讀音」（預設照上游丟掉）、原鍵混打與容錯、Enter 只提交游標前。`shadow_push` 同步將 Windows 顯示字元寫入 `shadow_key` 與按鍵紀錄 `typed`，上游判斷模式完整保留按鍵紀錄、Esc 注音回放與收尾鍵英文／注音自動比較（`auto_english`）；插入字面／標點時一併清除前一個自動英文復原標記。上游英文段追蹤實際 `Shift` 按鍵邊界（`run_shifted`），`Caps Lock` 下 `Shift+英文` 後放開 `Shift` 仍可切分正／逆序中文音節；數字層在原鍵混打時保留 Windows 的欄位正規化判定且維持不接受變調音節；原鍵混打支援非純數字之三聲變調未收錄音節。上游判斷模式沿用上游逆序評分、待歸鍵與聲調提早還原，受 `english_reversal_guard` 控制。原鍵混打用的英文詞表上游 0.6.1 已移除，改由 Windows 以上游工具產生、核對 v0.6.0 記錄的雜湊後編進核心，授權檔放在本 repo `LICENSES/` | `prepare-smart-input.ps1`、`platform/smart_input_windows.rs`、`platform/composition_windows.rs` |
 | `core/src/engine.rs` 資源 | 常駐快取共用不可變詞庫、詞包、數字表、收尾鍵英文比較表（`english.tsv`）、模型、會意與常談；詞庫快取鍵含所選詞包與 `names-add.tsv`、`digits.tsv`、`english.tsv`、`acg-add.tsv`、`quotes-add.tsv`、`it-add.tsv`、`beauty-add.tsv`、`meme-add.tsv`、`mixed-words.tsv` 與新版異體字、保護詞及讀音豁免表，模型快取鍵含詞類表、KN 與兩個 trigram 表。命中快取時照上游 `load_lm`／`load_tinylm` 重設小模型與英文快取；上游每個引擎各建一份的數字表快取（合法讀音與字詞讀音）改由同一詞庫與模型的引擎共用 | `prepare-resident.ps1`、`platform/resident_windows.rs` |
-| `core/src/predict.rs`、`core/src/lib.rs` | 預測索引與詞庫建好後收掉 `Vec` 多配的容量；內容不變 | `prepare-memory.ps1` |
-| `core/src/digits.rs` | 新增混打專用的欄位正規化查詢 `Legal::tail_units_mixed` 與 `Scorer::decide_mixed`（混打關閉時與上游一致） | `prepare-memory.ps1`、`prepare-smart-input.ps1` |
-| `core/src/colloquial.rs` | `overlay_only` 由 `HashSet<String>` 改為單一排序字串；沿用上游 SJ-SR-10-31M 的配對、聊天三檔係數與句首詞頻估計 | `prepare-memory.ps1`、`platform/word_set_windows.rs` |
+| core/src/predict.rs、core/src/lib.rs | 由上游 #149／#152 的精確配置與共用索引取代舊容量覆蓋 | platform/upstream/lexicon-stream.patch、predict-index.patch |
+| `core/src/digits.rs` | 新增混打專用的欄位正規化查詢 `Legal::tail_units_mixed` 與 `Scorer::decide_mixed`（混打關閉時與上游一致） | `prepare-smart-input.ps1` |
+| core/src/colloquial.rs | 使用上游詞庫位元表計算 overlay-only，個人詞典覆寫保留原來源旗標，常談快取依共用詞庫身份區分，舊 WordSet 覆蓋已移除 | platform/upstream/lexicon-stream.patch、platform/input_windows.rs、platform/resident_windows.rs |
 | `core/src/ffi.rs` | 追加 Windows 專用的候選、輸入選項、標點、預測列查詢 ABI；不改上游既有簽名 | `platform/*_windows_ffi.rs`、`windows/src/engine.rs` |
 | `core/Cargo.toml` | 產生的 core 可獨立建置，加入模型轉換工具 | `prepare-core.ps1`、`platform/map_model.rs` |
 
