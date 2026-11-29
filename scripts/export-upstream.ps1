@@ -7,6 +7,7 @@ $upstreamLexiconBackports = @(
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
     'platform/upstream/one-symbol.patch'
+    'platform/upstream/flat-tables.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {
