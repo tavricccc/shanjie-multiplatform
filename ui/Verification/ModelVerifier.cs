@@ -19,7 +19,7 @@ internal static class ModelVerifier
         var requests=new List<string>();bool mirrorOnly=false,legacyAssetUrls=false,staleIndex=false,newRelease=false,indexUnavailable=false,revisedRelease=false;
         using var client=new HttpClient(new Replies(request=>{
             string url=request.RequestUri!.AbsoluteUri;requests.Add(url);
-            if(mirrorOnly&&url.Contains("/Nanako0129/BopoMola/"))return new(HttpStatusCode.ServiceUnavailable);
+            if(mirrorOnly&&(url.Contains("/Nanako0129/BopoMola/")||url.Contains("/Nanako0129/shanjie/")))return new(HttpStatusCode.ServiceUnavailable);
             if(url==ModelCatalog.V2Endpoint)return indexUnavailable?new(HttpStatusCode.ServiceUnavailable):new(HttpStatusCode.OK){Content=new StringContent(File.ReadAllText(Path.Combine(fixtures,staleIndex?"stale-v2.json":"fixture-v2.json")))};
             if(url.Contains("/releases?"))
             {
@@ -41,6 +41,7 @@ internal static class ModelVerifier
             byte[]? before=File.Exists(ProfileStore.Path)?await File.ReadAllBytesAsync(ProfileStore.Path):null;
             var online=await ModelCatalog.Online(CancellationToken.None);
             Check(online.Rows.Any(r=>r.Spec?.Id==selected.Id&&r.Available&&r.Summary.Contains("退步")),"regression advisory remains downloadable in v2 UI");
+            Check(ModelCatalog.IsUpstreamAssetUrl("https://github.com/Nanako0129/BopoMola/releases/download/t/f","t","f")&&ModelCatalog.IsUpstreamAssetUrl("https://github.com/Nanako0129/shanjie/releases/download/t/f","t","f")&&!ModelCatalog.IsUpstreamAssetUrl("https://github.com/other/BopoMola/releases/download/t/f","t","f"),"renamed and original author URLs are both the author source");
             Check(requests.Any(url=>url.Contains("api.github.com/repos/Nanako0129/BopoMola/"))&&!requests.Any(url=>url.Contains("/tavricccc/shanjie-upstream-backup/")),"reachable official repository does not query the mirror");
             legacyAssetUrls=true;
             var legacyUrls=await ModelCatalog.Online(CancellationToken.None);

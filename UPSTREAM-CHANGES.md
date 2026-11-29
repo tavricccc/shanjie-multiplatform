@@ -1,6 +1,6 @@
 # 上游差異
 
-子模組與模型查詢改用原作者改名後的 `Nanako0129/BopoMola`。Discover 以新網址核對附件，僅倉庫改名且附件完全相同時沿用已發布配套的 ID。Windows 仍接受原作者舊網址及鏡像的既有收據。 [原作者 #155](https://github.com/Nanako0129/BopoMola/pull/155)
+子模組與模型查詢改用原作者改名後的 `Nanako0129/BopoMola`。Discover 以新網址核對附件，來源身分沿用舊名稱以維持既有配套 ID。Windows 仍接受原作者新舊網址及鏡像的合法收據，不改寫既有收據。 [原作者 #155](https://github.com/Nanako0129/BopoMola/pull/155)
 
 固定點仍為 de7d69c5。經審查的核心功能在 platform/upstream/ 以來源 patch 回補，先套上游改動，再套 Windows 覆蓋。原作者新增的單元、整合及評測測試會一起匯出。已接入 #134 的高信心片段跳過語意模型、#136 的緊密數字／英文表、#149 的串流詞庫及 #152 的 24-byte 預測索引。Windows 的 .winmap、個人詞典、詞包共用、TSF 與重排排程由原有模組處理。
 
@@ -41,15 +41,15 @@ Windows 外觀新增 `[appearance] font_family`，預設空白，沿用原本的
 
 使用 [善解](https://github.com/Nanako0129/BopoMola)（原作者 Nanako0129）主線提交 `de7d69c5`（v0.9.1 之後 38 個提交）的核心與完整詞庫。詞庫新增「為啥」（ㄨㄟˋ ㄕㄚˊ）、「不足為外人道」（ㄅㄨˋ ㄗㄨˊ ㄨㄟˋ ㄨㄞˋ ㄖㄣˊ ㄉㄠˋ）及「部署」（ㄅㄨˋ ㄕㄨˇ）的讀音，並含口語變調與疊字陰平 `colloq` 讀音及教育部兩部辭典使用說明。沿用 v0.9.0 的完整模型配套，包括會意 `SJ-SR-10-31M`（格式 `SJTL0006`、`L=62`、`K=4` 與 `[SEP]` 邊界標記）及 `bigram`、`classes`、`kn`、`trigram` 和 `colloquial`。固定提交以 `UPSTREAM.json` 為準。模型清單與 Windows UI 同步支援 `SJTL0001`–`SJTL0006` 及 KN 配對雜湊解析。子模組初始化、模型清單與附件均優先官方，無法讀取才改用 [鏡像](https://github.com/tavricccc/shanjie-upstream-backup)；附件大小與 SHA-256 照常核對，既有收據的來源與 ID 不重寫。同名模型以實際讀取的模型名稱識別，跨來源／配套 ID 仍顯示已下載；附件或 release 有新版時保留舊版並提供更新，不因同名略過更新。各版變更見 [Changelog](Changelog.md)。
 
-Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）與「挨到」（ㄞ ㄉㄠˋ），再套用 #125 從疊加層移除 533 個會擠掉常見讀音的詞，共 549 筆讀音。出貨的 `overlay-add.tsv` 與原作者提交 `5ab7307ad11c` 逐位元相同，測試匯出同步採用相符的數字、解碼與預測基準。詞庫由 Windows 直接載入，生成工具與裁剪清單由上游維護。 [上游 PR #123](https://github.com/Nanako0129/shanjie/pull/123) · [上游 PR #125](https://github.com/Nanako0129/shanjie/pull/125)
+Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）與「挨到」（ㄞ ㄉㄠˋ），再套用 #125 從疊加層移除 533 個會擠掉常見讀音的詞，共 549 筆讀音。後續詞庫更新採用本頁所列的查核點，保留既有裁剪規則，測試匯出同步採用相符的數字、解碼與預測基準。詞庫由 Windows 直接載入，生成工具與裁剪清單由上游維護。 [上游 PR #123](https://github.com/Nanako0129/BopoMola/pull/123) · [上游 PR #125](https://github.com/Nanako0129/BopoMola/pull/125)
 
 Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，補齊「唯音」「唯音輸入法」、口語新詞、創作者／店家與迷因詞包，連同來源、授權及評測資料回補。既有罕詞裁剪保留，「善解」「善解輸入法」使用原作者單一詞條。 [原作者 #139](https://github.com/Nanako0129/BopoMola/pull/139) · [原作者 #148](https://github.com/Nanako0129/BopoMola/pull/148)
 
 原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 及 install_lm／Pack bitmaps #162 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。Prefix KV Cache #161 及 macOS 設定介面 #133 亦不移植。
 
-[上游 PR #102](https://github.com/Nanako0129/shanjie/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
+[上游 PR #102](https://github.com/Nanako0129/BopoMola/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
 
-`^en:` 共用既有學習 TSV、Windows 原子替換與跨行程協調。舊版略過此鍵，完整改寫時會移除新鍵紀錄，其他紀錄沿用原格式。原上游 [#103](https://github.com/Nanako0129/shanjie/pull/103)、[#104](https://github.com/Nanako0129/shanjie/pull/104)、[#105](https://github.com/Nanako0129/shanjie/pull/105) 的 Swift timing、macOS 重排優先度及 Orca 前文只保留在子模組。
+`^en:` 共用既有學習 TSV、Windows 原子替換與跨行程協調。舊版略過此鍵，完整改寫時會移除新鍵紀錄，其他紀錄沿用原格式。原上游 [#103](https://github.com/Nanako0129/BopoMola/pull/103)、[#104](https://github.com/Nanako0129/BopoMola/pull/104)、[#105](https://github.com/Nanako0129/BopoMola/pull/105) 的 Swift timing、macOS 重排優先度及 Orca 前文只保留在子模組。
 
 `upstream/shanjie` 的追蹤檔案保持原樣。`scripts/prepare-core.ps1` 每次把上游 core 複製到 `build/core`，再套用下表的變更。**子模組沒改，不代表建出來的核心等於上游**：右側候選範圍、Enter 只提交游標前、原鍵混打等都是核心行為變更，不是改設定就能做到。
 
@@ -88,7 +88,7 @@ Windows 兩套範本、缺少設定鍵的舊 profile 及 WinUI 都以 `[input] e
 
 prepare 腳本以確切錨點核對陣列型別、`Fixed` 欄位、初始化、`open_candidates`、候選 span 與按鍵分支；錨點對不上就失敗。不要為了通過而移除檢查，也不要只看替換次數就認定等價。上游日後提供相同的正式 API 時，應遷移並刪除對應覆蓋。
 
-中英文之間自動加空格沿用既有開關，預設關閉。在半形英數模式，游標前是漢字時也會在首個 ASCII 英文字母或數字前補一個空格。這個按鍵由前端直接寫入，後續英數鍵交給宿主。終端機、支援 Vim 指令的常見編輯器、私密欄位及修飾鍵組合保留直通，無法取得同步編輯鎖時亦同。 [原作者 #110](https://github.com/Nanako0129/shanjie/pull/110)
+中英文之間自動加空格沿用既有開關，預設關閉。在半形英數模式，游標前是漢字時也會在首個 ASCII 英文字母或數字前補一個空格。這個按鍵由前端直接寫入，後續英數鍵交給宿主。終端機、支援 Vim 指令的常見編輯器、私密欄位及修飾鍵組合保留直通，無法取得同步編輯鎖時亦同。 [原作者 #110](https://github.com/Nanako0129/BopoMola/pull/110)
 
 ## 只在 Windows 前端
 
@@ -130,8 +130,8 @@ Windows 直接字面、標點與空白插入先結束較早的 Shift 英文暫�
 - 同步主線的英文正式拼寫與中英混合詞表（例如 ChatGPT、CP值、SIM卡）。上游判斷英文模式的 Shift 起頭英文沿用正式拼寫，包含簡寫與品牌大小寫；原鍵混打提供獨立開關 `[input] mixed_english_writing`（兩個範本與缺省設定皆預設 `1`）以套用同一張上游正式拼寫表，保留原鍵混打判斷、重複鍵容錯與刻意輸入的大小寫，關閉後維持逐字原樣，不影響純英文模式。右側候選遇到中英混合詞時沿用上游的完整英文單元加中文後綴範圍，普通候選仍照使用者的錨點選項。
 - 上游新增 `shanjie_engine_set_key_scheme` ABI 一併提供；Windows 前端繼續使用現有標準方案 0 加 TSF／profile 的可設定按鍵政策，避免重複套用方案 1 的固定微軟規則而蓋掉既有 Windows／善解互動模式。上游兩方案的原始核心測試均保留。
 - 上游現有的 Windows 日期與 trigram 唯讀映射取代舊覆蓋；`.winmap` 模型陣列、Windows 學習儲存與選字暫存日誌仍保留。Windows 儲存沿用上游新版序列化驗證，保存句首單字的粗／中／細讀音鍵。
-- 移植原作者 #122 的單按 Shift 切換。標準注音關閉中英混打時，切到英數會丟棄未完成音節，保留已組出的文字。英數照實際鍵盤字元接入同一組字，切回中文可續打，Enter 一次送出。倚天關閉混打時先送出已完成部分並丟掉未完成音節。兩種混打模式、拼音、純注音與一般模式切換沿用各自的既有規則。 [原作者 #122](https://github.com/Nanako0129/shanjie/pull/122)
-- 標點設定增加麥注音排列。兩套範本與沒有此鍵的既有設定檔預設採用 `[punctuation] style=apple`。選擇 `mcbopomofo` 後，Shift＋2～8 輸入 `＠＃＄％︿＆＊`。Shift＋單引號改為全形分號，單按單引號與反斜線改為頓號與全形反斜線，這三鍵仍依原有的逐鍵開關。倚天的單按單引號仍是注音鍵。 [原作者 #122](https://github.com/Nanako0129/shanjie/pull/122)
+- 移植原作者 #122 的單按 Shift 切換。標準注音關閉中英混打時，切到英數會丟棄未完成音節，保留已組出的文字。英數照實際鍵盤字元接入同一組字，切回中文可續打，Enter 一次送出。倚天關閉混打時先送出已完成部分並丟掉未完成音節。兩種混打模式、拼音、純注音與一般模式切換沿用各自的既有規則。 [原作者 #122](https://github.com/Nanako0129/BopoMola/pull/122)
+- 標點設定增加麥注音排列。兩套範本與沒有此鍵的既有設定檔預設採用 `[punctuation] style=apple`。選擇 `mcbopomofo` 後，Shift＋2～8 輸入 `＠＃＄％︿＆＊`。Shift＋單引號改為全形分號，單按單引號與反斜線改為頓號與全形反斜線，這三鍵仍依原有的逐鍵開關。倚天的單按單引號仍是注音鍵。 [原作者 #122](https://github.com/Nanako0129/BopoMola/pull/122)
 - 英文覆寫預設關閉，保留明確儲存的值；沒有 macOS 的一次性重設。Windows 的 Enter 最多等目前語意校正 100 毫秒，診斷頁與瀏覽器修正仍由各平台處理。
 
 - 啟用「記憶選字」時，Windows 候選確認立即建立暫存記憶；改選、刪字或取消會撤回尚未確認的記憶，提交時寫入一次。Enter 只提交游標前時，已送出前綴的讀音與選字標記保留到剩餘組字確認，讓「楓之谷」可整詞記憶，不需先按 End。失焦提交只在立即取得學習鎖時保存，其他會話正在寫入時先送出文字、略過該次記憶，避免切換視窗等待。學習關閉時不記憶，未套用 Windows 選項的核心維持上游只在提交學習的政策。
@@ -146,7 +146,7 @@ Windows 直接字面、標點與空白插入先結束較早的 Shift 英文暫�
 - Windows 單獨聲調關閉（`standalone_tones=0`）時，閒置按聲調鍵仍輸入字面數字，不開上游數字串。Windows 互動模式開啟時，空組字按聲調鍵一律輸入聲調符號，所以 `3`、`4`、`6`、`7` 不能作為數字串開頭；善解互動模式照上游，開啟英文時由數字串取代。
 - Windows 的「→ 右方向鍵」為 `[candidates] right_action=none|page|expand`：預設「無」保留原方向鍵，「下一頁」沿用舊開關，「展開」開啟三欄多列候選。舊 `right_pages=0/1` 分別遷移為 `none/page`；已有新選項時優先保留。兩種互動模式收合時 ↑↓ 逐項移動；展開時沿同一直排 ±3 移動，最上列 ↑ 收回，末列向下停在原位。核心未套用 Windows 選項時保留上游九欄；輸出視窗與數字仍依反白所在的九項群組選字。預測與聯想不展開。
 - 數字鍵盤的 0–9 與 `+ - * / .` 走字面插入，不當注音；組字仍可編輯，候選開啟時 1–9 保留選字。有未完成讀音時先提交讀音再輸入字面字元；內碼輸入中的九宮格數字視為內碼。全形模式下字面字元一併轉為全形。
-- 「部分符號使用半形」預設關閉，可在中文模式選擇 27 個符號鍵，啟用時預設採用上游的 14 鍵配置。勾選鍵優先以半形進入組字，沿用 Windows 的全／半形候選與待完成讀音設定。倚天保留單按 `'`／`=` 的注音，反引號快捷鍵仍有優先權。關閉後保留已儲存的勾選。 [原作者 #132](https://github.com/Nanako0129/shanjie/pull/132)
+- 「部分符號使用半形」預設關閉，可在中文模式選擇 27 個符號鍵，啟用時預設採用上游的 14 鍵配置。勾選鍵優先以半形進入組字，沿用 Windows 的全／半形候選與待完成讀音設定。倚天保留單按 `'`／`=` 的注音，反引號快捷鍵仍有優先權。關閉後保留已儲存的勾選。 [原作者 #132](https://github.com/Nanako0129/BopoMola/pull/132)
 - 「標點保留未完成讀音」是 Windows 選項（`[input] punctuation_keeps_reading`），新設定檔預設關、與上游相同；從舊版升級的設定檔設為開，維持原本打字結果。
 - 語意校正：上游在背景佇列跑完後回主執行緒套用；Windows 由常駐核心在每個會話的專用背景執行緒（`Shanjie rerank`，`THREAD_PRIORITY_NORMAL`）跑，與上游 macOS #104 採 `userInitiated` QoS 目標一致但維持與前景／Pipe 執行緒同級且不改程序優先序類別；不重新解碼的按鍵保留既有工作，TSF 每 15 ms 以不帶序號的非阻塞請求（200 ms 期限）查詢是否完成（最多 2 秒，候選窗開著時不提前消費），完成後才送出有序號的 `Op::Rerank` 套用。這個請求記在重建組字的紀錄裡，核心重啟後照樣重放，候選順序與重啟前相同。另保留預設關閉的 `rerank-timing` Cargo feature 供離線純數值時間線量測與隔離優先序實驗。
 - 依 App 自動：上游用 macOS bundle ID 與選單裡的「這個 App 用聊天設定」；Windows 用執行檔名稱，清單在設定頁直接編輯（`[engine] chat_apps`），沒有輸入法選單項目。

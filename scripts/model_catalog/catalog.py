@@ -1,6 +1,6 @@
 """Source-verified discovery, native probes, advisory evaluation and atomic catalog publication.
 
-Model assets come from Nanako0129/BopoMola, with tavricccc/shanjie-upstream-backup as a read fallback. No upstream script is executed.
+Model assets come from Nanako0129/shanjie (now served as Nanako0129/BopoMola), with tavricccc/shanjie-upstream-backup as a read fallback. No upstream script is executed.
 All native parsers run in disposable child processes with a private LOCALAPPDATA.
 """
 from __future__ import annotations
@@ -9,10 +9,13 @@ import urllib.request, urllib.error
 if hasattr(sys.stdout,"reconfigure"):sys.stdout.reconfigure(encoding="utf-8")
 
 REPO = "tavricccc/shanjie-multiplatform"
-UPSTREAM = "Nanako0129/BopoMola"
-LEGACY_UPSTREAM = "Nanako0129/shanjie"
+UPSTREAM = "Nanako0129/shanjie"
 MIRROR = "tavricccc/shanjie-upstream-backup"
 SOURCES = (UPSTREAM, MIRROR)
+# The author renamed the repository; receipts and bundle IDs keep the original name as the source's identity.
+HOSTS = {UPSTREAM: ("Nanako0129/BopoMola", UPSTREAM), MIRROR: (MIRROR,)}
+def asset_url(host,tag,name): return f"https://github.com/{host}/releases/download/{tag}/{name}"
+def url_source(url,tag,name): return next((source for source in SOURCES for host in HOSTS[source] if url==asset_url(host,tag,name)),None)
 PROFILE = "windows-bundle-v1"
 BRANCH = "model-catalog"
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -46,8 +49,9 @@ def request(url,method="GET",body=None):
     raw=None if body is None else encoded(body)
     if raw:headers["Content-Type"]="application/json"
     urls=[url]
-    prefix=f"https://github.com/{UPSTREAM}/releases/download/"
-    if method=="GET" and url.startswith(prefix):urls.append(url.replace(prefix,f"https://github.com/{MIRROR}/releases/download/",1))
+    for host in HOSTS[UPSTREAM]:
+        prefix=f"https://github.com/{host}/releases/download/"
+        if method=="GET" and url.startswith(prefix):urls.append(url.replace(prefix,f"https://github.com/{MIRROR}/releases/download/",1));break
     for source in urls:
         for attempt in range(4):
             try: return urllib.request.urlopen(urllib.request.Request(source,data=raw,headers=headers,method=method),timeout=50)
@@ -66,7 +70,7 @@ def releases():
         out=[]
         try:
             for page in range(1,101):
-                rows=api(f"repos/{repository}/releases?per_page=100&page={page}")
+                rows=api(f"repos/{HOSTS[repository][0]}/releases?per_page=100&page={page}")
                 out.extend(r for r in rows if not r["draft"])
                 if len(rows)<100:return out
             raise ValueError("Release pagination exceeded bound; refusing a partial snapshot")
@@ -124,7 +128,7 @@ def discover(out):
             if a["name"] not in NAMES and not legal:
                 if re.search(r"\.sj[a-z0-9]+$",a["name"]):pending.append({"release":r["tag_name"],"filename":a["name"],"state":"unsupported","reason":"Unknown model attachment role"})
                 continue
-            repository=next((source for source in SOURCES if a["browser_download_url"]==f"https://github.com/{source}/releases/download/{r['tag_name']}/{a['name']}"),None)
+            repository=url_source(a["browser_download_url"],r['tag_name'],a['name'])
             if repository is None:raise ValueError("Unexpected upstream download URL")
             try:
                 path=download(a,cache)
@@ -177,14 +181,6 @@ def discover(out):
             if colloquial:assets+=[colloquial]+legal_of(colloquial["release"])
         if len(assets)>len([b])+(1 if default else 0)+len(legal_of(b["release"])):
             candidates.append(model(assets," ＋ ".join(dict.fromkeys(a["release"] for a in assets))))
-    # A repository name is part of the bundle ID. Keep the published receipt when
-    # the rename is the only difference, while recording the live URL in sources.
-    legacy_assets={}
-    for m in old.get("models",[]):
-        if valid_model(m) and any(a["repository"]==LEGACY_UPSTREAM for a in m["assets"]):
-            renamed=[dict(a,repository=UPSTREAM) if a["repository"]==LEGACY_UPSTREAM else a for a in m["assets"]]
-            legacy_assets[model(renamed,m["name"])["id"]]=m["assets"]
-    candidates=[model(legacy_assets[m["id"]],m["name"]) if m["id"] in legacy_assets else m for m in candidates]
     candidates=list({m["id"]:m for m in candidates}.values())
     baseline=next((m["id"] for m in reversed(candidates) if files(m["assets"])==builtin),None)
     used={a["sha256"] for m in candidates for a in m["assets"]}
@@ -301,7 +297,7 @@ def validate_model(m):
     if not any(x["state"]=="usable" for x in m["compatibility"]):raise ValueError("No tested usable target")
     roles=set();hashes={a["sha256"] for a in m["assets"]};graph={}
     for a in m["assets"]:
-        if a["role"] in roles or a["repository"] not in (*SOURCES,LEGACY_UPSTREAM) or not safe(a["release"],96) or not safe(a["filename"]):raise ValueError("Unsafe or duplicate asset")
+        if a["role"] in roles or a["repository"] not in SOURCES or not safe(a["release"],96) or not safe(a["filename"]):raise ValueError("Unsafe or duplicate asset")
         if not 0<a["size"]<=1073741824 or not re.fullmatch("[a-f0-9]{64}",a["sha256"]):raise ValueError("Invalid source identity")
         allowed={"bigram":{"SJLM0001"},"classes":{"SJCL0001"},"smoothing":{"SJKN0002"},"trigram":{"SJT30001"},
                  "trigram-chat":{"SJT30001"},"semantic":{f"SJTL000{i}" for i in range(1,7)},"colloquial":{"SJLM0001"},
@@ -410,9 +406,8 @@ def publish(out):
     for a in plan["sources"]:
         repository=a["repository"]
         if repository not in SOURCES:raise ValueError("Unexpected publication source")
-        current=api(f"repos/{repository}/releases/assets/{a['asset_id']}")
-        expected=f"https://github.com/{repository}/releases/download/{a['release']}/{a['filename']}"
-        if current["browser_download_url"]!=expected or any(current[k]!=a[v] for k,v in (("size","size"),("name","filename"),("digest","digest"))):raise ValueError("Upstream asset changed; rediscover before publishing")
+        current=api(f"repos/{HOSTS[repository][0]}/releases/assets/{a['asset_id']}")
+        if url_source(current["browser_download_url"],a['release'],a['filename'])!=repository or any(current[k]!=a[v] for k,v in (("size","size"),("name","filename"),("digest","digest"))):raise ValueError("Upstream asset changed; rediscover before publishing")
     for attempt in range(3):
         head,old,old_state=previous();catalog=read(folder/"MODEL-CATALOG-V2.json");validate(catalog)
         if head!=plan["head"]:

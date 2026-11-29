@@ -30,14 +30,11 @@ class Contract(unittest.TestCase):
                     c.discover(out)
                 download.assert_called_once_with(release["assets"][0],out/"assets")
                 plan=c.read(out/"plan.json")
-                self.assertEqual(plan["sources"][0]["repository"],"Nanako0129/BopoMola")
+                self.assertEqual(c.HOSTS["Nanako0129/shanjie"][0],"Nanako0129/BopoMola")
+                self.assertEqual(plan["sources"][0]["repository"],"Nanako0129/shanjie")
                 candidate,=plan["candidates"]
-                if previous:
-                    self.assertEqual(candidate["id"],legacy["id"])
-                    self.assertEqual(candidate["assets"],legacy["assets"])
-                else:
-                    self.assertEqual(candidate["assets"][0]["repository"],"Nanako0129/BopoMola")
-                    self.assertNotEqual(candidate["id"],legacy["id"])
+                self.assertEqual(candidate["id"],legacy["id"])
+                self.assertEqual(candidate["assets"],legacy["assets"])
     def test_regression_is_advisory_not_availability_gate(self):
         m=self.bundle();m["advisories"]=[{"code":"quality-regression","title":"Lower score","body":"Still usable","measurements":[{"sample_count":20,"unit":"sentences","baseline":20,"candidate":0}]}]
         m["advisory_revision"]=c.digest(c.semantic(m["advisories"]));c.validate(self.catalog(m))
@@ -156,10 +153,10 @@ class Contract(unittest.TestCase):
     def test_model_releases_try_author_then_mirror_only_on_read_failure(self):
         with patch.object(c,"api",return_value=[]) as call:
             self.assertEqual(c.releases(),[])
-            call.assert_called_once_with(f"repos/{c.UPSTREAM}/releases?per_page=100&page=1")
+            call.assert_called_once_with(f"repos/{c.HOSTS[c.UPSTREAM][0]}/releases?per_page=100&page=1")
         with patch.object(c,"api",side_effect=[urllib.error.URLError("unavailable"),[{"draft":False}]]) as call:
             self.assertEqual(c.releases(),[{"draft":False}])
-            self.assertIn(c.UPSTREAM,call.call_args_list[0].args[0])
+            self.assertIn(c.HOSTS[c.UPSTREAM][0],call.call_args_list[0].args[0])
             self.assertIn(c.MIRROR,call.call_args_list[1].args[0])
         with patch.object(c,"api",side_effect=urllib.error.URLError("unavailable")):
             with self.assertRaises(urllib.error.URLError):c.releases()
@@ -173,6 +170,18 @@ class Contract(unittest.TestCase):
         with patch.object(c.urllib.request,"urlopen",side_effect=urllib.error.URLError("offline")) as call:
             with self.assertRaises(urllib.error.URLError):c.request(url)
             self.assertEqual(call.call_count,1)
+    def test_renamed_author_repository_keeps_the_source_identity(self):
+        renamed="Nanako0129/BopoMola"
+        self.assertEqual(c.HOSTS[c.UPSTREAM][0],renamed)
+        for host in (renamed,c.UPSTREAM):
+            self.assertEqual(c.url_source(f"https://github.com/{host}/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"),c.UPSTREAM)
+        self.assertEqual(c.url_source(f"https://github.com/{c.MIRROR}/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"),c.MIRROR)
+        self.assertIsNone(c.url_source("https://github.com/someone/BopoMola/releases/download/sj-1/bigram.sjlm","sj-1","bigram.sjlm"))
+        self.assertIsNone(c.url_source(f"https://github.com/{renamed}/releases/download/sj-2/bigram.sjlm","sj-1","bigram.sjlm"))
+        response=object();url=f"https://github.com/{renamed}/releases/download/model-v6/bigram.sjlm"
+        with patch.object(c.urllib.request,"urlopen",side_effect=[urllib.error.URLError("offline"),response]) as call:
+            self.assertIs(c.request(url),response)
+            self.assertEqual([x.args[0].full_url for x in call.call_args_list],[url,url.replace(renamed,c.MIRROR)])
     def test_existing_mirror_bundle_keeps_its_identity(self):
         author=self.bundle();mirror=copy.deepcopy(author)
         mirror["assets"][0]["repository"]=c.MIRROR
