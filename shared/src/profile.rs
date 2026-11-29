@@ -521,6 +521,10 @@ mod tests {
             doc.set("engine", "fuzzy_one_sym", 1);
             doc.migrate();
             assert_eq!(Document::parse(&doc.content()).unwrap().fuzzy(), 63);
+            doc.set("input", "keyboard", 3);
+            assert_eq!(crate::protocol::Config::from_profile(&doc, 0).fuzzy, 31);
+            assert_eq!(doc.fuzzy(), 63);
+            doc.set("input", "keyboard", 0);
             for windows in [false, true] {
                 let changed = Document::parse(&preset(&doc.content(), windows).unwrap()).unwrap();
                 assert_eq!(changed.fuzzy(), 63);

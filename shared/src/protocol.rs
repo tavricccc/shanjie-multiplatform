@@ -126,7 +126,7 @@ impl Config {
             meme: p.flag("engine", "meme_pack", true),
             rerank: p.flag("engine", "rerank", true),
             rerank_level: crate::profile::RERANK_LEVELS.iter().position(|l| *l == p.get("engine", "rerank_level", "standard")).unwrap_or(1) as u32,
-            fuzzy: p.fuzzy(),
+            fuzzy: if p.number("input", "keyboard", 0) < 3 { p.fuzzy() } else { p.fuzzy() & 31 },
             abbreviation: p.abbreviation(),
             tone3: p.flag("engine", "tone3_sandhi", true),
             quotes: p.flag("engine", "quote_pack", false),
