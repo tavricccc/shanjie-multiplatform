@@ -64,7 +64,7 @@ pub struct Config {
     /// shanjie_engine_set_rerank_level: 0 conservative, 1 standard, 2 aggressive.
     #[serde(default = "standard")]
     pub rerank_level: u32,
-    /// shanjie_engine_set_fuzzy bits: the four sound pairs, then adjacent keys.
+    /// shanjie_engine_set_fuzzy bits: the four sound pairs, adjacent keys, then a one-symbol typo.
     #[serde(default)]
     pub fuzzy: u32,
     /// shanjie_engine_set_tone3: third-tone sandhi, default on as upstream.

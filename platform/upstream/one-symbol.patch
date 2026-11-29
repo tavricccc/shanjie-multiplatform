@@ -1,0 +1,1794 @@
+diff --git a/cli/src/main.rs b/cli/src/main.rs
+index cb49864..1f5ec5c 100644
+--- a/cli/src/main.rs
++++ b/cli/src/main.rs
+@@ -520,7 +520,7 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+                 delta_sound = val()?.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0).ok_or("--fuzzy-delta-sound takes a number above 0")?;
+                 delta_given = true;
+             }
+-            "--fuzzy" => fuzzy = Some(val()?.parse::<u32>().ok().filter(|f| f & !FUZZY_ALL == 0).ok_or("--fuzzy takes flags 0-31")?),
++            "--fuzzy" => fuzzy = Some(val()?.parse::<u32>().ok().filter(|f| f & !FUZZY_ALL == 0).ok_or("--fuzzy takes flags 0-63")?),
+             "--no-recur" => recur = false,
+             "--no-pool-recur" => pool_recur = false,
+             "--pool-mask-diff" => pool_mask_diff = Some(val()?),
+@@ -832,7 +832,7 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+             let key = key.as_str();
+             // The manual mask, once, in the decoder's order with its first path as the base (the engine's `Stretch::masked`; docs/spec/decoder.md §7):
+             // `manual_mask` matches the manual words against the readings that path used.
+-            let used = if lex.manual().is_empty() { Vec::new() } else { lex.path_readings(syls, scored[pool[0]].1.iter().map(|w| (w.0, w.3)), &t3) };
++            let used = if lex.manual().is_empty() { Vec::new() } else { lex.path_readings_with_fuzzy(syls, scored[pool[0]].1.iter().map(|w| (w.0, w.3)), &t3, fuzzy.unwrap_or(0)) };
+             let masked0 = manual_mask(&used, &top0, lex.manual());
+             // docs/spec/semantic-rerank.md §3.1.1: the pool weight and the order it gives (`lm::pool_order`, the engine's function); `view` holds the
+             // pool positions in the order the rerank sees them (the pool's own when the weight does not apply).
+@@ -840,7 +840,7 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+             let reordered = pool_order(&ng0, &bonus, &masked0);
+             if want_mask_diff && pool_on {
+                 out.mask_diff = mask_differs(&reordered, pool_order(&ng0, &bonus, &[]).is_some(), &masked0, &top0, || {
+-                    lex.path_readings(syls, scored[pool[reordered.as_ref().map_or(0, |r| r.0[0])]].1.iter().map(|w| (w.0, w.3)), &t3)
++                    lex.path_readings_with_fuzzy(syls, scored[pool[reordered.as_ref().map_or(0, |r| r.0[0])]].1.iter().map(|w| (w.0, w.3)), &t3, fuzzy.unwrap_or(0))
+                 }, lex.manual());
+             }
+             let (view, ng): (Vec<usize>, Vec<f64>) = match &reordered {
+diff --git a/cli/tests/fuzzy.rs b/cli/tests/fuzzy.rs
+index 342531f..8bc39ec 100644
+--- a/cli/tests/fuzzy.rs
++++ b/cli/tests/fuzzy.rs
+@@ -53,10 +53,10 @@ fn fuzzy_tags_the_summary_counts_an_uncovered_row_wrong_and_goes_on() {
+     assert!(summary(&lm(ROWS, &["--fuzzy", "16"])).contains("'top1': 1,"));
+ }
+ 
+-/// Flags outside 0-31 and text are refused before anything runs.
++/// Flags outside 0-63 and text are refused before anything runs.
+ #[test]
+ fn fuzzy_flags_are_validated() {
+-    for bad in ["32", "-1", "x", ""] {
++    for bad in ["64", "-1", "x", ""] {
+         assert!(!lm(ROWS, &["--fuzzy", bad]).status.success(), "--fuzzy {bad:?}");
+     }
+ }
+@@ -124,3 +124,23 @@ fn fuzzy_delta_sound_is_validated() {
+     }
+     assert!(lm("|知道|ㄗ ㄉㄠˋ\n", &["--fuzzy", "2", "--fuzzy-delta-sound", "2"]).status.success());
+ }
++
++/// docs/spec/decoder.md §6.3: ㄋㄟ is a syllable only the one-symbol table has an alternative for. With the flags 0, 15, 16 and 31 (no bit 5) the
++/// decoder never reads that table: no path, the row counts wrong with an empty dump, as before bit 5 existed. With 32, 48 and 63 the row has candidates (非 is one), and the single
++/// syllable keeps the larger cap of one syllable alone (24 words, `fuzzy::ONE_SYM_SINGLE_TOTAL`, against 12 for a span of several).
++#[test]
++fn a_one_symbol_only_syllable_has_no_path_below_bit_5_and_a_capped_list_with_it() {
++    let rows = "|非|ㄋㄟ\n";
++    for flags in ["0", "15", "16", "31"] {
++        let (s, c) = dump_of(rows, flags, &[]);
++        assert!(c.is_empty() && s.contains("'top1': 0,"), "--fuzzy {flags}: {s} {c:?}");
++    }
++    for flags in ["32", "48", "63"] {
++        let (_, c) = dump_of(rows, flags, &[]);
++        assert!(c.iter().any(|x| x.0 == "非"), "--fuzzy {flags}: {c:?}");
++        assert_eq!(c.len(), core::fuzzy::ONE_SYM_SINGLE_TOTAL, "--fuzzy {flags}");
++    }
++    let (s, _) = dump_of("|我想去|ㄨㄛˇ ㄒㄧㄟˇ ㄑㄩˋ\n", "32", &[]);
++    assert!(s.contains("+fz:32+") && s.contains("'top1': 1,"), "{s}");
++    assert!(summary(&lm("|我想去|ㄨㄛˇ ㄒㄧㄟˇ ㄑㄩˋ\n", &["--fuzzy", "63"])).contains("'top1': 1,"));
++}
+diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+index 894ad60..a789c2b 100644
+--- a/core/include/shanjie.h
++++ b/core/include/shanjie.h
+@@ -221,7 +221,7 @@ int32_t shanjie_engine_set_abbreviation(ShanjieEngine *engine, uint32_t enabled,
+ //   column (`o k` is `ok`; the switch set_english_overwrite), (b) a Zhuyin key in a column before one that is filled (`l s` is
+ //   `ls`; only with set_english_key_order 1 and set_english_reversal_guard 0, so not by default), (c) Space or a tone key that completes a syllable the lexicon lacks (`c u p` Space is
+ //   `cup`, `s 7` is `s7`; Space under set_english alone, a tone key under set_english_key_order), except when the adjacent-key rule
+-//   of set_fuzzy (bit 4) or sandhi (set_tone3: Xˊ without a one-syllable entry whose Xˇ has one, ㄨㄛˊ; X˙ without one whose Xˇ has one, right after a
++//   of set_fuzzy (bit 4), its one-symbol rule (bit 5: a tone key always, Space only when no column of the syllable was overwritten, so `line` stays English) or sandhi (set_tone3: Xˊ without a one-syllable entry whose Xˇ has one, ㄨㄛˊ; X˙ without one whose Xˇ has one, right after a
+ //   second-tone syllable; or X˙ without one, after any syllable of the composition, when one of X, Xˊ, Xˇ, Xˋ has one: ㄌㄧˋ ㄏㄞ˙) accepts the syllable.
+ //   The digit row never reads such a syllable from digit keys: `5 0 6` stays 506 and `1 0 7` 107 whatever set_tone3 says. A word typed in column order whose one-tone syllable exists (`ai`, `ui`, `up`, `mp3` ...)
+ //   never reverts: the candidate list opened right after it adds its lower and upper case as its last two items, and choosing one
+@@ -294,16 +294,22 @@ int32_t shanjie_engine_set_english(ShanjieEngine *engine, uint32_t enabled, Shan
+ //   (an English run is text), so the snapshot is the output before the call. Call it after every engine creation, like set_english.
+ int32_t shanjie_engine_set_english_overwrite(ShanjieEngine *engine, uint32_t enabled, ShanjieOutput **out); // 0 or 1; returns a snapshot
+ // fuzzy input (docs/spec/decoder.md §6): set_fuzzy flags are bits 0-3 the four sound pairs (ㄣ/ㄥ, ㄓ/ㄗ, ㄔ/ㄘ, ㄕ/ㄙ, in that order)
+-//   and bit 4 the adjacent-key slips; any other bit returns 2 with the state unchanged. Default 0 at engine creation, and 0 changes
++//   bit 4 the adjacent-key slips and bit 5 the one-symbol slips (docs/spec/decoder.md §6); any other bit returns 2 with the state unchanged. Default 0 at engine creation, and 0 changes
+ //   nothing. The codes and the snapshot (handled 1, commit "") are those of set_english; the composition is recomputed, so the
+ //   snapshot shows it. A sound pair also reads a word through one syllable replaced by the other of the pair (a lower score); the
+ //   rerank never chooses such a word: a stretch whose n-gram first has one is not reranked, the others offer the model only paths without one.
+ //   Bit 4, with a loaded model and the standard layout (it does nothing with the ETen layout), makes a tone key accept a syllable the
+ //   lexicon lacks when a key typed as a left or right neighbour in its keyboard row would give a syllable it has; the composition
+ //   then shows the word read through that syllable. A syllable already accepted keeps decoding when bit 4 is turned off. The
+-//   candidate window lists such words after the exact ones; choosing one makes the span the word's lexicon reading. Call it after
++//   candidate window lists such words after the exact ones; choosing one makes the span the word's lexicon reading. Bit 5, with a
++//   loaded model and either layout, makes a tone key (and Space, unless it closes a syllable some column of which was overwritten
++//   while typing, which stays English) accept a syllable the lexicon lacks when replacing one symbol of a lexicon syllable by another
++//   of its column (initial, medial or final; the tone kept) would show it: ㄒㄧㄟˇ is read as ㄒㄧㄤˇ, ㄒㄧㄚˇ ... With both bit 4 and bit 5
++//   the adjacent-key readings come first and rank above the one-symbol ones; the ETen layout reads bit 5 only, whatever bit 4 says.
++//   A syllable bit 5 is on for and the lexicon lacks is never written to the learning file, with 48 also one that bit 4 accepted. Turning bit 5 off, or on without bit 4, first stores every
++//   accepted syllable of the composition as the lexicon reading it shows as now, so the text stays. Call it after
+ //   every engine creation, like set_english.
+-int32_t shanjie_engine_set_fuzzy(ShanjieEngine *engine, uint32_t flags, ShanjieOutput **out); // bits 0-4; returns a snapshot
++int32_t shanjie_engine_set_fuzzy(ShanjieEngine *engine, uint32_t flags, ShanjieOutput **out); // bits 0-5; returns a snapshot
+ // third-tone and colloquial sandhi, one switch (docs/spec/decoder.md §6.6, §8.7, docs/spec/keys-and-composition.md §3.2): set_tone3 0 or 1 (2 otherwise, state unchanged),
+ //   default 1 at engine creation; the codes and the snapshot (handled 1, commit "") are those of set_fuzzy, and the composition is recomputed.
+ //   With 1 and a loaded model, a second-tone syllable typed as said (ㄓㄚˊ ㄧㄢˇ) also reads the words whose lexicon reading has the third tone there
+diff --git a/core/src/engine.rs b/core/src/engine.rs
+index 8f4b73f..2729e8e 100644
+--- a/core/src/engine.rs
++++ b/core/src/engine.rs
+@@ -5,7 +5,7 @@ use crate::colloquial::{self, Colloquial, ColloquialTable};
+ use crate::learn::{context_key, is_single, digit_of, last_chars, english_of, english_or_space, is_han, is_space_unit, fine_key, mid_key, local_day, newword_score, next_key, record_key, Learner, Level, Record, EN_PREFIX, NEXT_PREFIX, SENTINEL, NEWWORD, NEWWORD_BREAK, NEWWORD_DIGITS, NEWWORD_MAX, NEWWORD_MIN, NEWWORD_SHADOW, PUNCT_PREFIX};
+ use crate::learn_store::{LearnStore, Opened, StoreError, JOURNAL_MAX};
+ use crate::predict::{predict, predict_digits, predict_english, reading_matches_in, unit_of_syllable, DigitWords, Mode, Unit};
+-use crate::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL};
++use crate::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL, FUZZY_ONE_SYM};
+ use crate::lm::{decode_segment_fuzzy, history, pool_order, rerank_pool, fuzzy_path, CappedLexicon, DecodedWord, Demote, End, Learn, Lm, Profile, RecurGrams, Scored, Sinit, SinitLayer};
+ use crate::trigram::TriMemo;
+ use crate::digits::DigitTable;
+@@ -479,6 +479,12 @@ impl Layout {
+     }
+ }
+ 
++/// The fuzzy flags the decoder, the window and the learning guard read (docs/spec/decoder.md §6.1): the Eten layout has no standard
++/// keyboard rows, so it never reads the adjacent-key bit; every other bit, and the standard layout, as set.
++pub fn effective_fuzzy_for(layout: Layout, flags: u32) -> u32 {
++    if layout == Layout::Eten { flags & !FUZZY_ADJACENT } else { flags }
++}
++
+ /// Which trigger of the direct revert fired (docs/spec/english-mixed.md §3.2; tool hook `Engine::english_reverted`).
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Revert {
+@@ -1061,7 +1067,7 @@ pub struct Engine {
+     /// How many `dispatch` calls the running key is inside: a key that ends a run or a digit buffer first and then dispatches itself again
+     /// calls `dispatch` a second time, and whatever the inner call does nothing about, the key as a whole changed something.
+     depth: u32,
+-    /// Fuzzy input flags (`set_fuzzy`, default 0): bits 0-3 the sound pairs, bit 4 adjacent-key slips.
++    /// Fuzzy input flags (`set_fuzzy`, default 0): bits 0-3 the sound pairs, bit 4 adjacent-key slips, bit 5 one-symbol slips; the decoder reads `effective_fuzzy`.
+     fuzzy: u32,
+     /// Third-tone and colloquial sandhi (`set_tone3`, default on; docs/spec/decoder.md §6.6): the switch handed to `tone3::positions`, and whether the `colloq` rows are read.
+     tone3: bool,
+@@ -1956,11 +1962,17 @@ impl Engine {
+             }
+             let today = self.today();
+             let uses = if new_on { self.new_word_uses(today) } else { Vec::new() };
++            // docs/spec/learning.md §4.5: a syllable only bit 5 accepted is never in a record, a key or a reading.
++            let unk = self.bit5_unknown();
++            let u = |i: usize| unk.get(i).copied().unwrap_or(false);
+             let plans: Vec<_> = self
+                 .fixed
+                 .iter()
+                 .flat_map(|f| {
+                     let Some(pre) = f.pre.as_ref().filter(|p| **p != f.word && !self.is_punct(f.start)) else { return Vec::new() };
++                    if (f.start..f.end).any(u) {
++                        return Vec::new();
++                    }
+                     let off: usize = (0..f.start).map(|i| self.token_width(i)).sum();
+                     let before: String = display.chars().take(off).collect();
+                     let ctx = f.key.clone().unwrap_or_else(|| context_key(&format!("{}{before}", self.left)));
+@@ -1968,6 +1980,10 @@ impl Engine {
+                     // prediction pick (`f.key` set) was made at the end of the composition, so it is `^>$`.
+                     let next = if f.key.is_some() { None } else { self.syls.get(f.end).map(String::as_str) };
+                     let ctx = record_key(ctx, next);
++                    let sentence_start = f.key.is_none() && ctx.starts_with(NEXT_PREFIX);
++                    if sentence_start && u(f.end) {
++                        return Vec::new(); // `^>` + a syllable only bit 5 accepted, or `^>$` made of it: neither key is recorded
++                    }
+                     let reading = self.syls[f.start..f.end].to_vec();
+                     // docs/spec/learning.md §7.1: a sentence-start single character is also learned under the mid key (the next two syllables) and the fine key (the next three, or
+                     // two and `$` when the composition ends there). A mid or fine key is not made when a syllable it needs is missing, English, a digit or punctuation
+@@ -1976,7 +1992,8 @@ impl Engine {
+                     let (a, b, c) = (self.syls.get(f.end), self.syls.get(f.end + 1), self.syls.get(f.end + 2));
+                     let (a, b, c) = (a.map(String::as_str), b.map(String::as_str), c.map(String::as_str));
+                     let deeper: Vec<String> = if is_single(&f.word) && f.key.is_none() && ctx.starts_with(NEXT_PREFIX) {
+-                        [mid_key(a, b), fine_key(a, b, c)].into_iter().flatten().collect()
++                        let (mid_ok, fine_ok) = (!u(f.end + 1), !u(f.end + 1) && !u(f.end + 2));
++                        [mid_ok.then(|| mid_key(a, b)).flatten(), fine_ok.then(|| fine_key(a, b, c)).flatten()].into_iter().flatten().collect()
+                     } else {
+                         Vec::new()
+                     };
+@@ -2069,6 +2086,8 @@ impl Engine {
+         if picked.is_empty() {
+             return out;
+         }
++        // docs/spec/learning.md §4.5: a syllable only bit 5 accepted breaks the run, so it is no part of a new word's reading.
++        let unk = self.bit5_unknown();
+         let mut run: Vec<(usize, char)> = Vec::new();
+         let mut flush = |run: &mut Vec<(usize, char)>| {
+             let take = std::mem::take(run);
+@@ -2101,7 +2120,7 @@ impl Engine {
+         for (p, s) in self.path.iter().zip(self.path_starts()) {
+             let mut cs = p.word.chars();
+             match (cs.next(), cs.next()) {
+-                (Some(c), None) if !p.is_punct && is_han(c) && !NEWWORD_BREAK.contains(c) => run.push((s, c)),
++                (Some(c), None) if !p.is_punct && is_han(c) && !NEWWORD_BREAK.contains(c) && !unk.get(s).copied().unwrap_or(false) => run.push((s, c)),
+                 _ => flush(&mut run),
+             }
+         }
+@@ -2338,13 +2357,23 @@ impl Engine {
+     }
+ 
+     /// Fuzzy input (docs/spec/decoder.md §6): `flags` bits 0-3 are the sound pairs (ㄣ/ㄥ, ㄓ/ㄗ, ㄔ/ㄘ, ㄕ/ㄙ), bit 4 the
+-    /// adjacent-key slips; default 0, and 0 changes nothing. Bit 4 only decides whether `finish_syllable` accepts a syllable the
+-    /// lexicon lacks; a syllable already accepted is decoded whatever the flags say. Recomputes the composition and returns the
+-    /// snapshot, like `set_demote`; on a decode failure the engine resets itself. Bits above 4 are ignored here (the C ABI refuses them).
++    /// adjacent-key slips, bit 5 the one-symbol slips (docs/spec/decoder.md §6); default 0, and 0 changes nothing. Bits 4 and 5 only decide whether
++    /// `finish_syllable` accepts a syllable the lexicon lacks; a syllable already accepted is decoded whatever the flags say, except that bit 5 changes
++    /// which table reads it: when the flags change so that the table reading an accepted syllable changes (bit 5 turned off, or turned on without
++    /// bit 4), every such syllable of the composition (not under a fixed word) is first stored as the lexicon reading it is shown as now, so the
++    /// composition keeps its text and a syllable only the old table knew never has no path. Recomputes the composition and returns the
++    /// snapshot, like `set_demote`; on a decode failure the engine resets itself. Bits above 5 are ignored here (the C ABI refuses them).
+     pub fn set_fuzzy(&mut self, flags: u32) -> Result<Output, EngineError> {
+         self.setting_changed();
+         self.invalidate();
+-        self.fuzzy = flags & FUZZY_ALL;
++        let new = flags & FUZZY_ALL;
++        let (old_eff, new_eff) = (self.effective_fuzzy(), effective_fuzzy_for(self.layout, new));
++        let leaves = old_eff & FUZZY_ONE_SYM != 0 && new_eff & FUZZY_ONE_SYM == 0;
++        let enters = (old_eff & FUZZY_ONE_SYM == 0 || old_eff & FUZZY_ADJACENT != 0) && new_eff & FUZZY_ONE_SYM != 0 && new_eff & FUZZY_ADJACENT == 0;
++        if (leaves || enters) && self.freeze_unknown_syllables(old_eff) {
++            self.cands = None;
++        }
++        self.fuzzy = new;
+         self.clear_pred();
+         if let Err(e) = self.refresh() {
+             self.clear_all();
+@@ -2353,6 +2382,51 @@ impl Engine {
+         self.handled()
+     }
+ 
++    /// The flags the decoder, the window and the learning guard read (`effective_fuzzy_for`).
++    fn effective_fuzzy(&self) -> u32 {
++        effective_fuzzy_for(self.layout, self.fuzzy)
++    }
++
++    /// The learning guard's positions (docs/spec/learning.md §4.5): the syllables of the composition that stand there only because bit 5
++    /// accepted them, i.e. no lexicon syllable, no punctuation or English token, no sandhi or neutral one (the position table marks those unaccepted). Never one
++    /// the user chose from the window (that rewrites the syllable to the lexicon reading). All false without bit 5, so with the flags 0 and 16 nothing of learning changes.
++    fn bit5_unknown(&self) -> Vec<bool> {
++        if self.effective_fuzzy() & FUZZY_ONE_SYM == 0 {
++            return vec![false; self.syls.len()];
++        }
++        let t3 = self.t3();
++        (0..self.syls.len()).map(|i| !self.is_punct(i) && !self.lex.has_syllable(&self.syls[i]) && !t3.get(i).is_some_and(|p| p.unaccepted)).collect()
++    }
++
++    /// `set_fuzzy`'s rewrite: each syllable of the composition the lexicon lacks (not under a fixed word, no punctuation or English token, no sandhi one) is
++    /// stored as the lexicon reading the decode under `old_eff` shows it as (`path_readings_with_fuzzy`); one the path does not cover through a table
++    /// (a learned word's) falls back to its first adjacent, then one-symbol, alternative. Returns whether a syllable changed.
++    fn freeze_unknown_syllables(&mut self, old_eff: u32) -> bool {
++        let t3 = self.t3();
++        let unknown = |i: usize| {
++            !self.fixed.iter().any(|f| f.start <= i && i < f.end) && !self.is_punct(i) && !t3.get(i).is_some_and(|x| x.unaccepted) && !self.lex.has_syllable(&self.syls[i])
++        };
++        let mut edits: Vec<(usize, String)> = Vec::new();
++        for (p, s) in self.path.iter().zip(self.path_starts()) {
++            if p.is_punct || !(s..s + p.syllables).any(unknown) {
++                continue;
++            }
++            let used = self.lex.path_readings_with_fuzzy(&self.syls[s..s + p.syllables], [(p.word.as_str(), p.syllables)], &t3[s..s + p.syllables], old_eff);
++            for i in (s..s + p.syllables).filter(|&i| unknown(i)) {
++                let now = &used[i - s];
++                if self.lex.has_syllable(now) {
++                    edits.push((i, now.clone()));
++                } else if let Some(a) = self.lex.adjacent_alts(now).first().or(self.lex.one_sym_alts(now).first()) {
++                    edits.push((i, a.to_string()));
++                }
++            }
++        }
++        for (i, to) in &edits {
++            self.syls[*i] = to.clone();
++        }
++        !edits.is_empty()
++    }
++
+     /// Third-tone and colloquial sandhi (docs/spec/decoder.md §6.6, §8.7, docs/spec/keys-and-composition.md §3.2): on (the default), `finish_syllable` accepts
+     /// an unaccepted syllable and a neutral syllable K takes, the decoder and the window read the sandhi and the neutral source, and the `colloq` rows of the
+     /// lexicon are read. Off, the position table is empty and those rows are not read; every unaccepted syllable or neutral tail the composition holds (not
+@@ -3896,6 +3970,7 @@ impl Engine {
+     /// the sentence end when there is none. Fixed words score with `lp_F`, the capped score under their reading.
+     fn refresh_lm(&mut self, st: &LmState) -> Result<(), EngineError> {
+         let cfg = st.lm.scoring(self.profile);
++        let fuzzy = self.effective_fuzzy();
+         // The clock (a libc time conversion) is read only when a record could use it.
+         let today = if self.learner.is_empty() { 0 } else { self.today() };
+         // docs/spec/learning.md §8.4: a fixed word the lexicon lacks is a new word picked in the window; once its record is
+@@ -3985,7 +4060,7 @@ impl Engine {
+                 let edges = table.as_deref().filter(|_| !after_run && start == from).map_or_else(Vec::new, |t| self.mixed_edges(t, &st.capped, start, stop));
+                 let mixed = (!edges.is_empty()).then_some((edges.as_slice(), self.mixed_bonus));
+                 let mut best = decode_segment_fuzzy(
+-                    &st.capped, &self.syls[start..stop], &st.lm, cfg, prev, end, BEAM_S1, learn.as_ref(), self.demote, self.fuzzy,
++                    &st.capped, &self.syls[start..stop], &st.lm, cfg, prev, end, BEAM_S1, learn.as_ref(), self.demote, fuzzy,
+                     crate::fuzzy::DELTA_SOUND, self.recur_on.then_some(&self.recur), tone3, mixed,
+                 )
+                 .map_err(|_| EngineError::Internal)?;
+@@ -4005,7 +4080,7 @@ impl Engine {
+                     self.sinit.stretches += 1;
+                     let lift = Learn { sinit: Sinit::Lift, ..*ln };
+                     let lifted = decode_segment_fuzzy(
+-                        &st.capped, &self.syls[start..stop], &st.lm, cfg, prev, end, BEAM_S1, Some(&lift), self.demote, self.fuzzy,
++                        &st.capped, &self.syls[start..stop], &st.lm, cfg, prev, end, BEAM_S1, Some(&lift), self.demote, fuzzy,
+                         crate::fuzzy::DELTA_SOUND, self.recur_on.then_some(&self.recur), tone3, mixed,
+                     )
+                     .map_err(|_| EngineError::Internal)?;
+@@ -4039,7 +4114,7 @@ impl Engine {
+                     let texts: Vec<String> = top.iter().map(|(_, ws)| text_of(ws)).collect();
+                     let cands: Vec<&str> = texts.iter().map(String::as_str).collect();
+                     let ng: Vec<f64> = top.iter().map(|(score, _)| *score).collect();
+-                    let used = || self.lex.path_readings(&self.syls[start..stop], best[0].1.iter().map(|w| (w.0, w.3)), &t3[start..stop]);
++                    let used = || self.lex.path_readings_with_fuzzy(&self.syls[start..stop], best[0].1.iter().map(|w| (w.0, w.3)), &t3[start..stop], fuzzy);
+                     let (masked, bonus, order) = pool_lists(&cands, &ng, used, &manual, pool_recur.then_some(&self.recur), taken.map(|t| t.0));
+                     stretches.push(Stretch {
+                         at: path.len(),
+@@ -4792,7 +4867,7 @@ impl Engine {
+         // and goes on as a syllable of the lexicon, scored as its third tone (`score`) wherever a score is read here.
+         let sandhi = if missing { self.tone3_accepts(&syl) } else { None };
+         let known = !missing || sandhi.is_some();
+-        if !known && !self.adjacent_accepts(&syl) {
++        if !known && !self.adjacent_accepts(&syl) && !self.one_sym_accepts(&syl, tone) {
+             // docs/spec/english-mixed.md §3.4: the adjacent-key rule above had its turn; what it did not take reverts (c).
+             if let Some(o) = self.revert_missing(tone)? {
+                 return Ok(o);
+@@ -4857,6 +4932,18 @@ impl Engine {
+             && !self.lex.adjacent_alts(syl).is_empty()
+     }
+ 
++    /// Fuzzy input, bit 5 (docs/spec/keys-and-composition.md §3.3): a syllable the lexicon lacks is accepted when one symbol of some lexicon syllable,
++    /// replaced by another of its column, shows it. Needs a language model; both layouts (no keyboard row is read). With English mixing on, Space does not
++    /// take a syllable at least one of whose columns was overwritten while typing (`line`, `steam`, `wifi`): that reverts to English (`revert_missing`).
++    /// A tone key does, as a syllable the lexicon lacks always did.
++    fn one_sym_accepts(&self, syl: &str, tone: usize) -> bool {
++        self.fuzzy & FUZZY_ONE_SYM != 0
++            && self.lm.is_some()
++            && !self.lex.has_syllable(syl)
++            && !self.lex.one_sym_alts(syl).is_empty()
++            && !(self.shadow_on() && tone == 0 && self.typed != self.shadow_text())
++    }
++
+     /// Insert one token (a syllable, or punctuation with its fixed word) at the cursor, shift the
+     /// fixed words on its right, recompute; at MAX_SYLLABLES tokens commit everything (docs/spec/keys-and-composition.md §8.2).
+     fn insert_token(&mut self, reading: String, fixed_word: Option<String>, zh: Option<String>) -> Result<Output, EngineError> {
+@@ -5135,7 +5222,7 @@ impl Engine {
+         for l in (1..=self.lex.max_len.min(self.avail())).rev() {
+             let (from, to) = if a == 0 { (0, l) } else { (a - l, a) };
+             let key = &self.syls[from..to];
+-            for (w, reading) in self.lex.tolerant_words(key, self.fuzzy, &t3[from..to]) {
++            for (w, reading) in self.lex.tolerant_words(key, self.effective_fuzzy(), &t3[from..to]) {
+                 if seen.insert(w.to_string()) {
+                     alt.insert(list.len(), reading);
+                     list.push((w.to_string(), l));
+@@ -5344,7 +5431,13 @@ impl Engine {
+         }
+         let syl = |i: usize| self.syls.get(i).map(String::as_str);
+         let (a, b, c) = (syl(end), syl(end + 1), syl(end + 2));
+-        let deeper = if single { vec![mid_key(a, b), fine_key(a, b, c)] } else { Vec::new() };
++        // docs/spec/learning.md §4.5: no key names a syllable only bit 5 accepted.
++        let unk = self.bit5_unknown();
++        let u = |i: usize| unk.get(i).copied().unwrap_or(false);
++        if u(end) {
++            return Vec::new();
++        }
++        let deeper = if single { vec![(!u(end + 1)).then(|| mid_key(a, b)).flatten(), (!u(end + 1) && !u(end + 2)).then(|| fine_key(a, b, c)).flatten()] } else { Vec::new() };
+         std::iter::once(next_key(a)).chain(deeper.into_iter().flatten()).collect()
+     }
+ 
+diff --git a/core/src/ffi.rs b/core/src/ffi.rs
+index 6e13d64..d8682d0 100644
+--- a/core/src/ffi.rs
++++ b/core/src/ffi.rs
+@@ -2680,8 +2680,8 @@ mod tests {
+         let shown = send(e, key(SPACE, '\0')).1;
+         assert!(shown == "星", "exact reading, got {shown}");
+ 
+-        // Any bit above bit 4 is 2 with a NULL out and the state unchanged: 0b1_0001 must not turn bit 0 on.
+-        for flags in [32, 33, 0xffff_ffff] {
++        // Any bit above bit 5 is 2 with a NULL out and the state unchanged: 0b100_0001 must not turn bit 0 on.
++        for flags in [64, 65, 0xffff_ffff] {
+             let (rc, null, ..) = fuzzy(e, flags);
+             assert!(rc == 2 && null, "undefined bit {flags}");
+         }
+@@ -2690,8 +2690,9 @@ mod tests {
+         let (rc, null, handled, preedit, commit) = fuzzy(e, 1);
+         assert!(rc == 0 && !null && handled == 1 && commit.is_empty(), "snapshot");
+         assert!(preedit == "鑫", "the composition is recomputed with the pair on, got {preedit}");
+-        // 0 and 31 are valid; 0 puts the exact answer back.
++        // 0, 31 and 63 (bit 5, one-symbol slips) are valid; 0 puts the exact answer back.
+         assert!(fuzzy(e, 31).0 == 0);
++        assert!(fuzzy(e, 63).0 == 0 && fuzzy(e, 32).0 == 0, "bit 5 is a defined bit");
+         let (rc, _, _, preedit, _) = fuzzy(e, 0);
+         assert!(rc == 0 && preedit == "星", "all off again");
+         unsafe { shanjie_engine_free(e) };
+diff --git a/core/src/fuzzy.rs b/core/src/fuzzy.rs
+index 05e094e..75c023d 100644
+--- a/core/src/fuzzy.rs
++++ b/core/src/fuzzy.rs
+@@ -7,20 +7,27 @@
+ //!   same keyboard row (symbol keys of the standard layout only) and re-composing the keys through the composer's columns
+ //!   (docs/spec/keys-and-composition.md §3.1: a key fills its own column, a second key of the same column replaces) shows some reading; the table maps
+ //!   that shown reading to the lexicon syllables it may have come from.
++//! * one symbol (bit 5, docs/spec/decoder.md §6.2): replace one symbol of a lexicon syllable by any other symbol of the same column
++//!   (initial, medial or final; tone kept, no column added or dropped); a result that is no lexicon syllable maps to the syllables it may have come from.
+ 
+ use crate::engine::Layout;
+ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ 
+-/// Bits of the fuzzy flags (`shanjie_engine_set_fuzzy`, `--fuzzy`): 0-3 the sound pairs, 4 adjacent-key slips.
++/// Bits of the fuzzy flags (`shanjie_engine_set_fuzzy`, `--fuzzy`): 0-3 the sound pairs, 4 adjacent-key slips, 5 one-symbol slips.
+ pub const FUZZY_PAIRS: [(char, char); 4] = [('ㄣ', 'ㄥ'), ('ㄓ', 'ㄗ'), ('ㄔ', 'ㄘ'), ('ㄕ', 'ㄙ')];
+ pub const FUZZY_SOUND: u32 = 0b1111;
+ pub const FUZZY_ADJACENT: u32 = 1 << 4;
+-pub const FUZZY_ALL: u32 = FUZZY_SOUND | FUZZY_ADJACENT;
++pub const FUZZY_ONE_SYM: u32 = 1 << 5;
++pub const FUZZY_ALL: u32 = FUZZY_SOUND | FUZZY_ADJACENT | FUZZY_ONE_SYM;
+ /// Score taken off a word read through one tolerant syllable (log10, as the demotion deltas). The sound pairs' value is 2.5, the
+ /// cell docs/spec/decoder.md §6.1 chose with the shipping setting (the research's 1 was chosen with no word pack,
+ /// no small model and no Kneser-Ney, and let a tolerant common word cover the typed reading); the adjacent-key value is the research's.
+ pub const DELTA_SOUND: f64 = 2.5;
+ pub const DELTA_ADJACENT: f64 = 2.0;
++/// One-symbol slips: as the sound pairs (a wider net than the adjacent keys, so no cheaper than them).
++pub const DELTA_ONE_SYM: f64 = 2.5;
++/// Words kept from the one-symbol readings of a one-syllable span (a multi-syllable span keeps `PER_KEY`): an unknown syllable alone has up to 25 readings.
++pub const ONE_SYM_SINGLE_TOTAL: usize = 24;
+ 
+ /// Keyboard rows (docs/spec/decoder.md §6.2): a key's neighbours are the keys left and right in its row.
+ const ROWS: [&str; 4] = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"];
+@@ -71,13 +78,15 @@ fn normal(syl: &str, pairs: u32) -> String {
+         .collect()
+ }
+ 
+-/// The two tables. Syllables are the lexicon's interned ids.
++/// The tables. Syllables are the lexicon's interned ids.
+ pub struct Tolerance {
+     /// Index = the enabled pairs (1..=15): syllable id -> the other syllables that read the same, sorted by name. Only syllables
+     /// with at least one alternative are present.
+     sound: Vec<HashMap<u32, Box<[u32]>>>,
+     /// Shown reading -> lexicon syllables it may have been typed from, sorted by name.
+     adjacent: HashMap<String, Box<[u32]>>,
++    /// Unknown syllable -> lexicon syllables one symbol of which, replaced by another of its column, shows it, sorted by name.
++    one_sym: HashMap<String, Box<[u32]>>,
+ }
+ 
+ impl Tolerance {
+@@ -119,7 +128,24 @@ impl Tolerance {
+                 }
+             }
+         }
+-        Tolerance { sound, adjacent: shown.into_iter().map(|(s, ids)| (s, by_name(ids))).collect() }
++        // One symbol replaced by any other of its column. A result the lexicon has is no unknown syllable and gets no entry.
++        let all: HashSet<&str> = names.iter().map(String::as_str).collect();
++        let symbols: Vec<char> = ROWS.iter().flat_map(|r| r.chars()).filter_map(|k| Layout::Standard.symbol_of(k).map(|x| x.1)).collect();
++        let mut one: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
++        for (id, n) in names.iter().enumerate().filter(|(id, _)| single.contains(&(*id as u32))) {
++            let (keys, tone) = split(n);
++            for i in 0..keys.len() {
++                for &alt in symbols.iter().filter(|&&a| a != keys[i] && column(a) == column(keys[i])) {
++                    let mut k = keys.clone();
++                    k[i] = alt;
++                    let s = compose(&k) + &tone;
++                    if !all.contains(s.as_str()) {
++                        one.entry(s).or_default().insert(id as u32);
++                    }
++                }
++            }
++        }
++        Tolerance { sound, adjacent: shown.into_iter().map(|(s, ids)| (s, by_name(ids))).collect(), one_sym: one.into_iter().map(|(s, ids)| (s, by_name(ids))).collect() }
+     }
+ 
+     /// Alternatives of syllable `id` with the pairs in `flags` (bits 0-3) enabled.
+@@ -131,6 +157,20 @@ impl Tolerance {
+     pub(crate) fn adjacent(&self, shown: &str) -> &[u32] {
+         self.adjacent.get(shown).map_or(&[], |b| b)
+     }
++
++    /// (entries, SHA-256) of the whole one-symbol table as `unknown<TAB>alt1,alt2,...` lines, the lines sorted by UTF-8 bytes (the alternatives are
++    /// already in name order). `digest_one_sym` in reference/proto/test_fuzzy_ref.py computes the same text; both tests assert the same constant.
++    #[cfg(test)]
++    fn one_sym_digest(&self, names: &[String]) -> (usize, String) {
++        let mut lines: Vec<String> = self.one_sym.iter().map(|(k, v)| format!("{k}\t{}\n", v.iter().map(|&i| names[i as usize].as_str()).collect::<Vec<_>>().join(","))).collect();
++        lines.sort();
++        (lines.len(), crate::eval::sha256_hex(lines.concat().as_bytes()))
++    }
++
++    /// Lexicon syllables an unknown reading may have come from by one symbol replaced within its column.
++    pub(crate) fn one_sym(&self, shown: &str) -> &[u32] {
++        self.one_sym.get(shown).map_or(&[], |b| b)
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -197,7 +237,7 @@ mod tests {
+         let name = |r: &[u32]| r.iter().map(|&i| l.syl_names[i as usize].as_str()).collect::<Vec<_>>().join("-");
+         let readings = |v: &[&str], flags: u32| {
+             let syls = s(v);
+-            l.tolerant_readings(&l.ids(&syls), &syls, flags, &[]).iter().map(|r| name(r)).collect::<Vec<_>>()
++            l.tolerant_readings(&l.ids(&syls), &syls, flags, &[], false).iter().map(|r| name(r)).collect::<Vec<_>>()
+         };
+         // ㄅㄩ is not a lexicon syllable (ㄅㄝ typed with ㄝ as its neighbour ㄩ); ㄗ beside it is legal and stays, even with every flag on.
+         assert_eq!(readings(&["ㄅㄩ", "ㄗ"], FUZZY_ALL), ["ㄅㄝ-ㄗ"]);
+@@ -207,4 +247,68 @@ mod tests {
+         assert_eq!(readings(&["ㄗ", "ㄇㄣ"], 0), Vec::<String>::new());
+         assert_eq!(readings(&["ㄗ", "ㄇㄣ"], FUZZY_ADJACENT), Vec::<String>::new(), "bit 4 alone tolerates no known syllable");
+     }
++
++    /// docs/spec/decoder.md §6.2 (the same examples as `test_one_sym_replaces_a_symbol_within_its_column` in reference/proto/test_fuzzy_ref.py):
++    /// one symbol of a lexicon syllable replaced by any other of its column, the tone kept and no column added or dropped; only a result the lexicon lacks
++    /// has an entry; only syllables with a one-syllable entry are alternatives.
++    #[test]
++    fn one_symbol_replaces_within_the_column() {
++        let l = lex(&["ㄒㄧㄚˇ", "ㄒㄧㄤˇ", "ㄒㄧㄝˇ", "ㄒㄧㄠˇ", "ㄒㄧㄡˇ", "ㄒㄧㄢˇ", "ㄒㄧㄣˇ", "ㄒㄧㄥˇ", "ㄅㄧ", "ㄅㄨ", "ㄅㄚ", "ㄉㄚ"]);
++        let mut eight = vec!["ㄒㄧㄚˇ", "ㄒㄧㄤˇ", "ㄒㄧㄝˇ", "ㄒㄧㄠˇ", "ㄒㄧㄡˇ", "ㄒㄧㄢˇ", "ㄒㄧㄣˇ", "ㄒㄧㄥˇ"];
++        eight.sort();
++        assert_eq!(l.one_sym_alts("ㄒㄧㄟˇ"), eight, "eight lexicon syllables, sorted by name");
++        assert_eq!(l.one_sym_alts("ㄅㄩ"), ["ㄅㄧ", "ㄅㄨ"], "the medial column only; no final is added");
++        assert!(l.one_sym_alts("ㄒㄧㄤˇ").is_empty(), "a syllable the lexicon has gets no entry");
++        assert!(l.one_sym_alts("ㄅㄧㄚ").is_empty(), "no column is added");
++        assert_eq!(l.one_sym_alts("ㄆㄚ"), ["ㄅㄚ", "ㄉㄚ"], "any other initial, not just a neighbour");
++        // A syllable of a pack word only (no one-syllable entry) is no alternative: the decoder reads an unknown syllable alone through the alternatives' entries.
++        let packed = Lexicon::parse("ㄅㄚ-ㄅㄚ 爸爸 -1.0\nㄉㄚ 大 -1.0\n").unwrap();
++        assert_eq!(packed.one_sym_alts("ㄆㄚ"), ["ㄉㄚ"]);
++    }
++
++    /// The flags a decode reads under one table or the other (`Lexicon::tolerant_readings`): without bit 5 (0, 16, any sound bits) only the adjacent table, and
++    /// never the one-symbol one; bit 5 alone only the one-symbol one; both bits the adjacent one first and, as the second source, the one-symbol syllables it does not hold.
++    #[test]
++    fn the_flags_choose_the_table_an_unknown_syllable_is_read_through() {
++        // ㄅㄩ: adjacent ㄅㄧㄝ (ㄝ typed as its neighbour ㄩ), one-symbol ㄅㄧ and ㄅㄨ.
++        let l = lex(&["ㄅㄧㄝ", "ㄅㄧ", "ㄅㄨ", "ㄅㄚ"]);
++        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
++        let name = |r: &[u32]| r.iter().map(|&i| l.syl_names[i as usize].as_str()).collect::<Vec<_>>().join("-");
++        let syls = s(&["ㄅㄩ"]);
++        let read = |flags: u32, extra: bool| l.tolerant_readings(&l.ids(&syls), &syls, flags, &[], extra).iter().map(|r| name(r)).collect::<Vec<_>>();
++        for flags in [0, FUZZY_ADJACENT, FUZZY_SOUND] {
++            assert_eq!(read(flags, false), ["ㄅㄧㄝ"], "flags {flags}: adjacent only, never one_sym");
++            assert!(read(flags, true).is_empty(), "flags {flags}: no second source");
++        }
++        assert_eq!(read(FUZZY_ONE_SYM, false), ["ㄅㄧ", "ㄅㄨ"], "bit 5 alone: one_sym only");
++        assert!(read(FUZZY_ONE_SYM, true).is_empty());
++        assert_eq!(read(FUZZY_ONE_SYM | FUZZY_ADJACENT, false), ["ㄅㄧㄝ"], "both: adjacent first");
++        assert_eq!(read(FUZZY_ONE_SYM | FUZZY_ADJACENT, true), ["ㄅㄧ", "ㄅㄨ"], "both: then the one-symbol ones the adjacent table does not hold");
++    }
++
++    /// With both bits a syllable both tables hold is read once, through the adjacent table; the second source has only the rest. ㄋㄚ is no lexicon
++    /// syllable: ㄇㄚ typed with ㄇ as its neighbour ㄋ (adjacent, and one-symbol too), ㄅㄚ by another initial (one-symbol only).
++    #[test]
++    fn a_syllable_both_tables_hold_is_read_through_the_adjacent_one_only() {
++        let l = lex(&["ㄇㄚ", "ㄅㄚ"]);
++        let syls = vec!["ㄋㄚ".to_string()];
++        let name = |r: Vec<Vec<u32>>| r.iter().map(|r| l.syl_names[r[0] as usize].clone()).collect::<Vec<_>>();
++        let both = FUZZY_ONE_SYM | FUZZY_ADJACENT;
++        assert_eq!(name(l.tolerant_readings(&l.ids(&syls), &syls, both, &[], false)), ["ㄇㄚ"]);
++        assert_eq!(name(l.tolerant_readings(&l.ids(&syls), &syls, both, &[], true)), ["ㄅㄚ"]);
++        assert_eq!(name(l.tolerant_readings(&l.ids(&syls), &syls, FUZZY_ONE_SYM, &[], false)), ["ㄅㄚ", "ㄇㄚ"], "bit 5 alone has both, by name");
++    }
++
++    /// docs/spec/decoder.md §6.2: the one-symbol table of the shipped lexicon (base, overlay, sandhi and names rows, no packs), as a whole. The same
++    /// constant is asserted by `test_one_sym_table_of_the_shipped_lexicon_matches_the_rust_digest` in reference/proto/test_fuzzy_ref.py, which builds
++    /// the table with fuzzy_ref.py: that pair of tests is what keeps the two implementations equal row by row.
++    #[test]
++    fn one_symbol_table_of_the_shipped_lexicon_has_the_pinned_digest() {
++        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
++        let lex = crate::engine::load_lexicon(&root.join("data/lexicon")).unwrap();
++        let (n, sha) = lex.tol().one_sym_digest(&lex.syl_names);
++        assert_eq!((n, sha.as_str()), ONE_SYM_DIGEST);
++    }
++
++    const ONE_SYM_DIGEST: (usize, &str) = (3413, "082a805f3e2011d948d2109b4260ec99fca2fe42acd1d8915f40518a4ae119ef");
+ }
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index d272cad..0370b80 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -633,6 +633,25 @@ impl Lexicon {
+         self.tol().adjacent(shown).iter().map(|&i| self.syl_names[i as usize].as_str()).collect()
+     }
+ 
++    /// One symbol (bit 5): the lexicon syllables that show as the unknown `shown` when one symbol of them is replaced by another of its column
++    /// (docs/spec/decoder.md §6.2), sorted by name. Empty for a syllable the lexicon has.
++    pub fn one_sym_alts(&self, shown: &str) -> Vec<&str> {
++        self.tol().one_sym(shown).iter().map(|&i| self.syl_names[i as usize].as_str()).collect()
++    }
++
++    /// The lexicon syllables an unknown syllable `syl` is read through under `flags` (docs/spec/decoder.md §6.3): without bit 5 only
++    /// the adjacent-key table (the table of every flags value before bit 5 existed: never `one_sym`); bit 5 alone only the one-symbol table; both bits the
++    /// adjacent table first and, with `extra`, the one-symbol syllables the adjacent table does not hold (the second source, a larger penalty).
++    fn unknown_alts(&self, syl: &str, flags: u32, extra: bool) -> Vec<u32> {
++        let one = flags & fuzzy::FUZZY_ONE_SYM != 0;
++        let both = one && flags & fuzzy::FUZZY_ADJACENT != 0;
++        if extra {
++            let adj = self.tol().adjacent(syl);
++            return if both { self.tol().one_sym(syl).iter().copied().filter(|a| !adj.contains(a)).collect() } else { Vec::new() };
++        }
++        if one && !both { self.tol().one_sym(syl).to_vec() } else { self.tol().adjacent(syl).to_vec() }
++    }
++
+     /// The readings (syllable ids) of the words a span may be tolerantly read as: exactly one syllable replaced. A span with an
+     /// unknown syllable (id `u32::MAX`) replaces that syllable by its adjacent alternatives (none when it has two or more
+     /// unknown ones); a span of known syllables replaces each syllable by its fuzzy-sound alternatives (`flags` bits 0-3).
+@@ -640,7 +659,9 @@ impl Lexicon {
+     ///
+     /// `t3` is the span's slice of the sandhi position table (docs/spec/decoder.md §6.6; empty for none): an unknown syllable the table marks unaccepted (or an
+     /// unaccepted tail) was accepted by the sandhi rule, not as a slip, so it has no adjacent reading here, whatever the adjacent bit says: it is read as Xˇ only.
+-    pub(crate) fn tolerant_readings(&self, ids: &[u32], syls: &[String], flags: u32, t3: &[tone3::Pos]) -> Vec<Vec<u32>> {
++    ///
++    /// Bit 5 (docs/spec/decoder.md §6.4): see `unknown_alts`; `extra` asks for the second source of a span read through both bits.
++    pub(crate) fn tolerant_readings(&self, ids: &[u32], syls: &[String], flags: u32, t3: &[tone3::Pos], extra: bool) -> Vec<Vec<u32>> {
+         let mut out = Vec::new();
+         let mut put = |j: usize, alts: &[u32]| {
+             for &a in alts {
+@@ -652,8 +673,8 @@ impl Lexicon {
+         let unknown: Vec<usize> = (0..ids.len()).filter(|&j| ids[j] == u32::MAX).collect();
+         match unknown[..] {
+             [j] if t3.get(j).is_some_and(|p| p.unaccepted) => {}
+-            [j] => put(j, self.tol().adjacent(&syls[j])),
+-            [] if flags & fuzzy::FUZZY_SOUND != 0 => (0..ids.len()).for_each(|j| put(j, self.tol().sound(ids[j], flags))),
++            [j] => put(j, &self.unknown_alts(&syls[j], flags, extra)),
++            [] if flags & fuzzy::FUZZY_SOUND != 0 && !extra => (0..ids.len()).for_each(|j| put(j, self.tol().sound(ids[j], flags))),
+             _ => {}
+         }
+         out
+@@ -678,7 +699,27 @@ impl Lexicon {
+         if flags & fuzzy::FUZZY_SOUND == 0 && !ids.contains(&u32::MAX) {
+             return (Vec::new(), Vec::new());
+         }
+-        self.pick(self.tolerant_readings(ids, syls, flags, t3), ids, per_reading, total, entry, &HashSet::new())
++        self.pick(self.tolerant_readings(ids, syls, flags, t3, false), ids, per_reading, total, entry, &HashSet::new())
++    }
++
++    /// The second source of a span with an unknown syllable under both bit 4 and bit 5: the words of the one-symbol readings that the adjacent-key
++    /// readings do not hold, without the words `taken` (those `tolerant_pick` found). Nothing under any other flags.
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn tolerant_pick_extra<'a>(
++        &self,
++        ids: &[u32],
++        syls: &[String],
++        flags: u32,
++        t3: &[tone3::Pos],
++        per_reading: usize,
++        total: usize,
++        entry: impl Fn(usize) -> (&'a str, f64),
++        taken: &HashSet<&str>,
++    ) -> (Vec<(usize, Vec<u32>)>, Vec<(&'a str, f64, usize, usize)>) {
++        if !ids.contains(&u32::MAX) || flags & fuzzy::FUZZY_ONE_SYM == 0 || flags & fuzzy::FUZZY_ADJACENT == 0 {
++            return (Vec::new(), Vec::new());
++        }
++        self.pick(self.tolerant_readings(ids, syls, flags, t3, true), ids, per_reading, total, entry, taken)
+     }
+ 
+     /// The sandhi source of a span (docs/spec/decoder.md §6.6): `tolerant_pick` over the readings `tone3::readings` gives for the span's slice `t3` of the
+@@ -777,7 +818,11 @@ impl Lexicon {
+         let entry = |p: usize| (self.word(p), self.ents[p].score);
+         let name = |r: &[u32]| r.iter().map(|&i| self.syl_names[i as usize].clone()).collect::<Vec<String>>();
+         let (readings, words) = self.tolerant_pick(&ids, key, flags, t3, usize::MAX, usize::MAX, entry);
++        // Both bit 4 and bit 5: the adjacent-key words are listed first, then the one-symbol words they do not hold (docs/spec/decoder.md §6.4).
++        let taken: HashSet<&str> = words.iter().map(|w| w.0).collect();
++        let (extra_readings, extra_words) = self.tolerant_pick_extra(&ids, key, flags, t3, usize::MAX, usize::MAX, entry, &taken);
+         let mut out: Vec<(&str, Vec<String>)> = words.into_iter().map(|(w, _, _, a)| (w, name(&readings[a].1))).collect();
++        out.extend(extra_words.into_iter().map(|(w, _, _, a)| (w, name(&extra_readings[a].1))));
+         let (readings, words) = self.tone3_pick(&ids, t3, usize::MAX, usize::MAX, entry);
+         let taken: HashSet<&str> = words.iter().map(|w| w.0).collect();
+         // Then K's one-syllable words and the neutral source's, the order the decoder reads them in.
+@@ -799,12 +844,19 @@ impl Lexicon {
+     /// `t3` is the position table of `syls` (`tone3::positions`, docs/spec/decoder.md §6.6): a word read through the sandhi source is given under the lexicon
+     /// reading it was found under too. An empty `t3` (or all empty positions) is the table of the switch off.
+     pub fn path_readings<'a>(&self, syls: &[String], words: impl IntoIterator<Item = (&'a str, usize)>, t3: &[tone3::Pos]) -> Vec<String> {
++        self.path_readings_with_fuzzy(syls, words, t3, 0)
++    }
++
++    /// `path_readings` with the flags the path was decoded under (docs/spec/decoder.md §7): bit 5 reads an unknown syllable through the
++    /// one-symbol table, bits 4 and 5 through both. The sound bits (0-3) are masked out, so they never reach the readings (and the manual-word mask).
++    pub fn path_readings_with_fuzzy<'a>(&self, syls: &[String], words: impl IntoIterator<Item = (&'a str, usize)>, t3: &[tone3::Pos], flags: u32) -> Vec<String> {
++        let flags = flags & (fuzzy::FUZZY_ADJACENT | fuzzy::FUZZY_ONE_SYM);
+         let mut out: Vec<String> = Vec::with_capacity(syls.len());
+         for (w, l) in words {
+             let at = out.len();
+             let Some(span) = syls.get(at..at + l) else { return syls.to_vec() };
+             // `tolerant_words` with the table: the adjacent readings of an unknown syllable that is no unaccepted one, then the sandhi readings.
+-            let tolerated = self.tolerant_words(span, 0, t3.get(at..at + l).unwrap_or(&[])).into_iter().find(|(tw, _)| *tw == w);
++            let tolerated = self.tolerant_words(span, flags, t3.get(at..at + l).unwrap_or(&[])).into_iter().find(|(tw, _)| *tw == w);
+             match tolerated {
+                 Some((_, reading)) => out.extend(reading),
+                 None => out.extend_from_slice(span),
+diff --git a/core/src/lm.rs b/core/src/lm.rs
+index 84feea6..98c29bb 100644
+--- a/core/src/lm.rs
++++ b/core/src/lm.rs
+@@ -1414,7 +1414,7 @@ struct Source {
+     /// The reading's syllables when it is a tolerant one (what learning is looked up under); `None` for the typed one.
+     names: Option<Vec<String>>,
+     /// The fuzzy-word marker (docs/spec/decoder.md §6.5): a tolerant source of a span with no unknown syllable, i.e. a fuzzy-sound
+-    /// alternative. An adjacent-key source (a span with an unknown syllable) and the typed reading are not.
++    /// alternative. An adjacent-key or one-symbol source (a span with an unknown syllable) and the typed reading are not.
+     sound: bool,
+     /// A tolerant source's words (entry positions), already chosen; unused for the exact one.
+     picked: Vec<usize>,
+@@ -1443,12 +1443,26 @@ impl CappedLexicon {
+             }
+         };
+         if fuzzy & crate::fuzzy::FUZZY_SOUND != 0 || ids.contains(&u32::MAX) {
+-            let pen = if ids.contains(&u32::MAX) { crate::fuzzy::DELTA_ADJACENT } else { delta_sound };
++            let unknown = ids.contains(&u32::MAX);
++            // docs/spec/decoder.md §6.3: bit 5 alone reads an unknown syllable through the one-symbol table only (its own penalty, and
++            // the larger cap for one syllable alone); without bit 5 only through the adjacent table (every flags value before bit 5); both bits: the
++            // adjacent table first, then (below) the one-symbol readings it does not hold.
++            let one_only = fuzzy & crate::fuzzy::FUZZY_ONE_SYM != 0 && fuzzy & crate::fuzzy::FUZZY_ADJACENT == 0;
++            let pen = match (unknown, one_only) {
++                (false, _) => delta_sound,
++                (true, false) => crate::fuzzy::DELTA_ADJACENT,
++                (true, true) => crate::fuzzy::DELTA_ONE_SYM,
++            };
++            let one_total = if ids.len() == 1 { crate::fuzzy::ONE_SYM_SINGLE_TOTAL } else { PER_KEY };
++            let t3_span = tone3.map_or(&[][..], |t| t.0);
+             // The words and the readings are chosen by the one function the candidate window uses too (`Lexicon::tolerant_pick`), here with the
+             // capped scores and the cap per key.
+             // An unaccepted syllable of the sandhi table has no adjacent reading (docs/spec/decoder.md §6.6): it is read through the sandhi source only.
+-            let (readings, words) = base.tolerant_pick(ids, span, fuzzy, tone3.map_or(&[][..], |t| t.0), PER_KEY, PER_KEY, entry);
+-            put(readings, words, pen, !ids.contains(&u32::MAX));
++            let (readings, words) = base.tolerant_pick(ids, span, fuzzy, t3_span, PER_KEY, if one_only && unknown { one_total } else { PER_KEY }, entry);
++            let taken: HashSet<&str> = words.iter().map(|w| w.0).collect();
++            put(readings, words, pen, !unknown);
++            let (readings, words) = base.tolerant_pick_extra(ids, span, fuzzy, t3_span, PER_KEY, one_total, entry, &taken);
++            put(readings, words, crate::fuzzy::DELTA_ONE_SYM, false);
+         }
+         if let Some((t3, delta)) = tone3 {
+             let (readings, words) = base.tone3_pick(ids, t3, PER_KEY, PER_KEY, entry);
+@@ -1473,9 +1487,11 @@ impl CappedLexicon {
+ /// `decode_segment_learned` with fuzzy input (docs/spec/decoder.md §6.2). `fuzzy` holds the sound-pair bits 0-3: a
+ /// word may also be read through one syllable replaced by its fuzzy-sound alternative, scored `delta_sound` lower (the engine and the app
+ /// always pass `fuzzy::DELTA_SOUND`; another value is for the evaluation CLI, docs/spec/decoder.md §6.1). A syllable the lexicon does not have is
+-/// always read through its adjacent-key alternatives (`fuzzy::DELTA_ADJACENT` lower), whatever `fuzzy` says: the switch only decides
+-/// whether such a syllable is accepted when typed. With `fuzzy` 0 and only known syllables the arithmetic is exactly that of
+-/// `decode_segment_learned` before this existed.
++/// read through its adjacent-key alternatives (`fuzzy::DELTA_ADJACENT` lower), whatever bits 0-4 say: the switch only decides
++/// whether such a syllable is accepted when typed. Bit 5 (docs/spec/decoder.md §6) changes which table: with it alone the one-symbol
++/// alternatives (`fuzzy::DELTA_ONE_SYM` lower, up to `fuzzy::ONE_SYM_SINGLE_TOTAL` words for a syllable alone), with it and bit 4 the adjacent ones first
++/// and the one-symbol ones they do not hold after them. Without bit 5 the one-symbol table is never read. With `fuzzy` 0 and only known syllables the
++/// arithmetic is exactly that of `decode_segment_learned` before this existed.
+ #[allow(clippy::too_many_arguments)]
+ pub fn decode_segment_fuzzy<'a>(
+     lex: &'a CappedLexicon,
+diff --git a/core/tests/c/abi_smoke.c b/core/tests/c/abi_smoke.c
+index 78cc6e1..6a0074d 100644
+--- a/core/tests/c/abi_smoke.c
++++ b/core/tests/c/abi_smoke.c
+@@ -463,12 +463,21 @@ static int run_fuzzy(const char *dir) {
+   CHECK(1102, shanjie_engine_set_fuzzy(0, 1, &o) == 1 && o == 0);
+   CHECK(1103, shanjie_engine_set_fuzzy(e, 1, 0) == 1);
+   o = &dummy;
+-  CHECK(1104, shanjie_engine_set_fuzzy(e, 32, &o) == 2 && o == 0);
++  CHECK(1104, shanjie_engine_set_fuzzy(e, 64, &o) == 2 && o == 0);
++  o = &dummy;
++  CHECK(1108, shanjie_engine_set_fuzzy(e, 65, &o) == 2 && o == 0);
+   o = &dummy;
+   CHECK(1105, shanjie_engine_set_fuzzy(e, 0xffffffffu, &o) == 2 && o == 0);
+   CHECK(1106, shanjie_engine_set_fuzzy(e, 31, &o) == 0 && o != 0 && o->handled == 1);
+   shanjie_output_free(o);
+   o = 0;
++  /* bit 5 (one-symbol slips) is a defined bit: 32 and 63 are accepted. */
++  CHECK(1109, shanjie_engine_set_fuzzy(e, 32, &o) == 0 && o != 0 && o->handled == 1);
++  shanjie_output_free(o);
++  o = 0;
++  CHECK(1110, shanjie_engine_set_fuzzy(e, 63, &o) == 0 && o != 0 && o->handled == 1);
++  shanjie_output_free(o);
++  o = 0;
+   CHECK(1107, shanjie_engine_set_fuzzy(e, 0, &o) == 0 && o != 0 && o->handled == 1);
+   shanjie_output_free(o);
+   shanjie_engine_free(e);
+diff --git a/core/tests/engine_fuzzy.rs b/core/tests/engine_fuzzy.rs
+index 9bc3fa4..62c2251 100644
+--- a/core/tests/engine_fuzzy.rs
++++ b/core/tests/engine_fuzzy.rs
+@@ -3,7 +3,7 @@
+ //! core/src/fuzzy.rs; the ABI codes in core/src/ffi.rs and core/tests/c/abi_smoke.c.
+ use core::engine::*;
+ use core::eval::{parse_rows, usable};
+-use core::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL};
++use core::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL, FUZZY_ONE_SYM};
+ use core::lm::{decode_from, decode_from_fuzzy_scored, CappedLexicon, Lm, Profile};
+ use core::{Lexicon, Syls, BEAM_S1};
+ use std::path::PathBuf;
+@@ -37,6 +37,8 @@ fn shared() -> &'static Shared {
+     })
+ }
+ const DAY: i64 = 20_000;
++/// Every bit before the one-symbol bit (what `FUZZY_ALL` was): the older tests below keep their meaning when a bit is added.
++const BITS_0_4: u32 = 0b1_1111;
+ 
+ /// An engine with the model (chat profile) and `flags`; learning on with a fixed clock when `learn`.
+ fn engine(layout: Layout, flags: u32, learn: bool) -> Engine {
+@@ -118,30 +120,37 @@ fn all_off_and_adjacent_only_replay_the_python_golden() {
+ }
+ 
+ /// docs/spec/decoder.md §6.4, a measurement (run with `--ignored --nocapture` in release on the Linux box): per-key latency of the dev302 replay,
+-/// all on (31) against all off. The bound is a p95 ratio of at most 2.
++/// all on (63, bit 5 included) against all off. The bound is a p95 ratio of at most 2. With `SHANJIE_LATENCY_ROWS` (a rows file, `前文|句子|讀音`) the same
++/// is measured on those rows too (docs/spec/decoder.md §6.4: the synthetic one-symbol typos, whose damaged syllable the flags 0 refuse).
+ #[test]
+ #[ignore]
+ fn per_key_latency_all_on_against_all_off() {
+-    let rows = dev302();
+-    let mut p95s = Vec::new();
+-    for flags in [0, FUZZY_ALL] {
+-        let mut e = engine(Layout::Standard, flags, false);
+-        let mut t = Vec::new();
+-        for syls in &rows {
+-            let mut keys: Vec<Key> = syls.iter().flat_map(|s| keys_of(Layout::Standard, s)).collect();
+-            keys.push(Key::new(KeyKind::Enter));
+-            for k in keys {
+-                let t0 = std::time::Instant::now();
+-                e.key(k).unwrap();
+-                t.push(t0.elapsed());
++    let mut sets = vec![("dev302", dev302())];
++    if let Ok(f) = std::env::var("SHANJIE_LATENCY_ROWS") {
++        let rows = parse_rows(&std::fs::read_to_string(f).unwrap()).unwrap();
++        sets.push(("typo rows", rows.into_iter().map(|r| r.reading.expect("a rows file with readings")).collect()));
++    }
++    for (name, rows) in sets {
++        let mut p95s = Vec::new();
++        for flags in [0, FUZZY_ALL] {
++            let mut e = engine(Layout::Standard, flags, false);
++            let mut t = Vec::new();
++            for syls in &rows {
++                let mut keys: Vec<Key> = syls.iter().flat_map(|s| keys_of(Layout::Standard, s)).collect();
++                keys.push(Key::new(KeyKind::Enter));
++                for k in keys {
++                    let t0 = std::time::Instant::now();
++                    e.key(k).unwrap();
++                    t.push(t0.elapsed());
++                }
+             }
++            t.sort();
++            let p = t[t.len() * 95 / 100];
++            println!("{name}, flags {flags}: keys {} p50 {:?} p95 {:?} max {:?}", t.len(), t[t.len() / 2], p, t[t.len() - 1]);
++            p95s.push(p);
+         }
+-        t.sort();
+-        let p = t[t.len() * 95 / 100];
+-        println!("flags {flags}: keys {} p50 {:?} p95 {:?} max {:?}", t.len(), t[t.len() / 2], p, t[t.len() - 1]);
+-        p95s.push(p);
++        println!("{name}: p95 ratio {:.2}", p95s[1].as_secs_f64() / p95s[0].as_secs_f64());
+     }
+-    println!("p95 ratio {:.2}", p95s[1].as_secs_f64() / p95s[0].as_secs_f64());
+ }
+ 
+ // ---------- fuzzy sound ----------
+@@ -199,7 +208,7 @@ fn adjacent_accepts_when_on_and_refuses_when_off() {
+ #[test]
+ fn no_model_never_accepts() {
+     let mut e = Engine::with_lexicon(shared().lex.clone(), Layout::Standard);
+-    e.set_fuzzy(FUZZY_ALL).expect("setting the flags without a model is fine");
++    e.set_fuzzy(BITS_0_4).expect("setting the flags without a model is fine");
+     let o = type_syls(&mut e, Layout::Standard, UNKNOWN);
+     assert_eq!(o.preedit, UNKNOWN);
+     assert!(e.syllables().is_empty());
+@@ -237,7 +246,7 @@ fn shipping_models_take_a_rerank_job_over_tolerant_syllables() {
+     e.load_colloquial(&lm("colloquial.sjlm")).unwrap();
+     e.set_rerank(true).unwrap();
+     e.set_left_context("今天");
+-    e.set_fuzzy(FUZZY_ALL).unwrap();
++    e.set_fuzzy(BITS_0_4).unwrap();
+     for (reading, rescue) in [("ㄗ ㄉㄠˋ ㄋㄧˇ ㄉㄜ˙", true), (&*format!("ㄨㄛˇ {UNKNOWN} ㄉㄠˋ ㄋㄧˇ"), false)] {
+         let o = type_syls(&mut e, Layout::Standard, reading);
+         let n = reading.split(' ').count();
+@@ -260,7 +269,7 @@ fn shipping_models_take_a_rerank_job_over_tolerant_syllables() {
+ /// outgrows the cap is frozen and committed like any other, without an internal error; everything typed comes out as characters.
+ #[test]
+ fn an_accepted_syllable_in_the_head_survives_the_composition_cap() {
+-    let mut e = engine(Layout::Standard, FUZZY_ALL, false);
++    let mut e = engine(Layout::Standard, BITS_0_4, false);
+     let mut sent = String::new();
+     let mut typed = 0;
+     for reading in std::iter::once(UNKNOWN).chain(std::iter::repeat("ㄋㄧˇ ㄏㄠˇ").take(80)) {
+@@ -297,7 +306,7 @@ fn only_the_unknown_syllable_uses_its_alternative() {
+     };
+     assert!(s.lex.entries(&["ㄅㄧㄝ".to_string(), "ㄒㄧㄥ".to_string()]).iter().any(|e| e.0 == "鱉星"), "premise: 鱉星 is a word of the pair's reading");
+     assert!(!surfaces(FUZZY_ADJACENT).iter().any(|w| w == "鱉星"), "bit 4 alone does not read ㄒㄧㄣ as ㄒㄧㄥ");
+-    assert!(surfaces(FUZZY_ALL).iter().any(|w| w == "鱉星"), "with the pair on, the span of the known syllable alone is read through it");
++    assert!(surfaces(BITS_0_4).iter().any(|w| w == "鱉星"), "with the pair on, the span of the known syllable alone is read through it");
+ }
+ 
+ /// docs/spec/decoder.md §6.4, ETen: the neighbour table is the standard layout's keyboard, so with the ETen layout bit 4 accepts nothing (the
+@@ -331,7 +340,7 @@ fn a_sound_pair_costs_its_delta_and_an_adjacent_slip_two() {
+     assert!((exact - word_score(&["ㄗ", "ㄉㄠˋ"], 0b0010, "知道") - core::fuzzy::DELTA_SOUND).abs() < 1e-9);
+     let exact = word_score(&["ㄅㄧㄝ"], 0, "憋");
+     assert!((exact - word_score(&[UNKNOWN], 0, "憋") - 2.0).abs() < 1e-9, "whatever the flags say");
+-    assert!((exact - word_score(&[UNKNOWN], FUZZY_ALL, "憋") - 2.0).abs() < 1e-9);
++    assert!((exact - word_score(&[UNKNOWN], BITS_0_4, "憋") - 2.0).abs() < 1e-9);
+     let s = shared();
+     let v: Vec<String> = ["ㄓ", "ㄉㄠˋ"].iter().map(|x| x.to_string()).collect();
+     let a = decode_from(&s.capped, &v, &s.lm, Profile::Chat, BEAM_S1, "<s>", true).unwrap();
+@@ -513,7 +522,7 @@ fn the_learning_guard_does_not_depend_on_whether_the_learner_has_records() {
+         e.load_tinylm(&lm("tinylm.sjtl")).unwrap();
+         e.load_colloquial(&lm("colloquial.sjlm")).unwrap();
+         e.set_rerank(true).unwrap();
+-        e.set_fuzzy(FUZZY_ALL).unwrap();
++        e.set_fuzzy(BITS_0_4).unwrap();
+         e.set_today(Some(DAY));
+         e.set_learning(true);
+         if taught {
+@@ -618,3 +627,489 @@ fn a_pack_only_syllable_without_a_single_entry_is_not_an_alternative() {
+     assert!(e.syllables().is_empty() && !o.preedit.chars().any(|c| c as u32 >= 0x3400), "refused: no syllable, no decoded character, got {}", o.preedit);
+     let _ = std::fs::remove_dir_all(&dir);
+ }
++
++// ---------- one symbol (bit 5, docs/spec/decoder.md §6) ----------
++
++const ONE: u32 = FUZZY_ONE_SYM;
++fn lname(l: Layout) -> &'static str {
++    if l == Layout::Eten { "Eten" } else { "Standard" }
++}
++/// ㄋㄟ: only the one-symbol table has an alternative; ㄐㄝ: only the adjacent-key one; ㄒㄧㄟˇ (a slip of ㄒㄧㄤˇ, 想) and ㄅㄩ (`UNKNOWN`) are in both.
++const ONLY_ONE: &str = "ㄋㄟ";
++const ONLY_ADJ: &str = "ㄐㄝ";
++const SLIP: &str = "ㄒㄧㄟˇ";
++
++fn premises() {
++    let lex = &shared().lex;
++    for s in [ONLY_ONE, ONLY_ADJ, SLIP, UNKNOWN] {
++        assert!(!lex.has_syllable(s), "premise: {s} is no lexicon syllable");
++    }
++    assert!(lex.adjacent_alts(ONLY_ONE).is_empty() && !lex.one_sym_alts(ONLY_ONE).is_empty(), "premise: {ONLY_ONE} is one-symbol only");
++    assert!(!lex.adjacent_alts(ONLY_ADJ).is_empty() && lex.one_sym_alts(ONLY_ADJ).is_empty(), "premise: {ONLY_ADJ} is adjacent only");
++    assert!(lex.one_sym_alts(SLIP).contains(&"ㄒㄧㄤˇ") && !lex.adjacent_alts(SLIP).is_empty(), "premise: {SLIP} is in both tables");
++    assert!(!lex.one_sym_alts(UNKNOWN).contains(&"ㄅㄧㄝ") && lex.adjacent_alts(UNKNOWN).contains(&"ㄅㄧㄝ"), "premise: {UNKNOWN} is read as ㄅㄧㄝ (憋) by the adjacent table only");
++}
++
++/// docs/spec/keys-and-composition.md §3.3 and docs/spec/decoder.md §6.4: with bit 5 (alone) a syllable the lexicon lacks is accepted on both layouts and the composition shows the word
++/// read through the one-symbol alternatives (想 for ㄒㄧㄟˇ, between 我 and 去); with the bit off it is refused as before; choosing a window word rewrites the
++/// span to the lexicon reading.
++#[test]
++fn one_sym_accepts_a_slip_on_both_layouts_and_shows_the_word() {
++    premises();
++    let typed = ["ㄨㄛˇ", SLIP, "ㄑㄩˋ"];
++    for layout in [Layout::Standard, Layout::Eten] {
++        let mut e = engine(layout, ONE, false);
++        let o = type_syls_in(&mut e, layout, &typed);
++        assert_eq!(o.preedit, "我想去", "{}", lname(layout));
++        assert_eq!(e.syllables(), typed);
++        // The window lists the words of the other readings; choosing 寫 makes the span ㄒㄧㄝˇ.
++        e.set_prediction(false).unwrap();
++        press(&mut e, KeyKind::Left);
++        let o = press(&mut e, KeyKind::Space);
++        let list = window_list(&mut e, o);
++        assert!(list.iter().any(|w| w == "小") && list.iter().any(|w| w == "寫"), "{}: the one-symbol words are listed: {list:?}", lname(layout));
++        press(&mut e, KeyKind::Esc);
++        let o = press(&mut e, KeyKind::Space);
++        select(&mut e, o, "寫");
++        let o = press(&mut e, KeyKind::Enter);
++        assert!(o.preedit.contains('寫'), "{}: {}", lname(layout), o.preedit);
++        assert_eq!(e.syllables()[1], "ㄒㄧㄝˇ", "{}: the span is the word's lexicon reading", lname(layout));
++    }
++    let mut off = engine(Layout::Standard, 0, false);
++    let o = type_syls(&mut off, Layout::Standard, &typed.join(" "));
++    assert_eq!(off.syllables(), ["ㄨㄛˇ"], "bit 5 off: refused, the unfinished syllable stays: {}", o.preedit);
++    // Bit 5 alone does not take what only the adjacent table knows.
++    let mut e = engine(Layout::Standard, ONE, false);
++    let o = type_syls(&mut e, Layout::Standard, ONLY_ADJ);
++    assert!(e.syllables().is_empty(), "{ONLY_ADJ} has no one-symbol alternative: {}", o.preedit);
++}
++
++/// Without a model nothing is accepted (the decoder without one reads no alternative), with bit 5 as with bit 4.
++#[test]
++fn one_sym_needs_a_model() {
++    let mut e = Engine::with_lexicon(shared().lex.clone(), Layout::Standard);
++    e.set_fuzzy(FUZZY_ONE_SYM).unwrap();
++    type_syls(&mut e, Layout::Standard, ONLY_ONE);
++    assert!(e.syllables().is_empty());
++}
++
++/// docs/spec/decoder.md §6.3: `shanjie-eval --fuzzy 0` and `--fuzzy 16` never read the one-symbol table (the decoder
++/// has no path through ㄋㄟ, which only that table knows), `--fuzzy 32` does; and the penalties: a word read through the one-symbol table is
++/// `DELTA_ONE_SYM` (2.5) below the lexicon's reading, through the adjacent table `DELTA_ADJACENT` (2), with both bits on as with either alone.
++#[test]
++fn the_flags_choose_the_table_and_its_penalty() {
++    premises();
++    let s = shared();
++    let nb = |syls: &[&str], flags: u32| {
++        let v: Vec<String> = syls.iter().map(|x| x.to_string()).collect();
++        decode_from_fuzzy_scored(&s.capped, &v, &s.lm, Profile::Chat, BEAM_S1, "<s>", true, flags, core::fuzzy::DELTA_SOUND, None, None)
++    };
++    for flags in [0, FUZZY_ADJACENT, 0b1111, BITS_0_4] {
++        assert!(nb(&[ONLY_ONE], flags).is_err(), "flags {flags}: no path through {ONLY_ONE}");
++    }
++    for flags in [ONE, ONE | FUZZY_ADJACENT, FUZZY_ALL] {
++        assert!(nb(&[ONLY_ONE], flags).is_ok(), "flags {flags}");
++    }
++    // 想 (ㄒㄧㄤˇ) is read through the one-symbol table of ㄒㄧㄟˇ only (the adjacent one holds other syllables), at 2.5 in both settings that have it.
++    let exact = word_score(&["ㄒㄧㄤˇ"], 0, "想");
++    for flags in [ONE, ONE | FUZZY_ADJACENT, FUZZY_ALL] {
++        assert!((exact - word_score(&[SLIP], flags, "想") - core::fuzzy::DELTA_ONE_SYM).abs() < 1e-9, "flags {flags}");
++    }
++    assert!(nb(&[SLIP], FUZZY_ADJACENT).unwrap().iter().all(|(_, ws)| ws.iter().all(|w| w.0 != "想")), "bit 4 alone does not reach 想");
++    // The adjacent table's word keeps 2 when bit 5 joins: ㄅㄩ -> ㄅㄧㄝ (憋) is not a one-symbol reading, so with bit 5 alone it is gone.
++    let exact = word_score(&["ㄅㄧㄝ"], 0, "憋");
++    assert!((exact - word_score(&[UNKNOWN], ONE | FUZZY_ADJACENT, "憋") - core::fuzzy::DELTA_ADJACENT).abs() < 1e-9);
++    assert!(nb(&[UNKNOWN], ONE).unwrap().iter().all(|(_, ws)| ws.iter().all(|w| w.0 != "憋")), "bit 5 alone never reads the adjacent table");
++    assert!(core::fuzzy::DELTA_ONE_SYM > core::fuzzy::DELTA_ADJACENT, "the adjacent-key reading ranks above the wider net");
++}
++
++/// docs/spec/decoder.md §6.1: the ETen layout reads no adjacent key, so a flags value with bit 4 is bit 5 alone there (`effective_fuzzy_for`),
++/// and nothing of the standard keyboard shows through: the window of an accepted ㄅㄩ has no 憋 (a word of the adjacent reading ㄅㄧㄝ), and the standard
++/// layout with the same flags has it.
++#[test]
++fn eten_reads_bit_5_without_the_adjacent_table() {
++    premises();
++    assert_eq!(effective_fuzzy_for(Layout::Eten, 0b11_1111), 0b10_1111);
++    assert_eq!(effective_fuzzy_for(Layout::Standard, 0b11_1111), 0b11_1111);
++    let list = |layout| {
++        let mut e = engine(layout, ONE | FUZZY_ADJACENT, false);
++        e.set_prediction(false).unwrap();
++        type_syls_in(&mut e, layout, &[UNKNOWN]);
++        let o = press(&mut e, KeyKind::Space);
++        window_list(&mut e, o)
++    };
++    assert!(list(Layout::Standard).iter().any(|w| w == "憋"), "premise: the standard layout reads the adjacent table");
++    let eten = list(Layout::Eten);
++    assert!(!eten.is_empty() && !eten.iter().any(|w| w == "憋"), "ETen: {eten:?}");
++}
++
++// ---- the English guard (docs/spec/keys-and-composition.md §3.3) ----
++
++/// The engine with the macOS defaults of English mixing (§4.1: english on, overwrite off, key order on, reversal guard on) and the flags.
++fn english_engine(flags: u32) -> Engine {
++    let mut e = engine(Layout::Standard, flags, false);
++    e.set_english(true).unwrap();
++    e.set_english_overwrite(false).unwrap();
++    e.set_english_key_order(true).unwrap();
++    e.set_english_reversal_guard(true).unwrap();
++    e
++}
++fn raw(e: &mut Engine, keys: &str) -> Output {
++    let mut last = None;
++    for c in keys.chars() {
++        last = Some(match c {
++            ' ' => press(e, KeyKind::Space),
++            c if c.is_ascii_uppercase() => e.key(Key::ch(c, MOD_SHIFT)).unwrap(),
++            c => e.key(Key::ch(c, 0)).unwrap(),
++        });
++    }
++    last.unwrap()
++}
++
++/// docs/spec/english-mixed.md §3.4 and docs/spec/keys-and-composition.md §3.3: with bit 5 alone, Space does not take a syllable one of whose columns was overwritten while typing (the English words below: `line` is ㄠ ㄛ ㄙ ㄍ),
++/// so they revert to English (`revert_missing`); a word typed in column order that the table reads (`go`) is taken; a tone key takes either (`v u o 3` is
++/// ㄒㄧㄟˇ); with the bit off the same keys are English; Shift+letter English is English whatever the flags say.
++#[test]
++fn bit_5_alone_leaves_multi_key_lowercase_english_to_english() {
++    for word in ["line", "live", "steam", "wifi", "sony", "mac", "bug", "max", "hello", "paper"] {
++        let mut e = english_engine(ONE);
++        let o = raw(&mut e, &format!("{word} "));
++        assert!(o.preedit.to_lowercase().starts_with(word) && !o.preedit.chars().any(|c| c as u32 >= 0x3400), "{word}: stays English, got {}", o.preedit);
++    }
++    let mut e = english_engine(ONE);
++    let o = raw(&mut e, "go ");
++    assert!(is_han(&o.preedit), "go: no column was overwritten, so the one-symbol rule takes it: {}", o.preedit);
++    let mut off = english_engine(0);
++    assert!(raw(&mut off, "go ").preedit.starts_with("go"), "off: English");
++    // A tone key: the Threads case.
++    let mut e = english_engine(ONE);
++    let o = raw(&mut e, "vuo3");
++    assert!(is_han(&o.preedit) && e.syllables() == [SLIP], "{}", o.preedit);
++    let mut off = english_engine(0);
++    assert_eq!(raw(&mut off, "vuo3").preedit, "vuo3", "off: the (c) revert to English, as before");
++    for flags in [ONE, ONE | FUZZY_ADJACENT, FUZZY_ALL] {
++        let mut e = english_engine(flags);
++        assert_eq!(raw(&mut e, "Go ").preedit.trim_end(), "Go", "flags {flags}");
++    }
++}
++
++// ---- switching the flags with a composition open (docs/spec/decoder.md §6.4) ----
++
++fn composed(layout: Layout, flags: u32, typed: &[&str]) -> (Engine, String) {
++    let mut e = engine(layout, flags, false);
++    e.set_prediction(false).unwrap();
++    let shown = type_syls_in(&mut e, layout, typed).preedit;
++    assert!(is_han(&shown), "premise: accepted, got {shown}");
++    (e, shown)
++}
++/// Sets the flags, which must not fail nor change the text; then types a syllable and sends the composition.
++fn switch(e: &mut Engine, flags: u32, shown: &str, what: &str) {
++    let o = e.set_fuzzy(flags).unwrap_or_else(|err| panic!("{what}: set_fuzzy({flags}) failed: {err:?}"));
++    assert_eq!(o.preedit, shown, "{what}: the text is as it was");
++}
++fn finish(e: &mut Engine, layout: Layout, what: &str) {
++    let o = type_syls_in(e, layout, &["ㄉㄠˋ"]);
++    assert!(is_han(&o.preedit), "{what}: typing goes on: {}", o.preedit);
++    let commit = e.key(Key::new(KeyKind::Enter)).unwrap_or_else(|err| panic!("{what}: Enter failed: {err:?}")).commit;
++    assert!(is_han(&commit), "{what}: {commit}");
++}
++
++/// docs/spec/decoder.md §6.4 (switching the flags mid-composition): ㄐㄝ (only the adjacent table has it) and ㄅㄩ (read as 憋, a reading the one-symbol table lacks), accepted by bit 4 or bits 4 and 5, then bit 5 is turned
++/// on without bit 4 (16 -> 32, 48 -> 32, 16 -> 0 -> 32): the text does not change, no Error, and the composition goes on. 16 -> 0 alone keeps the syllables.
++#[test]
++fn turning_bit_5_on_alone_keeps_what_the_adjacent_table_read() {
++    premises();
++    for (syl, flags_from) in [(ONLY_ADJ, 16), (UNKNOWN, 16), (ONLY_ADJ, 48), (UNKNOWN, 48)] {
++        let what = format!("{syl} {flags_from} -> 32");
++        let (mut e, shown) = composed(Layout::Standard, flags_from, &[syl]);
++        switch(&mut e, 32, &shown, &what);
++        assert!(shared().lex.has_syllable(&e.syllables()[0]), "{what}: stored as a lexicon reading: {:?}", e.syllables());
++        finish(&mut e, Layout::Standard, &what);
++        if flags_from == 16 {
++            let what = format!("{syl} 16 -> 0 -> 32");
++            let (mut e, shown) = composed(Layout::Standard, 16, &[syl]);
++            switch(&mut e, 0, &shown, &what);
++            assert_eq!(e.syllables(), [syl], "{what}: 16 -> 0 keeps the syllable (accepted_syllable_survives_turning_bit_4_off)");
++            switch(&mut e, 32, &shown, &what);
++            assert!(shared().lex.has_syllable(&e.syllables()[0]), "{what}");
++            finish(&mut e, Layout::Standard, &what);
++        }
++    }
++    // 32 -> 33 (a sound bit joins, still bit 5 alone) is no switch of tables: the syllable stays as typed.
++    let (mut e, shown) = composed(Layout::Standard, 32, &[ONLY_ONE]);
++    switch(&mut e, 33, &shown, "32 -> 33");
++    assert_eq!(e.syllables(), [ONLY_ONE]);
++}
++
++/// docs/spec/decoder.md §6.4 (switching the flags mid-composition), standard and ETen: bit 5 turned off (32 -> 0, ETen 48 -> 16) stores what it read as the lexicon reading, so the text stays, the syllables only that table
++/// knew (ㄋㄟ) have a path, and the standard keyboard's neighbour table never shows through: no 憋 for ㄅㄩ, no 伈 for ㄒㄧㄟˇ in the window.
++#[test]
++fn turning_bit_5_off_keeps_the_text_and_never_leaks_the_adjacent_table() {
++    premises();
++    let typed = ["ㄨㄛˇ", SLIP, "ㄑㄩˋ"];
++    for (layout, from, to) in [(Layout::Standard, 32, 0), (Layout::Eten, 32, 0), (Layout::Eten, 48, 16), (Layout::Standard, 48, 0)] {
++        let what = format!("{} {from} -> {to}", lname(layout));
++        let (mut e, shown) = composed(layout, from, &typed);
++        assert_eq!(shown, "我想去", "{what}");
++        switch(&mut e, to, &shown, &what);
++        assert!(e.syllables().iter().all(|s| shared().lex.has_syllable(s)), "{what}: {:?}", e.syllables());
++        press(&mut e, KeyKind::Left);
++        let o = press(&mut e, KeyKind::Space);
++        let list = window_list(&mut e, o);
++        assert!(!list.iter().any(|w| w == "伈" || w == "憋"), "{what}: no standard-keyboard word: {list:?}");
++        press(&mut e, KeyKind::Esc);
++        finish(&mut e, layout, &what);
++    }
++    for (layout, from, to) in [(Layout::Eten, 32, 0), (Layout::Eten, 48, 16), (Layout::Standard, 32, 0)] {
++        let what = format!("{} {UNKNOWN} {from} -> {to}", lname(layout));
++        let (mut e, shown) = composed(layout, from, &[UNKNOWN]);
++        switch(&mut e, to, &shown, &what);
++        assert!(shown != "憋" || layout == Layout::Standard, "{what}");
++        let o = press(&mut e, KeyKind::Space);
++        let list = window_list(&mut e, o);
++        assert!(layout == Layout::Standard || !list.iter().any(|w| w == "憋"), "{what}: {list:?}");
++    }
++    // ㄋㄟ, which only the one-symbol table knows, is stored too: turning bit 5 off must not leave a syllable no decoder path covers.
++    let (mut e, shown) = composed(Layout::Standard, 32, &[ONLY_ONE]);
++    switch(&mut e, 0, &shown, "ㄋㄟ 32 -> 0");
++    assert!(shared().lex.has_syllable(&e.syllables()[0]));
++    finish(&mut e, Layout::Standard, "ㄋㄟ 32 -> 0");
++}
++
++// ---- the learning guard (docs/spec/learning.md §4.5) ----
++
++/// Re-picks the character of syllable `at` of an `n`-syllable composition: the first one-character word of its window other than the shown one.
++fn repick(e: &mut Engine, at: usize, n: usize, shown: &str) {
++    press(e, KeyKind::End);
++    for _ in 0..n - (at + 1) {
++        press(e, KeyKind::Left);
++    }
++    let cur: String = shown.chars().nth(at).unwrap().to_string();
++    let mut o = press(e, KeyKind::Space);
++    for _ in 0..o.total {
++        let w = o.candidates[o.selected.unwrap()].clone();
++        if w.chars().count() == 1 && w != cur {
++            press(e, KeyKind::Enter);
++            press(e, KeyKind::End);
++            return;
++        }
++        o = press(e, KeyKind::Right);
++    }
++    panic!("no other one-character word at {at}");
++}
++/// The learner's records (context, reading, word) after typing `typed`, re-picking the characters at `picks` (standard layout, no left context, so the first
++/// syllable's context is the sentence start) and sending the composition.
++fn learned(flags: u32, typed: &[&str], picks: &[usize]) -> Vec<(String, Vec<String>, String)> {
++    let mut e = engine(Layout::Standard, flags, true);
++    e.set_prediction(false).unwrap();
++    let shown = type_syls(&mut e, Layout::Standard, &typed.join(" ")).preedit;
++    assert_eq!(e.syllables(), typed, "premise: every syllable was accepted");
++    assert_eq!(shown.chars().count(), typed.len(), "premise: one character per syllable");
++    for &at in picks {
++        repick(&mut e, at, typed.len(), &shown);
++    }
++    press(&mut e, KeyKind::Enter);
++    e.learner().records().iter().map(|r| (r.context.clone(), r.reading.clone(), r.word.clone())).collect()
++}
++/// The three operations of the contract on a composition around syllable `x`: neighbouring one-character re-picks (a new-word run), a re-pick before `x` at the sentence start
++/// (the coarse `^>x` key), and a re-pick two syllables before `x` (the mid and fine keys).
++fn learn_all(flags: u32, x: &str) -> [Vec<(String, Vec<String>, String)>; 3] {
++    [learned(flags, &["ㄨㄛˇ", x, "ㄑㄩˋ"], &[0, 2]), learned(flags, &["ㄨㄛˇ", x], &[0]), learned(flags, &["ㄨㄛˇ", "ㄏㄠˇ", x], &[0])]
++}
++fn mentions(rs: &[(String, Vec<String>, String)], x: &str) -> bool {
++    rs.iter().any(|(c, r, _)| c.contains(x) || r.iter().any(|s| s == x))
++}
++
++/// docs/spec/learning.md §4.5: with bit 5 on, a syllable only bit 5 accepted (here ㄋㄟ and ㄒㄧㄟˇ, never picked from the window) is in no record: not in a new word's reading
++/// (neighbouring one-character re-picks), not in the sentence-start keys (`^>x`, the mid key, the fine key).
++#[test]
++fn a_syllable_only_bit_5_accepted_is_never_learned() {
++    premises();
++    for x in [ONLY_ONE, SLIP] {
++        for flags in [ONE, ONE | FUZZY_ADJACENT] {
++            for (i, rs) in learn_all(flags, x).iter().enumerate() {
++                assert!(!mentions(rs, x), "flags {flags}, {x}, operation {i}: {rs:?}");
++            }
++        }
++    }
++    // A control: with a legal syllable in the same places, the same operations do record something (the guard is not "no learning at all").
++    for (i, rs) in learn_all(ONE, "ㄏㄠˇ").iter().enumerate() {
++        assert!(!rs.is_empty(), "operation {i}");
++    }
++}
++
++/// docs/spec/learning.md §4.5: with the flags 0 (and so no bit 5 position anywhere), a syllable the third-tone rule accepted that is no lexicon syllable is learned as ever: the new word,
++/// and the sentence-start keys (coarse, mid, fine). The same under 32, where the position table marks it unaccepted and the guard leaves it alone.
++#[test]
++fn a_sandhi_syllable_is_learned_as_before_with_the_flags_0_and_with_bit_5() {
++    let lex = &shared().lex;
++    let t = lex
++        .syllables()
++        .iter()
++        .filter(|s| s.ends_with('ˇ'))
++        .map(|s| s.replace('ˇ', "ˊ"))
++        .find(|s| !lex.has_syllable(s) && core::tone3::unaccepted(lex, s))
++        .expect("a second-tone syllable the third-tone rule accepts that no lexicon reading has");
++    let zero = learn_all(0, &t);
++    assert!(mentions(&zero[0], &t) && mentions(&zero[1], &t) && mentions(&zero[2], &t), "{t}: the three operations learn it as before: {zero:?}");
++    assert_eq!(learn_all(ONE, &t), zero, "{t}: bit 5 does not touch a sandhi syllable's learning");
++}
++
++/// docs/spec/learning.md §4.5: with the flags 16, ㄐㄝ (accepted by bit 4, no lexicon syllable) is learned as ever, in the same three operations. Bit 4 alone has no bit 5 position.
++#[test]
++fn an_adjacent_key_syllable_is_learned_as_before_with_the_flags_16() {
++    premises();
++    let rs = learn_all(16, ONLY_ADJ);
++    assert!(mentions(&rs[0], ONLY_ADJ) && mentions(&rs[1], ONLY_ADJ) && mentions(&rs[2], ONLY_ADJ), "learned as before: {rs:?}");
++    assert_eq!(learn_all(0b1_0001, ONLY_ADJ), rs, "a sound bit beside bit 4 changes nothing about what is learned");
++}
++
++/// docs/spec/learning.md §4.5 and docs/spec/decoder.md §7: a word read through a one-symbol alternative is given under the lexicon reading it was found
++/// under (`path_readings_with_fuzzy`), so a manual word the n-gram's first choice holds that way is protected by the rerank mask; without bit 5 the typed syllable
++/// is given, as `path_readings` always did; and the sound bits (0-3) never reach it.
++#[test]
++fn path_readings_with_fuzzy_follows_the_flags() {
++    premises();
++    let lex = &shared().lex;
++    let typed: Vec<String> = ["ㄨㄛˇ", SLIP, "ㄑㄩˋ"].iter().map(|s| s.to_string()).collect();
++    let words = [("我", 1), ("想", 1), ("去", 1)];
++    let want: Vec<String> = ["ㄨㄛˇ", "ㄒㄧㄤˇ", "ㄑㄩˋ"].iter().map(|s| s.to_string()).collect();
++    assert_eq!(lex.path_readings_with_fuzzy(&typed, words, &[], ONE), want);
++    assert_eq!(lex.path_readings_with_fuzzy(&typed, words, &[], ONE | FUZZY_ADJACENT), want, "both bits: the one-symbol reading is the second source");
++    assert_eq!(lex.path_readings_with_fuzzy(&typed, words, &[], 0), typed, "no bit 5: not the one-symbol table");
++    assert_eq!(lex.path_readings_with_fuzzy(&typed, words, &[], FUZZY_ADJACENT), typed);
++    assert_eq!(lex.path_readings(&typed, words, &[]), typed, "the three-argument form is flags 0");
++    // The sound bits are masked: with ㄓ/ㄗ on, 知 for a typed ㄗ is still given under the typed syllable.
++    let z = vec!["ㄗ".to_string()];
++    assert_eq!(lex.path_readings_with_fuzzy(&z, [("知", 1)], &[], 0b0010), z);
++    assert_eq!(lex.path_readings_with_fuzzy(&z, [("知", 1)], &[], 0b0010 | ONE), z);
++}
++
++/// docs/spec/decoder.md §6.4: the probe sentences (`fixtures/typo-one-sym-probe.tsv`, with the Threads case first: `v u o 3` for ㄒㄧㄤˇ) all come out as written with bit 5 on,
++/// by the engine with the macOS defaults of English mixing; with the bit off the slip is refused or reverts and the text is not the sentence.
++#[test]
++fn typo_one_sym_probe_hits_with_bit_5_and_not_without() {
++    let text = std::fs::read_to_string(root().join("core/tests/fixtures/typo-one-sym-probe.tsv")).unwrap();
++    let mut rows = 0;
++    for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
++        let f: Vec<&str> = line.split('\t').collect();
++        assert_eq!(f.len(), 3, "{line}");
++        let syls: Vec<&str> = f[1].split(' ').collect();
++        let run = |flags: u32| {
++            let mut e = english_engine(flags);
++            e.set_prediction(false).unwrap();
++            e.set_left_context(f[0]);
++            type_syls_in(&mut e, Layout::Standard, &syls).preedit
++        };
++        assert_eq!(run(ONE), f[2], "{line}");
++        assert_ne!(run(0), f[2], "{line}: without the bit the slip is no sentence");
++        rows += 1;
++    }
++    assert!(rows >= 6, "{rows} rows");
++}
++
++// ---- misfires (docs/spec/keys-and-composition.md §3.3) ----
++
++/// The 1,000 most frequent all-lowercase-letter English words of `data/lexicon/english.tsv` (the `E` rows: word, count).
++fn top_english(n: usize) -> Vec<String> {
++    let text = std::fs::read_to_string(root().join("data/lexicon/english.tsv")).unwrap();
++    let mut rows: Vec<(u64, String)> = text
++        .lines()
++        .filter_map(|l| {
++            let f: Vec<&str> = l.split('\t').collect();
++            (f.len() == 3 && f[0] == "E" && !f[1].is_empty() && f[1].chars().all(|c| c.is_ascii_lowercase())).then(|| (f[2].parse().unwrap(), f[1].to_string()))
++        })
++        .collect();
++    rows.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
++    rows.into_iter().take(n).map(|r| r.1).collect()
++}
++/// How many keys of `word` land on a column that an earlier key of the word filled (what the key record calls an overwrite) and the syllable the columns show then.
++fn columns_of(word: &str) -> (usize, String) {
++    let mut cols: [Option<char>; 3] = [None; 3];
++    let mut ow = 0;
++    for c in word.chars() {
++        let (col, sym) = Layout::Standard.symbol_of(c).expect("every letter is a symbol key");
++        ow += usize::from(cols[col].is_some());
++        cols[col] = Some(sym);
++    }
++    (ow, cols.iter().flatten().collect())
++}
++
++/// docs/spec/english-mixed.md §3.4: of the 1,000 most frequent lowercase English words (the macOS defaults of English mixing, `word` and Space), those with an overwritten column (some
++/// column typed over, `n_ow > 0`) are never taken as Chinese with bit 5 alone, whatever the table could read; a word typed in column order whose syllable the lexicon lacks may be
++/// (`go`): the count is printed (`--nocapture`). Words whose syllable the lexicon has are not this rule's: they decide as with the flags 0.
++#[test]
++fn bit_5_alone_takes_no_overwritten_english_word_of_the_thousand_most_frequent() {
++    let lex = &shared().lex;
++    let (mut unknown, mut ow_words, mut ow_caught, mut plain_words, mut plain_caught) = (0, 0, 0, 0, 0);
++    let mut caught = Vec::new();
++    for word in top_english(1000) {
++        let (ow, syl) = columns_of(&word);
++        let mut on = english_engine(ONE);
++        let mut off = english_engine(0);
++        let (a, b) = (raw(&mut on, &format!("{word} ")).preedit, raw(&mut off, &format!("{word} ")).preedit);
++        if lex.has_syllable(&syl) {
++            assert_eq!(a, b, "{word}: a lexicon syllable decides as it did before bit 5");
++            continue;
++        }
++        unknown += 1;
++        let han = is_han(&a);
++        assert!(!is_han(&b), "{word}: premise: with the flags 0 an unknown syllable never becomes Chinese on its own: {b}");
++        if ow > 0 {
++            ow_words += 1;
++            ow_caught += usize::from(han);
++            assert!(!han, "{word}: a column was overwritten, so Space must leave it to English, got {a}");
++        } else {
++            plain_words += 1;
++            plain_caught += usize::from(han);
++            if han {
++                caught.push(word.clone());
++            }
++        }
++    }
++    println!("unknown-syllable words {unknown}: overwritten columns {ow_words} (taken as Chinese {ow_caught}), column order {plain_words} (taken as Chinese {plain_caught}): {}", caught[..caught.len().min(12)].join(" "));
++    assert!(ow_words >= 100 && plain_words >= 30, "premise: both kinds are in the thousand ({ow_words}, {plain_words})");
++}
++
++/// Shift+letter English never goes through `finish_syllable`: with bit 5 alone and with both bits (and all flags) `Word` + Space of the 300 most frequent words stays English.
++#[test]
++fn shift_english_stays_english_with_bit_5() {
++    for flags in [ONE, ONE | FUZZY_ADJACENT, FUZZY_ALL] {
++        let mut e = english_engine(flags);
++        for word in top_english(300) {
++            let mut cap = word.clone();
++            cap[..1].make_ascii_uppercase();
++            let o = raw(&mut e, &format!("{cap} "));
++            assert!(!o.preedit.chars().any(|c| c as u32 >= 0x3400) && o.preedit.to_lowercase().starts_with(&word), "flags {flags}: {cap}: {}", o.preedit);
++            press(&mut e, KeyKind::Esc);
++            e.reset(ResetMode::Discard);
++        }
++    }
++}
++
++/// docs/spec/decoder.md §6.1: clean Chinese typing (every syllable a lexicon syllable: dev302 and the typing test, keys as typed, the macOS defaults of English mixing) comes out of the engine
++/// exactly as it does with the flags 0, with bit 5 alone and with bits 4 and 5 (the sound bits change clean input by design, so they are not in this): no row differs.
++#[test]
++fn clean_chinese_typing_is_identical_with_bit_5() {
++    let mut rows = dev302();
++    let typing = parse_rows(&std::fs::read_to_string(root().join("eval/dev/user-typing.txt")).unwrap()).unwrap();
++    let lex = &shared().lex;
++    rows.extend(usable(lex, typing).into_iter().map(|r| r.reading.clone().unwrap_or_else(|| lex.to_syllables(&r.sent).expect("usable row"))));
++    assert!(rows.len() >= 370, "{} rows", rows.len());
++    let replay = |flags: u32| -> Vec<String> {
++        let mut e = english_engine(flags);
++        rows.iter()
++            .map(|syls| {
++                let mut keys: Vec<Key> = syls.iter().flat_map(|s| keys_of(Layout::Standard, s)).collect();
++                keys.push(Key::new(KeyKind::Enter));
++                keys.into_iter().map(|k| e.key(k).unwrap().commit).collect()
++            })
++            .collect()
++    };
++    let base = replay(0);
++    for flags in [ONE, ONE | FUZZY_ADJACENT] {
++        let got = replay(flags);
++        let diff: Vec<usize> = (0..rows.len()).filter(|&i| got[i] != base[i]).collect();
++        assert!(diff.is_empty(), "flags {flags}: rows {diff:?} differ from the flags 0");
++    }
++}
+diff --git a/core/tests/engine_fuzzy_rerank.rs b/core/tests/engine_fuzzy_rerank.rs
+index 7a4b153..550e628 100644
+--- a/core/tests/engine_fuzzy_rerank.rs
++++ b/core/tests/engine_fuzzy_rerank.rs
+@@ -200,3 +200,86 @@ fn without_a_sound_bit_the_pool_is_the_first_eight() {
+     }
+ }
+ 
++
++/// docs/spec/decoder.md §6.3: a word read through a one-symbol alternative of an unknown syllable is no fuzzy word (like the adjacent-key one: it
++/// is a slip, not a rescue), so the stretch goes to the small model: a job, the pool's paths have no fuzzy word, and `fuzzy_skips` stays 0, with bit 5 alone and with both bits.
++#[test]
++fn a_one_symbol_first_path_is_reranked_and_not_skipped() {
++    let syls = ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"];
++    for flags in [core::fuzzy::FUZZY_ONE_SYM, core::fuzzy::FUZZY_ONE_SYM | core::fuzzy::FUZZY_ADJACENT] {
++        let nb = nbest(&syls, flags);
++        assert!(!nb[0].1 && nb.len() >= 2, "flags {flags}: premise: the n-gram first path (我想去) has no fuzzy word, with others behind it");
++        assert!(nb.iter().all(|p| !p.1), "flags {flags}: no path of the n-best has a fuzzy word");
++        let mut e = engine(flags);
++        type_syls(&mut e, &syls);
++        let job = e.take_rerank_job().expect("a job for the stretch");
++        assert_eq!(e.fuzzy_skips(), 0, "flags {flags}");
++        assert!(job.candidates()[0].len() >= 2, "flags {flags}: the small model has paths to choose among");
++    }
++}
++
++/// docs/spec/learning.md §4.5 and docs/spec/decoder.md §7: a manual word the n-gram's first path reads through a one-symbol alternative is protected from the rerank
++/// like one typed right (`path_readings_with_fuzzy` hands the mask the lexicon reading, not the typed syllable). 米雅歌 (the manual word of engine_rerank.rs, ㄇㄧˇ ㄧㄚˇ ㄍㄜ) with the
++/// middle syllable typed as an unknown one-symbol slip of ㄧㄚˇ, bit 5 alone, formal, standard strength, the shipping n-gram and small model: it stays 米雅歌 through the rerank. The same
++/// engine on a copy of the lexicon whose manual rows are tagged `slang` (no manual word in the mask) takes it out for another reading: the premise, and the check that fails without the mask.
++#[test]
++fn a_manual_word_typed_with_a_one_symbol_slip_survives_the_rerank() {
++    use core::tinylm::RerankLevel;
++    let lex = &shared().lex;
++    let lmdir = root().join("data/lm");
++    let make = |dir: &Path| {
++        let mut e = Engine::new(dir, Layout::Standard).unwrap();
++        e.load_lm(&lmdir.join("bigram.sjlm")).unwrap();
++        e.load_tinylm(&lmdir.join("tinylm.sjtl")).unwrap();
++        e.set_profile(Profile::Formal).unwrap();
++        e.set_rerank(true).unwrap();
++        e.set_rerank_level(RerankLevel::Standard).unwrap();
++        e.set_fuzzy(core::fuzzy::FUZZY_ONE_SYM).unwrap();
++        e
++    };
++    let shown = |e: &mut Engine, mid: &str| {
++        let ngram = type_syls(e, &["ㄇㄧˇ", mid, "ㄍㄜ"]).preedit;
++        let after = match e.take_rerank_job() {
++            Some(job) => e.apply_rerank(job.run()).unwrap().map_or(ngram.clone(), |o| o.preedit),
++            None => ngram.clone(),
++        };
++        (ngram, after)
++    };
++    // Unknown syllables one symbol away from ㄧㄚˇ (the final column), read as ㄧㄚˇ by the one-symbol table and not by the adjacent one.
++    let slips: Vec<String> = "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"
++        .chars()
++        .map(|c| format!("ㄧ{c}ˇ"))
++        .filter(|u| !lex.has_syllable(u) && lex.one_sym_alts(u).contains(&"ㄧㄚˇ") && !lex.adjacent_alts(u).contains(&"ㄧㄚˇ"))
++        .collect();
++    assert!(!slips.is_empty(), "premise: a one-symbol slip of ㄧㄚˇ");
++    let plain = std::env::temp_dir().join(format!("shanjie-fz-nomanual-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&plain);
++    std::fs::create_dir_all(&plain).unwrap();
++    for f in std::fs::read_dir(root().join("data/lexicon")).unwrap() {
++        let f = f.unwrap().path();
++        let name = f.file_name().unwrap().to_owned();
++        if name == "overlay-add.tsv" {
++            std::fs::write(plain.join(&name), std::fs::read_to_string(&f).unwrap().replace("\tmanual", "\tslang")).unwrap();
++        } else {
++            #[cfg(unix)]
++            std::os::unix::fs::symlink(&f, plain.join(&name)).unwrap();
++            #[cfg(windows)]
++            std::fs::copy(&f, plain.join(&name)).unwrap();
++        }
++    }
++    let (mut kept, mut removed_without) = (0, 0);
++    for u in &slips {
++        let (ngram, after) = shown(&mut make(&root().join("data/lexicon")), u);
++        if ngram != "米雅歌" {
++            continue;
++        }
++        assert_eq!(after, "米雅歌", "{u}: protected like the typed reading");
++        kept += 1;
++        let (ngram, after) = shown(&mut make(&plain), u);
++        assert_eq!(ngram, "米雅歌", "{u}: premise");
++        removed_without += usize::from(after != "米雅歌");
++    }
++    std::fs::remove_dir_all(&plain).unwrap();
++    assert!(kept >= 1, "premise: the n-gram's first is 米雅歌 for some slip of {slips:?}");
++    assert!(removed_without >= 1, "premise: without the mask the rerank takes it out for some slip");
++}
+diff --git a/core/tests/fixtures/typo-one-sym-probe.tsv b/core/tests/fixtures/typo-one-sym-probe.tsv
+new file mode 100644
+index 0000000..f872e87
+--- /dev/null
++++ b/core/tests/fixtures/typo-one-sym-probe.tsv
+@@ -0,0 +1,8 @@
++# TYPO-ONE-SYM probe (docs/spec/decoder.md §6.4): sentences written for this test (CC0). Columns: left context, typed syllables (one of them a slip of one
++# symbol that no lexicon syllable has), the text the engine shows with the one-symbol bit on. core/tests/engine_fuzzy.rs `typo_one_sym_probe_hits_with_bit_5_and_not_without`.
++	ㄨㄛˇ ㄒㄧㄟˇ ㄑㄩˋ	我想去
++	ㄊㄚ ㄏㄣˇ ㄒㄧㄟˇ ㄕㄥ	他很小聲
++	ㄑㄧㄥˇ ㄒㄧㄟˇ ㄒㄧㄚˋ ㄌㄞˊ	請寫下來
++	ㄧㄥˊ ㄇㄨˋ ㄒㄧㄟˇ ㄕˋ	螢幕顯示
++	ㄊㄚ ㄍㄤ ㄕㄨㄟˋ ㄒㄧㄟˇ	他剛睡醒
++今天	ㄨㄛˇ ㄒㄧㄟˇ ㄏㄜ ㄎㄚ ㄈㄟ	我想喝咖啡
+diff --git a/docs/spec/c-abi.md b/docs/spec/c-abi.md
+index 467c086..5bb51e3 100644
+--- a/docs/spec/c-abi.md
++++ b/docs/spec/c-abi.md
+@@ -31,7 +31,7 @@
+ - **新增函式**：加在標頭與 `ffi.rs`，不改既有函式的簽名與意義。
+ - **輸出結構新增欄位**：只加在 `ShanjieOutput` 的尾端（`candidate_vertical`、`english_run_utf16_start`、`english_run_utf16_len` 就是這樣加的）；既有欄位的位置、型別、意義不改。輸出由核心配置、殼只讀，尾端新欄位不會破壞只讀前面欄位的程式，但殼仍要用新標頭重編，不混用。
+ - **新設定**：預設值要讓引擎和沒有這個功能時逐位元相同（例如 `set_fuzzy` 的 0 什麼都不改）；例外是 `set_tone3`（三聲變調與口語變調共用），預設開（`docs/spec/decoder.md` §6.6），0 才和沒有這兩個功能時相同。殼在每次建引擎後把所有設定重送一遍，因為重建的引擎一律從核心預設值開始（§6）。
+-- **位元遮罩**：未定義的位元回 2 且狀態不變（`new_packs` 的 `packs`、`set_fuzzy` 的 `flags`）；新增位元就是延伸可接受的遮罩。
++- **位元遮罩**：未定義的位元回 2 且狀態不變（`new_packs` 的 `packs`、`set_fuzzy` 的 `flags`）；新增位元就是延伸可接受的遮罩（`set_fuzzy` 可接受 0–63，位元 0–3 四對模糊音、位元 4 鄰鍵打錯、位元 5 單一注音打錯；64 起回 2）。
+ - **移除或改簽名**：核心與殼在同一個改動裡改（舊的 `set_english_inline` 就是被 `set_english_overwrite` 取代後刪除，單字表的載入函式也是）。
+ - **改按鍵行為**：`docs/spec/keys-and-composition.md` 的規則表與 `shanjie.h` 在同一個改動裡一起改。
+ - 標頭是 C11，CI 用 `-std=c11 -Wall -Wextra -Werror` 編譯（§9），所以宣告不能有警告。
+diff --git a/docs/spec/decoder.md b/docs/spec/decoder.md
+index 8e0d558..35e7197 100644
+--- a/docs/spec/decoder.md
++++ b/docs/spec/decoder.md
+@@ -224,37 +224,47 @@
+ 
+ ### 6.1 位元與分數
+ 
+-`shanjie_engine_set_fuzzy(engine, flags, out)`：位元 0–3 是四對模糊音（ㄣ/ㄥ、ㄓ/ㄗ、ㄔ/ㄘ、ㄕ/ㄙ，依此順序），位元 4 是鄰鍵打錯；其他位元非 0 回 2、狀態不變；重算組字區並回傳快照（回傳碼同 `set_english`）。預設 0，0 時一切照舊。殼把四個勾選加一個勾選存在 UserDefaults 的整數鍵 `fuzzyFlags`（沒有值＝0），每次建引擎與設定改變時各送一次；排列選倚天時鄰鍵的勾選反灰（值保留）。CLI：`--fuzzy FLAGS`（0–31），摘要行加 `+fz:FLAGS`；給了 `--fuzzy` 時解不出路徑的列算錯、繼續跑，不中止整個集合。
++`shanjie_engine_set_fuzzy(engine, flags, out)`：位元 0–3 是四對模糊音（ㄣ/ㄥ、ㄓ/ㄗ、ㄔ/ㄘ、ㄕ/ㄙ，依此順序），位元 4 是鄰鍵打錯（`FUZZY_ADJACENT` ＝ 16），位元 5 是單一注音打錯（`FUZZY_ONE_SYM` ＝ 32；`FUZZY_ALL` ＝ 63）；其他位元非 0 回 2、狀態不變；重算組字區並回傳快照（回傳碼同 `set_english`）。預設 0，0 時一切照舊。殼把四個勾選加兩個勾選（鄰鍵打錯、單一注音打錯）存在 UserDefaults 的整數鍵 `fuzzyFlags`（沒有值＝0，只留位元 0–5），每次建引擎與設定改變時各送一次；排列選倚天時鄰鍵的勾選反灰（值保留），單一注音打錯的勾選照常可用。倚天排列沒有標準排列的鍵盤列，核心讀的旗標（`effective_fuzzy`）把位元 4 清掉、其他位元照舊，所以倚天下 48 與 32 相同、鄰鍵表不會洩漏進來。CLI：`--fuzzy FLAGS`（0–63），摘要行加 `+fz:FLAGS`；給了 `--fuzzy` 時解不出路徑的列算錯、繼續跑，不中止整個集合。
+ 
+ | 常數 | 值 | 意義 |
+ |---|---|---|
+ | `DELTA_SOUND` | 2.5 | 經一個模糊音音節讀到的詞減這麼多（log10） |
+ | `DELTA_ADJACENT` | 2.0 | 經鄰鍵替代讀音讀到的詞減這麼多 |
++| `DELTA_ONE_SYM` | 2.5 | 經單一注音替代讀音讀到的詞減這麼多（比鄰鍵網撒得寬，不比它便宜） |
++| `ONE_SYM_SINGLE_TOTAL` | 24 | 一個詞庫沒有的音節單獨成一段、讀到單一注音替代讀音時，最多取這麼多個詞（多音節的段仍是 `PER_KEY` ＝ 12；一個未知音節單獨有最多 25 個讀音） |
+ 
+ `--fuzzy-delta-sound D`（只給評測）換掉 2.5；不等於預設時摘要行標記變 `+fz:FLAGS:dD`。
+ 
+ ### 6.2 容錯表
+ 
+-載入詞庫時（第一次需要時才建，只建一次）從詞庫音節集合建兩張表，定義和 `reference/proto/fuzzy_ref.py` 相同：
++載入詞庫時（第一次需要時才建，只建一次）從詞庫音節集合建三張表，定義和 `reference/proto/fuzzy_ref.py` 相同：
+ 
+ - **模糊音**：每種啟用組合（1–15）一張。把啟用的對合併到對裡的第一個符號（聲調符號保留）後相同的詞庫音節互為替代讀音。
+ - **鄰鍵**：標準排列的鍵盤列 `1234567890-=`、`qwertyuiop[]`、`asdfghjkl;'`、`zxcvbnm,./`；把音節的某一個符號鍵換成同一列左右的鄰鍵、再依組字區的欄位規則重新組合（一個鍵填它自己的欄位，同欄的第二個鍵取代第一個）後得到的「顯示讀音」，對應回可能打出它的詞庫音節。聲調鍵與非符號鍵不算。只有「有單音節詞條」的詞庫音節才算鄰鍵替代讀音（詞包的音節可能只出現在多音節詞裡，單獨一個音節就沒有路徑）。
++- **單一注音**（位元 5）：把詞庫音節（同樣只取有單音節詞條的）的某一個注音符號換成同一欄位（聲母 21 個、介音 3 個、韻母 13 個）的任何其他符號，聲調保留，不增不減欄位；得到的音節若不在詞庫，就對應回可能打出它的詞庫音節（每個未知音節的替代讀音依音節名稱排序，跨平台決定）。例如 ㄒㄧㄟˇ 對應 ㄒㄧㄚˇ、ㄒㄧㄝˇ、ㄒㄧㄠˇ、ㄒㄧㄡˇ、ㄒㄧㄢˇ、ㄒㄧㄣˇ、ㄒㄧㄤˇ、ㄒㄧㄥˇ 八個；ㄅㄩ 只換介音欄，對應 ㄅㄧ、ㄅㄨ（不補韻母）。表在 `core/src/fuzzy.rs` 的 `Tolerance::one_sym`、`Lexicon::one_sym_alts`，參考實作在 `reference/proto/fuzzy_ref.py`；兩者逐音節一致由兩支測試的整表摘要比對保證：`core/src/fuzzy.rs` 的 `one_symbol_table_of_the_shipped_lexicon_has_the_pinned_digest` 與 `reference/proto/test_fuzzy_ref.py` 的 `test_one_sym_table_of_the_shipped_lexicon_matches_the_rust_digest`，各自用 `data/lexicon` 建表（基底、疊加層、變調、名單列，不含詞包），把每個未知音節與它的替代讀音序列化成 `未知音節<TAB>替代1,替代2,…` 一行、行依 UTF-8 位元組排序，斷言筆數與 SHA-256 等於同一組常數（現為 3413 筆；詞庫的音節集合或這張表的定義改了就要同時更新兩處常數）。與鄰鍵表相比（用參考實作對 repo 的詞庫算，量於 `bfca27df`：鄰鍵的未知音節 1721 個、單一注音 3413 個、兩者共有 1703 個、只有鄰鍵 18 個、只有單一注音 1710 個，單一注音一個未知音節最多 25 個替代讀音），兩者共有的未知音節約一千七百個，各有只有自己才有的（單一注音約一千七百個、鄰鍵十八個：鄰鍵換鍵後經欄位取代得到的跨欄結果）。詞庫的音節集合變動後這些數字會跟著變。
+ 
+ ### 6.3 解碼
+ 
+ - 每個區段（長度 l 的音節範圍）除了完全吻合的詞庫讀音，另外有「來源」：
+   - 區段全是詞庫音節且啟用了模糊音位元：區段裡每個音節輪流換成它的模糊音替代讀音各查一次（每個詞最多一個音節用容錯），查到、且不是完全吻合讀音的詞，用該詞在各替代讀音中最好的分數，每個替代讀音最多 12 個、合計最多 12 個，減 `DELTA_SOUND`。
+-  - 區段含詞庫沒有的音節（恰好一個）：**一律**（不看鄰鍵位元）用它的鄰鍵替代讀音查，減 `DELTA_ADJACENT`；三聲變調的未收音節與口語讀音的輕聲音節例外，只走變調來源與單字替代讀音（§6.6）。位元只管「收不收這個音節」，所以收下之後再關掉鄰鍵，已收下的音節照樣解得出來，不會進內部錯誤。含兩個以上詞庫沒有的音節的區段沒有容錯來源。
++  - 區段含詞庫沒有的音節（恰好一個）：查哪一張表由位元 5 決定，位元 4 只在兩者同開時才參與（`Lexicon::unknown_alts`），三聲變調的未收音節與口語讀音的輕聲音節例外，只走變調來源與單字替代讀音（§6.6）：
++    - 位元 5 關著（旗標 0–31，含 `--fuzzy 0`、`--fuzzy 16`）：**只**查鄰鍵替代讀音，減 `DELTA_ADJACENT`，絕不讀單一注音表；所以這些旗標下的解碼和位元 5 出現之前逐位元相同，單一注音獨有的未知音節（例如 ㄋㄟ）解不出路徑。
++    - 只開位元 5（旗標 32 起、位元 4 關著，倚天排列下 48 也是）：**只**查單一注音替代讀音，減 `DELTA_ONE_SYM`；音節單獨成一段時最多取 `ONE_SYM_SINGLE_TOTAL` ＝ 24 個詞，多音節的段取 `PER_KEY`。
++    - 位元 4 與 5 同開（標準排列）：兩組來源，鄰鍵的先（減 `DELTA_ADJACENT`，`PER_KEY`），再加單一注音讀音裡鄰鍵表沒有的音節的詞（減 `DELTA_ONE_SYM`，單獨一段取 24，扣掉鄰鍵已取過的詞），所以鄰鍵讀音排在單一注音之前。
++    - 兩種來源都和鄰鍵來源一樣不是容錯詞（§6.5）：進語意校正的候選池、不計 `fuzzy_skips`。
++    - 位元只管「收不收這個音節」，所以收下之後再關掉鄰鍵，已收下的音節照樣解得出來，不會進內部錯誤；位元 5 關掉或在沒有位元 4 的情況下打開時，改變的是「哪一張表讀它」，核心在 `set_fuzzy` 先處理（§6.4）。含兩個以上詞庫沒有的音節的區段沒有容錯來源。
+   - 模糊音只用在全是詞庫音節的區段。
+   - **變調**（預設開，不看模糊音位元）：區段裡的可變調位置與輕聲尾換成上聲的讀音查詞，減 `DELTA_TONE3`；規則、子集順序與上限見 §6.6。
+ - 挑哪些詞、各自在哪個讀音，和候選窗用同一個函式（`Lexicon::tolerant_pick`）；差別只在解碼器每個替代讀音設 `PER_KEY` 上限，窗不設上限。
+ - 容錯扣分放在 δ 裡（留在路徑上），所以 `Engine::total_score` 與語意校正看到的分數就是解碼器用的分數。
+-- 容錯來源的詞用它的詞庫讀音查學習紀錄；寫入只發生在固定的詞上，候選窗選了容錯詞時，那一段的音節已換成該詞的詞庫讀音，所以學到的記錄也是詞庫讀音。學習守門：第一名路徑含詞庫沒有的音節（鄰鍵讀音的詞）的區段不算被學習加分，不計守門跳過。
++- 容錯來源的詞用它的詞庫讀音查學習紀錄；寫入只發生在固定的詞上，候選窗選了容錯詞時，那一段的音節已換成該詞的詞庫讀音，所以學到的記錄也是詞庫讀音。學習守門：第一名路徑含詞庫沒有的音節（鄰鍵或單一注音讀音的詞）的區段不算被學習加分，不計守門跳過。
+ 
+ ### 6.4 收下音節與候選窗
+ 
+ - 鄰鍵位元開著、已載入語言模型、標準排列（倚天排列下位元 4 沒有作用）、這個音節詞庫沒有、且有至少一個替代讀音時，`finish_syllable` 才收下它（存打的讀音），組字區照常顯示解出的字。沒有語言模型時照舊不收（`decode_beam` 讀不了替代讀音）。
+-- 候選窗：某段的清單＝完全吻合的詞條，後面接容錯得到的詞（模糊音開著時的模糊音詞、含詞庫沒有音節時的鄰鍵詞），去掉重複。選了容錯詞，就把那一段的音節換成詞庫讀音，再照一般選詞固定。
++- 單一注音位元（位元 5）開著、已載入語言模型、這個音節詞庫沒有、且單一注音表有至少一個替代讀音時，`finish_syllable` 也收下它（存打的讀音，組字區照常顯示解出的字）；**標準與倚天排列都適用**（只換欄位內的符號，不讀鍵盤列）。順序見 `docs/spec/keys-and-composition.md` §3.2：詞庫音節、三聲變調與口語讀音、鄰鍵、單一注音、回退成英文；位元 4 先於位元 5，所以兩者同開時原本被鄰鍵收下的音節仍由鄰鍵收下。中英混打開著（標準排列、縮寫關）時，空白鍵完成的音節若打的過程中有一欄被覆寫過（`line`、`steam`、`wifi`，影子與打的鍵不同）不收、讓給英文回退；聲調鍵（例如 `v u o 3`）一律收（`docs/spec/english-mixed.md` §3.4）。
++- 候選窗：某段的清單＝完全吻合的詞條，後面接容錯得到的詞（模糊音開著時的模糊音詞、含詞庫沒有音節時的鄰鍵詞或單一注音詞），去掉重複；位元 4 與 5 同開時先列鄰鍵的詞、再列單一注音裡鄰鍵沒有的詞，窗不設詞數上限。選了容錯詞，就把那一段的音節換成詞庫讀音，再照一般選詞固定。
++- **中途切換旗標**：位元 5 關掉（32→0、48→16、48→0，倚天下 32→0、48→16），或在位元 4 關著時打開（0–31→32、16→32、48→32，含兩段的 16→0→32）時，讀組字區裡「詞庫沒有的音節」的那張表會換；核心先把每個這種音節（不在固定詞底下、不是標點或英文 token、不是三聲變調或輕聲位置表認的音節）改存成「換之前的旗標下目前顯示的詞庫讀音」（`Engine::set_fuzzy` 的 `freeze_unknown_syllables`，讀音取自 `path_readings_with_fuzzy`；路徑沒有經過表讀到它時退回它的第一個鄰鍵、再第一個單一注音替代讀音），有音節被改寫時清掉候選窗；所以畫面的字不變、舊表才有的音節不會解不出路徑，倚天也不會讀到標準排列的鄰鍵讀音。只動位元 0–3 或維持原樣（例如 32→33、16→0）不做這個改寫。
+ 
+ ### 6.5 與語意校正的配合
+ 
+@@ -306,7 +316,7 @@
+ - 手動詞＝`overlay-add.tsv` 第 4 欄標籤是 `manual` 的列（由 `tools/build_overlay.py` 從 `overlay-manual.tsv` 接在後面，分數為該字數的 `S_len + MANUAL_BONUS`，`MANUAL_BONUS` = 0.75）。`Lexicon` 讀疊加層時收成 `ManualSet`（詞的字，讀音音節序列）；字數不等於音節數的列不收；其他標籤不收。另外 `data/lexicon/rerank-protect.tsv` 的詞（`docs/spec/lexicon-and-packs.md` §2.12，基底詞也可以）在載入詞庫時併進同一份 `ManualSet`，所以保護集合 = 手動詞加上重排保護詞；它們不改分數也不加詞條。引擎與評測 CLI 共用同一份。
+ - 規則：語意校正某一段的 n-gram 第一名若在某個位置以那個手動詞的音節序列、字面上含有該手動詞，這一段就保護它；候選若沒有在同樣位置保有每一個被保護的手動詞，就在選擇時被遮掉（不能被選）。門檻（τ）與所有分數仍用完整清單算；第一名永遠保有，所以至少有一個可選。遮罩函式只有一個：`tinylm::manual_mask`，由引擎建重排工作時與評測 CLI 建池時各呼叫一次（照解碼器的順序、以解碼器的第一名為保護的基準），結果交給重排函式（`TinyLm::rerank`、`rerank_colloquial`，含 `guarded_pick` 的退回路徑；退回時也只能退到保有的候選），評測 CLI 的 `--tinylm-scores` 寫的也是它。
+ - 前文重現的加重（`docs/spec/semantic-rerank.md` §3.1.1）不重排會拿掉它們的候選到第一名：遮罩照舊對解碼器的第一名算，重排時跟著候選換位置；重排後的第一名是會被遮罩的候選時，那一段不重排。所以前文的加分不會推翻手動詞與重排保護詞的保證。
+-- 音節序列用第一名路徑實際用的讀音（`Lexicon::path_readings`，帶 §6.6 的位置表）：鄰鍵輸入把詞庫沒有的音節讀成替代讀音、三聲變調或輕聲來源讀成詞庫讀音時，用那個詞庫讀音，所以手動詞經由容錯或變調成為第一名時也受保護。
++- 音節序列用第一名路徑實際用的讀音（`Lexicon::path_readings_with_fuzzy`，帶 §6.6 的位置表與解碼用的旗標，只轉送位元 4、5，位元 0–3 不進手動詞遮罩；`path_readings` 是旗標 0 的同名介面、簽名不變）：鄰鍵與單一注音輸入把詞庫沒有的音節讀成替代讀音、三聲變調或輕聲來源讀成詞庫讀音時，用那個詞庫讀音，所以手動詞經由容錯或變調成為第一名時也受保護。
+ - **只對這一次工作的保護**：n-gram 第一名經由中英混合詞的邊（§4.7）解出漢字部分時，引擎建這一段的重排工作時把（漢字部分、那幾個音節、段落開頭這個位置）當成這一次工作的受保護詞，規則和手動詞相同：沒有在段落開頭保有它的候選被遮掉。它不進 `ManualSet`、不寫進 `rerank-protect.tsv`，第一名沒有走那條邊時不保護任何東西，所以沒有英文在前面時同樣的讀音照常重排（`pool_lists` 的最後一個參數；`the_mixed_word_masks_for_its_job_only`、`every_shipped_row_alone_is_its_writing_in_the_six_settings`）。評測 CLI 沒有這條邊，也就沒有這個來源。
+ - 沒有手動詞時完全照舊；`--tinylm-scores` 每列多一個欄位列出被遮掉的候選索引（沒有就是空）。
+ - 重排的其餘部分（融合、τ、δ）見 `docs/spec/semantic-rerank.md`。
+@@ -429,7 +439,7 @@
+ - 光束固定 64，沒有自適應；更長的組字區靠 `MAX_SYLLABLES` 與前段凍結切開，不靠加寬光束。
+ - 解碼第一名是否為異體的常用寫法取決於模型計數；異體排序表只保證詞庫與候選窗的順序，模型計數把少用寫法抬得太高時第一名仍可能是少用寫法。
+ - 降權表目前只有 1 行；粗話與歧視用語類、解剖與醫學詞的降權不做（δ ≥ 1.5 會把「左側睪丸」打成「左側高玩」）。
+-- 模糊音：換出詞庫沒有的音節（例如 ㄓㄨㄚ 打成 ㄗㄨㄚ）時，只有鄰鍵開著才可能收下，而且只走鄰鍵；多於一個音節用容錯的詞不支援；鄰鍵只限標準排列，只容錯詞庫沒有的音節（打錯成另一個合法音節不救）。
++- 模糊音：換出詞庫沒有的音節（例如 ㄓㄨㄚ 打成 ㄗㄨㄚ）時，只有鄰鍵或單一注音開著才可能收下，各走自己的表；多於一個音節用容錯的詞不支援；鄰鍵只限標準排列，單一注音兩種排列都可；兩者都只容錯詞庫沒有的音節（打錯成另一個合法音節不救），單一注音也不增補、不刪減欄位（漏打介音、多打韻母不救）。
+ - 讀音項的 `SANDHI` 免扣不檢查下一個音節是否真的需要變調；讀音項不納入 `total_score`。
+ - 三聲變調（§6.6）只看調號、不看詞的結構：照本調打的陽平後面接上聲時，也多一個上聲的讀法（扣 `DELTA_TONE3`）；一個區段最多查 15 個子集；口語讀音的輕聲音節（§6.6 的 K 規則）在任何音節後都收下，未收輕聲尾只在前一個音節是陽平時收下；位置表以整串組字算，中間的標點與英文會切開一段陽平。
+ - 口語變調（§6.6、§8.7）：輕聲來源只看調號，打輕聲時同音節其他聲調的多字詞都成為候選（扣 `DELTA_NEUTRAL`）；整串第一個音節的輕聲不查；一個區段最多查 15 個讀音；同一個讀音已有別的詞時疊字陰平化的詞不是第一名（紅彤彤）；全用數字鍵的輕聲音節（ㄓㄚ˙ `5 8 7`）在數字層開著時是數字，要打那個詞得照本調打或關掉中英混打；台灣口語的 ˇˊ 稱謂讀法不做。
+diff --git a/docs/spec/english-mixed.md b/docs/spec/english-mixed.md
+index 0bec0b6..56196eb 100644
+--- a/docs/spec/english-mixed.md
++++ b/docs/spec/english-mixed.md
+@@ -83,10 +83,11 @@
+ - **中文項**：由回退開的英文段結束成 token 時（含 (c) 在空白鍵直接成 token），用英文段全部字元的注音重播算中文項（§2），有就記在 token 上；之後 ↓ 的寫法清單最後多一項（§5.2）。所以回退之後再打字或 Backspace 的英文段照樣有中文項，算的是結束時的字串：`o k ␣` 是 ㄜ 的第一個詞條，`o k s ␣` 是 ㄋㄜ 的，`r u s 3 ␣`（`rus3`）是 ㄋㄧˇ 的；`r u s ␣`（ㄋㄧ 不在詞庫）與 `r u s 3 x ␣`（兩個音節）沒有。(c) 在空白鍵的 token 是按鍵紀錄本身，它的欄位加一聲不在詞庫，所以沒有中文項。聲調鍵切分出來的英文 token（§4.3）沒有中文項。
+ - **還原點**只給聲調提前（§4.2）用：(c) 在聲調鍵回退時記下「按聲調前的三欄、影子與按鍵紀錄」。英文段被改過（再打字、Backspace）就丟掉。(a)、(b) 與 (c) 在空白鍵沒有還原點。
+ 
+-### 3.4 與鄰鍵打錯的先後
++### 3.4 與鄰鍵打錯、單一注音打錯的先後
+ 
+ - 「模糊輸入」的鄰鍵位元（`set_fuzzy` 位元 4，預設關）在 `finish_syllable` 對詞庫沒有的音節有一條例外：開著、模型已載入、標準排列、詞庫沒有這個音節而有同一列左右鄰鍵換出的音節時，收下。
+ - 順序固定：先問鄰鍵，收下就是中文，(c) 不發生；沒收下才輪到 (c)。所以鄰鍵開著時，`go`、`cup`、`cp` 這類 (c) 才能打出的字會被收成中文；要英文就用 Shift 或關掉鄰鍵。(a)、(b) 與鄰鍵無關。
++- **單一注音打錯**（`set_fuzzy` 位元 5，預設關；`docs/spec/keys-and-composition.md` §3.3、`docs/spec/decoder.md` §6.4）排在鄰鍵之後、(c) 之前：模型已載入、詞庫沒有這個音節而單一注音表有替代讀音（換掉聲母、介音或韻母的某一個符號）時收下，標準與倚天排列都可，位元 4、5 同開時鄰鍵先問。為了不吃掉多鍵小寫英文，**空白鍵**完成的音節在中英混打開著（標準排列、縮寫關）而且打的過程中有任何一欄被覆寫過（打的鍵和影子不同：`line`、`steam`、`wifi`、`sony`、`mac`、`bug`、`meeting`、`hello` 這類）時單一注音不收，照舊走 (c) 回退成英文；**聲調鍵**完成的音節（`v u o 3`）不受這條限制，一律收成中文。沒有影子（中英混打關、縮寫開、倚天排列）時也不受限。只開位元 5 時，沒被這條守住的簡短小寫英文（打的鍵沒有覆寫過、落在詞庫外音節的 `go`、`cp`、`cpu`）會被收成中文，要英文用 Shift；Shift 開頭打的英文維持英文。
+ - **三聲變調**（`set_tone3`，預設開；`docs/spec/decoder.md` §6.6、`docs/spec/keys-and-composition.md` §3.3）在鄰鍵之前：模型已載入時，**未收音節**（陽平 Xˊ 沒有單字詞條、Xˇ 有，例如 `j i 6` 的 ㄨㄛˊ）與前一個音節是陽平的**未收輕聲尾**（例如 ㄒㄧㄤˊ 之後的 `v u ; 7`）在 `finish_syllable` 收下，不看鄰鍵位元；收下的音節照「詞庫裡的音節」走 §16 的判斷點（注音分數用 Xˇ 算），所以不會在 (c) 回退，除非判斷點判英文。Xˇ 也沒有單字詞條的陽平音節照舊走鄰鍵與 (c)。同一個開關也收**口語讀音的輕聲音節**：X˙ 沒有單字詞條、組字區裡前面已有音節、X、Xˊ、Xˇ、Xˋ 至少一個有單字詞條（ㄌㄧˋ 之後的 `c 9 7`）；它一樣照「詞庫裡的音節」走 §16 的判斷點（注音分數用四個裡單字詞條分數最高的那個算），不會在 (c) 回退，除非判斷點判英文。整串的第一個音節不收，照舊走鄰鍵與 (c)。
+ 
+ ### 3.5 回退當下的輸出
+@@ -228,7 +229,7 @@
+   - Backspace、方向鍵照各單位：Backspace 先刪漢字的音節（token 回到原本的文字：「CP值」刪掉 ㄓˊ 是 `cp`；再打同一個讀音又是「CP值」），再輪到 token；token 被 Backspace 重開成英文段時是使用者打的內容去掉最後一個字母（§5.3）。
+ - **前文結尾是英文**：組字區從頭到游標的音節（起點 0）也可以接在游標前文字結尾的英文後面。條件：中英混打開著；引擎載入了宣告前文長度 L 的會意（`docs/spec/semantic-rerank.md` §5.2：這時核心留著的前文才含單一字母與數字；和語意校正開不開無關，`set_rerank` 不卸載模型）；留著的前文結尾是 1 到 16 個 ASCII 字母或數字，再前一個字元不是字母或數字，而且這一段不是從被截斷的開頭算起。這時把這段英文當成英文 token：組字區開頭的音節等於那段英文某一列的讀音時，解碼器在那幾個音節上有同樣的邊（前文「T」＋ㄒㄩˋ 是「恤」；之後打 ㄕˋ 照解碼是「恤是」）。只用核心已經留著的前文，不多留資料、不經 C ABI 回傳；前文裡的英文不會被改寫。只影響表裡有的（英文、讀音）：前文「Tx」「9T」、前文「T」＋ㄕˋ 都和沒有這條規則時相同。
+ - **建表檢查**（`core/tests/engine_mixed.rs` 的 `the_table_check_finds_a_word_that_replays_into_a_row` 與 `the_words_that_run_into_shipped_rows_are_the_documented_ones`）：`english.tsv` 的 `E` 列、`data/english-extra.txt`、`data/lexicon/names-english.txt` 的每個字，取「首字母大寫」與「全部大寫」兩種寫法，各用 Shift 打進引擎再按空白；有表和沒有表的結果不同就算撞到（直接跑 §4.3 的判斷，含同欄取代）。撞到的列照收，撞到的（列、英文字）與「切開後 ↓ 清單裡有沒有那個英文字」列在 §14 的表，測試 `the_words_that_run_into_shipped_rows_are_the_documented_ones` 斷言檢查的結果恰好等於那張表。`the_table_check_finds_a_word_that_replays_into_a_row` 用合成的表（`k ㄍㄜ`）與字（`keke`）確認這個檢查抓得到。
+-- 限制：英文要先成為 token（Shift 開頭打，或回退成英文），或照 §4.3 整段用 Shift 打成大寫後直接接注音；照欄位順序剛好是合法注音的英文（短詞清單的字）與鄰鍵打錯開著時被收成中文的（§3.4）不會成為 token。只收英文在前、中文在後的詞。Windows 版中英混打關著：解碼器裡沒有混合詞的邊、也沒有收尾鍵切分，清單的那一項照舊。其他見 §14。
++- 限制：英文要先成為 token（Shift 開頭打，或回退成英文），或照 §4.3 整段用 Shift 打成大寫後直接接注音；照欄位順序剛好是合法注音的英文（短詞清單的字）與鄰鍵或單一注音打錯開著時被收成中文的（§3.4）不會成為 token。只收英文在前、中文在後的詞。Windows 版中英混打關著：解碼器裡沒有混合詞的邊、也沒有收尾鍵切分，清單的那一項照舊。其他見 §14。
+ 
+ ## 6. 短詞清單與覆寫過的音節的英文項
+ 
+@@ -448,7 +449,7 @@
+ - 輸入法選單與設定只有標準排列可以用英打；倚天排列與可省略韻母開著時整套規則不生效。
+ - 回退 (c) 在聲調鍵的代價量不到（§13.3），只靠實機回饋；空白鍵的 (c) 做出來的是完成的 token，Esc 不能變回注音（Esc 清掉整個組字區），要用 Backspace 修。
+ - 英文後面接一聲的字（`ok他`）要多按一下空白結束英文段（空白不切分，因為 `feel`、`real`、`keep` 等字的最後兩鍵剛好是詞庫裡的一聲音節）；後面接二、三、四聲且尾音節至少兩個符號時，聲調鍵會切分（`ok我`、`ok吧`、`rust編譯`）。單一符號的尾音節不切，所以 `ok是`（`okg4`）要先按空白。
+-- 鄰鍵打錯開著時，`go`、`cup`、`cp` 會被收成中文，不會變英文（§3.4）。
++- 鄰鍵打錯開著時，`go`、`cup`、`cp` 會被收成中文，不會變英文（§3.4）；單一注音打錯單獨開著時，被收成中文的是沒有覆寫過、又落在詞庫外音節的簡短小寫英文（`go`、`cp`、`cpu`），多鍵覆寫過的（`line`、`steam`）維持英文。
+ - 短詞清單只涵蓋一聲音節在詞庫裡的字；只能靠逆序打出的字（`ls`、`mv`）在「快打時鍵序顛倒不當英文」開著（預設）時要用 Shift 打。
+ - 中英文空格：
+   - 在 Mac 上切換中英文用 Caps Lock 時善解不在作用中，之後在其他輸入法打的英文前面不會有空白；反過來由開頭規則處理。
+@@ -530,7 +531,7 @@
+ - Esc 用注音重播而不是存還原點：英文段是文字，再打字、Backspace 之後仍然能從它的字元算回注音，不必另存狀態；沒改過的英文段重播的結果就是回退當下的欄位。中文項同理，從 token 結束時的字元算。
+ - 回退的文字取照打的順序（按鍵紀錄）而不是欄位順序：顛倒保護關著時 (b) 的英文段才會是使用者打的順序（`ls` 而不是 `sl`）。
+ - (c) 在空白鍵只看總開關、在聲調鍵看「依按鍵順序判斷英文」：空白鍵上這個動作原本什麼都不做，所以零成本；聲調鍵上「我打錯了一個符號、按到聲調才發現」的人原本只要 Backspace，現在要 Esc 重打，與 (b) 是同一類代價。
+-- 鄰鍵先於 (c)：鄰鍵打錯是更常見的原因，兩者共用「詞庫沒有的音節」這個入口，先救得回來的。
++- 鄰鍵與單一注音先於 (c)（鄰鍵又先於單一注音）：打錯一個符號是比「其實想打英文」更常見的原因，三者共用「詞庫沒有的音節」這個入口，先救得回來的；單一注音對空白鍵完成、覆寫過的音節讓給 (c)，避免吃掉多鍵小寫英文。
+ - token 的文字與讀音分開存：讀音留著照打的字，文字是寫法（`english_writing`，一個函式，英文段結束、聲調鍵切分、系統送出三處共用），所以換寫法不動解碼、學習與英文後預測，寫法清單第一項就是 token 目前的文字。
+ - 正式寫法表編進核心而不是載入的資料檔：兩百多行、不需要開關，Mac 與 Windows 的殼都不必多一個載入呼叫或打包步驟。只換全小寫與首字大寫：這兩種是回退與 Shift 開頭自然打出來的樣子，其他大小寫是使用者特地打的。英數狀態不換：那是把鍵盤當一般英文鍵盤用。
+ - 數字用評分切分而不是結構規則：同一串鍵可能是注音也可能是數字（「ㄅㄞ」與 198），合法不等於可能；結構規則在判讀集上的最後正確率低於評分切分（89.8% 對 85.2%），評分切分的純中文最後誤判在 dev302、打字測驗都是 0。θ＝3 保護整串當注音的讀法；不在字母表的注音鍵也算「完成」並套 θ，因為它當場判定、之後改不回來——不套時 dev302 有一列（前文「嗎」尚未解成「碼」）會把 ㄅ 判成 1。
+@@ -650,5 +651,5 @@
+ - 只在完成鍵決定一次，打字中途的顯示不變；含數字的英文在聲調鍵上只比最後一個音節的鍵（多音節不重播）；不做英文與中文的聯合切分、不看右側前文、不學使用者自己的英文。
+ - 不在表裡的 e 要全是字母而且至少 5 個才有分數；更短的、含數字的照舊中文。
+ - 按鍵紀錄最多 31 個鍵（§2）：同一個音節打了更多鍵時，e 只有前 31 個鍵。
+-- 鄰鍵打錯開著時，詞庫沒有的音節先被鄰鍵收下（§3.4），不經過這條規則。
++- 鄰鍵打錯開著時，詞庫沒有的音節先被鄰鍵收下（§3.4），不經過這條規則；單一注音打錯收下的音節同理（§3.4）。
+ - 鍵序顛倒是判斷點，所以有英文表時，顛倒的鍵序剛好拼成表裡的英文字、而且比較取英文的音節會變成英文（例如 ㄋㄠ 打成 `l s ␣`）。這是這條規則要的結果（`ls` 不用按 Shift），代價由 §16.8 的 `--swap` 負例量；`every_reversed_key_order_is_never_an_english_run_with_the_digit_layer_on` 把這種情形另外計數並印出（沒有表時必須是 0），其餘的顛倒鍵序照舊不得是英文。
+diff --git a/docs/spec/learning.md b/docs/spec/learning.md
+index f6a7f76..7f83579 100644
+--- a/docs/spec/learning.md
++++ b/docs/spec/learning.md
+@@ -108,6 +108,13 @@
+ - 學習在算出 commit 文字之後才執行，包在內層 `catch_unwind` 裡；學習或寫檔出錯（含 panic）只放棄這一次學習，`key()` 照樣帶著 commit 回 0。
+ - 解碼失敗那條路徑（錯誤碼 4）會把引擎重置，沒有任何東西被學。
+ 
++### 4.5 模糊輸入收下的音節不學
++
++- 範圍：單一注音位元（`set_fuzzy` 位元 5）生效（核心讀的旗標含位元 5，倚天排列不影響它）時，組字區裡「詞庫沒有、不是標點或英文 token、也不是三聲變調或輕聲位置表認的音節」的位置（`Engine::bit5_unknown`；從候選窗選過詞的位置已被改寫成詞庫讀音，不在其內）不學。位元 4、5 同開時，位元 4 收下而不在詞庫的音節也落在這個條件裡，同樣不學。
++- 三處防護：新詞連段（8.2 第 1 點）遇到這種位置就切斷，它不是任何新詞的讀音；送出時（`learn_commit`）讀音含這種位置的紀錄計畫整個略過，句首詞（不限長度）的粗鍵（`^>` 加下一個音節、`^>$`）若下一個音節是這種位置不寫粗鍵，也不寫中鍵與細鍵；中鍵與細鍵只在它引用的後面兩、三個音節都不是這種位置時才建（`pick_keys` 同）。
++- 位元 5 關著時這個條件恆為假：旗標 0 與 16 的學習紀錄（新詞、句首粗、中、細鍵）與沒有位元 5 時逐筆相同，三聲變調與口語讀音收下的音節、位元 4 收下的音節照現行規則學。
++- 理由：這種音節是打錯的讀音，寫進學習檔會讓錯的讀音成為紀錄的鍵，也會讓之後關掉位元 5 時畫面的字對不上讀音。
++
+ ## 5. 紀錄
+ 
+ ### 5.1 欄位、衰減、加權
+diff --git a/reference/proto/fuzzy_ref.py b/reference/proto/fuzzy_ref.py
+index 65fe3d8..dbbd88a 100644
+--- a/reference/proto/fuzzy_ref.py
++++ b/reference/proto/fuzzy_ref.py
+@@ -6,6 +6,8 @@ Standalone and small: test_fuzzy_ref.py compares every constant and table here w
+   adjacent key: replace one symbol key of a syllable by its left/right neighbour in the same keyboard row, re-compose the keys through the
+                composer's columns (a key fills its own column, a second key of the same column replaces the first); the shown reading maps to
+                the syllables it may have been typed from.
++  one symbol (bit 5): replace one symbol of a syllable by any other symbol of the same column (initial, medial or final; the tone kept, no column
++               added or dropped); a result that is no syllable of the lexicon maps to the syllables it may have come from.
+ """
+ # Copied from core/src/engine.rs (SYMBOLS, KEYS_STANDARD) and core/src/fuzzy.rs (FUZZY_PAIRS, ROWS); the test reads those sources.
+ SYMBOLS = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"
+@@ -13,6 +15,10 @@ KEYS_STANDARD = "1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-"
+ ROWS = ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"]
+ FUZZY_PAIRS = [("ㄣ", "ㄥ"), ("ㄓ", "ㄗ"), ("ㄔ", "ㄘ"), ("ㄕ", "ㄙ")]
+ FUZZY_SOUND = 0b1111
++FUZZY_ADJACENT = 1 << 4
++FUZZY_ONE_SYM = 1 << 5
++FUZZY_ALL = FUZZY_SOUND | FUZZY_ADJACENT | FUZZY_ONE_SYM
++DELTA_ONE_SYM = 2.5
+ 
+ 
+ def _neighbours():
+@@ -73,6 +79,16 @@ class Tolerance:
+                     if r != s:
+                         shown.setdefault(r, set()).add(s)
+         self.adjacent_table = {r: sorted(v) for r, v in shown.items()}
++        one = {}
++        for s in sorted(set(single) & set(self.syllables)):
++            keys, tone = _split(s)
++            for i, c in enumerate(keys):
++                for alt in SYMBOLS:
++                    if alt != c and _column(alt) == _column(c):
++                        r = compose(keys[:i] + alt + keys[i + 1:]) + tone
++                        if r not in self.syllables:
++                            one.setdefault(r, set()).add(s)
++        self.one_sym_table = {r: sorted(v) for r, v in one.items()}
+ 
+     def sound(self, syl, flags):
+         """Alternatives of `syl` with the pairs in bits 0-3 of `flags` enabled."""
+@@ -81,3 +97,7 @@ class Tolerance:
+     def adjacent(self, shown):
+         """Syllables a shown reading may have been typed from."""
+         return self.adjacent_table.get(shown, [])
++
++    def one_sym(self, shown):
++        """Syllables an unknown reading may have come from by one symbol replaced within its column."""
++        return self.one_sym_table.get(shown, [])
+diff --git a/reference/proto/test_fuzzy_ref.py b/reference/proto/test_fuzzy_ref.py
+index 8f8a811..66eb802 100644
+--- a/reference/proto/test_fuzzy_ref.py
++++ b/reference/proto/test_fuzzy_ref.py
+@@ -1,5 +1,6 @@
+ """fuzzy_ref.py against core/src/fuzzy.rs and core/src/engine.rs: the constants are read from the Rust source text and compared item by item,
+ the tables are checked with the examples of the Rust unit tests. Run: python3 -W ignore -m unittest reference/proto/test_fuzzy_ref.py"""
++import hashlib
+ import os
+ import re
+ import sys
+@@ -35,6 +36,12 @@ class Constants(unittest.TestCase):
+         m = re.search(r"const ROWS: \[&str; 4\] = \[(.*?)\];", src)
+         self.assertEqual(re.findall(r'"([^"]*)"', m.group(1)), F.ROWS)
+         self.assertEqual(int(re.search(r"pub const FUZZY_SOUND: u32 = (0b[01]+)", src).group(1), 2), F.FUZZY_SOUND)
++        self.assertEqual(int(re.search(r"pub const FUZZY_ADJACENT: u32 = 1 << (\d+);", src).group(1)), F.FUZZY_ADJACENT.bit_length() - 1)
++        self.assertEqual(int(re.search(r"pub const FUZZY_ONE_SYM: u32 = 1 << (\d+);", src).group(1)), F.FUZZY_ONE_SYM.bit_length() - 1)
++        self.assertIn("pub const FUZZY_ALL: u32 = FUZZY_SOUND | FUZZY_ADJACENT | FUZZY_ONE_SYM;", src)
++        self.assertEqual(F.FUZZY_ALL, 0b11_1111)
++        self.assertEqual(float(re.search(r"pub const DELTA_ONE_SYM: f64 = ([0-9.]+);", src).group(1)), F.DELTA_ONE_SYM)
++        self.assertEqual(int(re.search(r"pub const ONE_SYM_SINGLE_TOTAL: usize = (\d+);", src).group(1)), 24)
+ 
+     def test_neighbours_table(self):
+         """Every symbol key's neighbours, computed again from the Rust ROWS and the Rust key-to-symbol map."""
+@@ -95,6 +102,65 @@ class Tables(unittest.TestCase):
+         self.assertEqual(t.adjacent("ㄉㄚ"), ["ㄅㄚ"])
+         self.assertEqual(t.adjacent("ㄅㄚ"), [])
+ 
++    def test_one_sym_replaces_a_symbol_within_its_column(self):
++        """The examples of `one_symbol_replaces_within_the_column` in core/src/fuzzy.rs."""
++        syls = ["ㄒㄧㄚˇ", "ㄒㄧㄤˇ", "ㄒㄧㄝˇ", "ㄒㄧㄠˇ", "ㄒㄧㄡˇ", "ㄒㄧㄢˇ", "ㄒㄧㄣˇ", "ㄒㄧㄥˇ", "ㄅㄧ", "ㄅㄨ", "ㄅㄚ", "ㄉㄚ"]
++        t = F.Tolerance(syls, syls)
++        self.assertEqual(t.one_sym("ㄒㄧㄟˇ"), sorted(["ㄒㄧㄚˇ", "ㄒㄧㄤˇ", "ㄒㄧㄝˇ", "ㄒㄧㄠˇ", "ㄒㄧㄡˇ", "ㄒㄧㄢˇ", "ㄒㄧㄣˇ", "ㄒㄧㄥˇ"]))
++        self.assertEqual(t.one_sym("ㄅㄩ"), ["ㄅㄧ", "ㄅㄨ"], "the medial column only; no final is added")
++        self.assertEqual(t.one_sym("ㄒㄧㄤˇ"), [], "a syllable the lexicon has gets no entry")
++        self.assertEqual(t.one_sym("ㄅㄧㄚ"), [], "no column is added")
++        self.assertEqual(t.one_sym("ㄆㄚ"), ["ㄅㄚ", "ㄉㄚ"], "any other initial, not just a neighbour")
++        t = F.Tolerance(["ㄅㄚ", "ㄉㄚ"], ["ㄅㄚ"])
++        self.assertEqual(t.one_sym("ㄆㄚ"), ["ㄅㄚ"], "only syllables with a one-syllable entry are alternatives")
++
++def shipped_lexicon_syllables():
++    """(all syllables, syllables with a one-syllable entry) of the lexicon `load_lexicon` builds from data/lexicon (base, overlay, sandhi and names rows,
++    no packs), read with the row filters of `Lexicon::parse_with` in core/src/lib.rs."""
++    allsyl, single = set(), set()
++
++    def add(reading):
++        syls = reading.split("-")
++        allsyl.update(syls)
++        if len(syls) == 1:
++            single.add(syls[0])
++
++    d = os.path.join(ROOT, "data", "lexicon")
++    with open(os.path.join(d, "mcbpmf-data.txt"), encoding="utf-8") as f:
++        for line in f:
++            if line[:1] in ("#", "_"):
++                continue
++            t = line.split()
++            if len(t) == 3 and len(t[1]) == len(t[0].split("-")):
++                add(t[0])
++    for name in ("overlay-add.tsv", "sandhi-add.tsv", "names-add.tsv"):
++        with open(os.path.join(d, name), encoding="utf-8") as f:
++            for line in f.read().splitlines():
++                row = line.split("\t")
++                if row[3] != "colloq":  # colloquial rows (tone3::COLLOQ_TAG) are kept apart and intern no syllable of the lexicon
++                    add(row[0])
++    return allsyl, single
++
++
++def digest_one_sym(t):
++    """(entries, SHA-256) of `unknown<TAB>alt1,alt2,...` lines sorted by UTF-8 bytes: the text `one_sym_digest` in core/src/fuzzy.rs hashes."""
++    lines = sorted(f"{k}\t{','.join(v)}\n".encode("utf-8") for k, v in t.one_sym_table.items())
++    return len(lines), hashlib.sha256(b"".join(lines)).hexdigest()
++
++
++class ShippedLexicon(unittest.TestCase):
++    def test_one_sym_table_of_the_shipped_lexicon_matches_the_rust_digest(self):
++        """`one_symbol_table_of_the_shipped_lexicon_has_the_pinned_digest` in core/src/fuzzy.rs asserts the same constant (docs/spec/decoder.md §6.2)."""
++        allsyl, single = shipped_lexicon_syllables()
++        self.assertEqual(digest_one_sym(F.Tolerance(allsyl, single)), rust_one_sym_digest())
++
++
++def rust_one_sym_digest():
++    """The constant the Rust test pins, read from core/src/fuzzy.rs, so updating only one side's constant fails one of the two tests."""
++    m = re.search(r'const ONE_SYM_DIGEST: \(usize, &str\) = \((\d+), "([0-9a-f]{64})"\)', rust("fuzzy.rs"))
++    assert m, "no `const ONE_SYM_DIGEST: (usize, &str)` in core/src/fuzzy.rs: update this test"
++    return int(m.group(1)), m.group(2)
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

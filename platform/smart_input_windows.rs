@@ -610,7 +610,9 @@ impl Engine {
         let mut syllable = reading.to_string();
         syllable.push_str(TONE_MARKS[tone]);
         let has_han = |s: &str| self.lex.entries(&[s.to_string()]).iter().any(|(word, _)| !windows_reading_text(word));
-        has_han(&syllable) || self.tone3_accepts(&syllable).is_some_and(|third| has_han(&third))
+        has_han(&syllable)
+            || self.tone3_accepts(&syllable).is_some_and(|third| has_han(&third))
+            || self.one_sym_accepts(&syllable, tone)
     }
 
     fn shifted_reading(&self, tail: &str, tone: usize, reorder: bool) -> Option<String> {
@@ -1422,7 +1424,8 @@ impl Engine {
                     let complete=self.mixed_reading_order(&previous,false).is_some_and(|mut reading| {
                         reading.push_str(TONE_MARKS[tone]);
                         !self.lex.entries(&[reading.clone()]).is_empty()
-                            || (!previous.bytes().all(|c| c.is_ascii_digit()) && self.tone3_accepts(&reading).is_some())
+                            || (!previous.bytes().all(|c| c.is_ascii_digit())
+                                && (self.tone3_accepts(&reading).is_some() || self.one_sym_accepts(&reading, tone)))
                     });
                     if !complete {
                         self.clear_pend();self.clear_pred();self.mixed_raw=previous;

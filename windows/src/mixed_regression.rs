@@ -1000,3 +1000,43 @@ fn tone3_sandhi_and_auto_english_coexist_with_windows_modes() {
         }
     }
 }
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_survives_windows_mixing_and_both_candidate_anchors() {
+    let data = test_data_root();
+    for layout in [Layout::Standard, Layout::Eten] {
+        for mixed in [false, true] {
+            for right in [false, true] {
+                for profile in [Profile::Chat, Profile::Formal] {
+                    let mut engine = Engine::new(&data, layout).unwrap();
+                    engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+                    engine.set_profile(profile).unwrap();
+                    engine.set_windows_input_options(1 << 23);
+                    engine.set_candidate_anchor(right);
+                    engine.set_upstream_english(!mixed, true, true, true).unwrap();
+                    engine.set_mixed_input(mixed);
+                    engine.set_fuzzy(32).unwrap();
+                    for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
+                        for symbol in syllable.chars() {
+                            let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                            engine.key(Key::ch(key, 0)).unwrap();
+                        }
+                    }
+                    engine.key(Key::new(KeyKind::Home)).unwrap();
+                    engine.key(Key::new(KeyKind::Right)).unwrap();
+                    if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+                    let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+                    let selected = opened.candidates.iter().position(|word| word == "想")
+                        .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
+                    let picked = engine.pick(selected).unwrap().unwrap();
+                    assert_eq!(picked.preedit, "我想去", "mixed={mixed} right={right}");
+                    engine.key(Key::new(KeyKind::End)).unwrap();
+                    assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, "我想去");
+                    assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
+                    engine.set_fuzzy(0).unwrap();
+                }
+            }
+        }
+    }
+}

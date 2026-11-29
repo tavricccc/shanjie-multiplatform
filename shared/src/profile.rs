@@ -10,12 +10,12 @@ const OLD_BUILTIN: &str = "model-v6-classes-v5";
 /// `[engine] rerank_level`, in the order of the core's level codes.
 pub const RERANK_LEVELS: [&str; 3] = ["conservative", "standard", "aggressive"];
 /// `[engine] fuzzy_*`, in the order of shanjie_engine_set_fuzzy's bits.
-pub const FUZZY_KEYS: [&str; 5] = ["fuzzy_en_eng", "fuzzy_zh_z", "fuzzy_ch_c", "fuzzy_sh_s", "fuzzy_adjacent"];
+pub const FUZZY_KEYS: [&str; 6] = ["fuzzy_en_eng", "fuzzy_zh_z", "fuzzy_ch_c", "fuzzy_sh_s", "fuzzy_adjacent", "fuzzy_one_sym"];
 /// Chat programs for `[engine] ranking=auto` (upstream Shell.chatApps, by Windows executable name); `[engine] chat_apps`
 /// replaces the list.
 pub const CHAT_APPS: &str = "discord.exe;line.exe;slack.exe;telegram.exe;whatsapp.exe;whatsapp.root.exe;messenger.exe";
 /// Settings that change how the core is built: a change to any of them opens a new engine.
-pub const REBUILD: [(&str, &str); 29] = [
+pub const REBUILD: [(&str, &str); 30] = [
     ("input", "keyboard"),
     ("engine", "ranking"),
     ("engine", "chat_apps"),
@@ -33,6 +33,7 @@ pub const REBUILD: [(&str, &str); 29] = [
     ("engine", FUZZY_KEYS[2]),
     ("engine", FUZZY_KEYS[3]),
     ("engine", FUZZY_KEYS[4]),
+    ("engine", FUZZY_KEYS[5]),
     ("engine", "tone3_sandhi"),
     ("input", "english_key_order"),
     ("candidates", "anchor"),
@@ -372,7 +373,7 @@ pub fn dictionary_content(text: &str) -> Result<String> {
 /// Personal choices a preset never carries: they stay with the user when loading one.
 const PERSONAL: [(&str, &[&str]); 3] = [
     ("engine", &["ranking", "chat_apps", "demote", "acg_pack", "quote_pack", "it_pack", "beauty_pack", "meme_pack", "model_id", "model_revision", "rerank", "rerank_level",
-        "fuzzy_en_eng", "fuzzy_zh_z", "fuzzy_ch_c", "fuzzy_sh_s", "fuzzy_adjacent", "tone3_sandhi"]),
+        "fuzzy_en_eng", "fuzzy_zh_z", "fuzzy_ch_c", "fuzzy_sh_s", "fuzzy_adjacent", "fuzzy_one_sym", "tone3_sandhi"]),
     (
         "input",
         &["dictionary", "keyboard", "learning", "context", "chinese", "full_width", "cjk_spacing", "english_overwrite"],
@@ -503,6 +504,23 @@ mod tests {
         let doc = super::Document::parse(&super::preset(mine, false).unwrap()).unwrap();
         assert!(!doc.flag("engine", "rerank", true) && doc.flag("engine", "fuzzy_zh_z", false) && doc.flag("input", "cjk_spacing", false));
         assert_eq!(doc.get("engine", "rerank_level", ""), "aggressive");
+    }
+    #[test]
+    fn one_symbol_fuzzy_defaults_off_and_preserves_the_older_five_bits() {
+        for profile in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/shanjie.ini"), "[profile]\nschema=9\n"] {
+            let mut doc = Document::parse(profile).unwrap();
+            doc.migrate();
+            assert_eq!(doc.fuzzy() & 32, 0);
+            for key in &FUZZY_KEYS[..5] { doc.set("engine", key, 1); }
+            assert_eq!(doc.fuzzy(), 31);
+            doc.set("engine", "fuzzy_one_sym", 1);
+            doc.migrate();
+            assert_eq!(Document::parse(&doc.content()).unwrap().fuzzy(), 63);
+            for windows in [false, true] {
+                let changed = Document::parse(&preset(&doc.content(), windows).unwrap()).unwrap();
+                assert_eq!(changed.fuzzy(), 63);
+            }
+        }
     }
     #[test]
     fn model_selection_and_enter_migration_preserve_explicit_choices() {

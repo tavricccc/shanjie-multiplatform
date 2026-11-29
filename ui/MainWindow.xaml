@@ -258,6 +258,7 @@
                             <controls:SettingToggle Label="ㄔ／ㄘ" IsOn="{x:Bind Vm.FuzzyChC, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="ㄕ／ㄙ" IsOn="{x:Bind Vm.FuzzyShS, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="鄰鍵打錯" Description="打出詞庫沒有的讀音時，改用鍵盤上左右相鄰的鍵來猜；只適用標準注音鍵盤。" IsEnabled="{x:Bind Vm.SupportsFuzzyAdjacent, Mode=OneWay}" IsOn="{x:Bind Vm.FuzzyAdjacent, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="FuzzyOneSymToggle" Label="單一注音打錯" Description="詞庫沒有的讀音可按聲母、介音或韻母中差一個符號猜字。例如 ㄒㄧㄟˇ 可找到「想」。適用標準與倚天注音。" IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.FuzzyOneSym, Mode=TwoWay}"/>
                             <controls:SettingToggle x:Name="Tone3SandhiToggle" Label="變調與口語讀音" Description="照實際讀音打的變調（眨眼打 ㄓㄚˊ ㄧㄢˇ、小姐打 ㄒㄧㄠˊ ˙ㄐㄧㄝ）與口語讀音（厲害打 ㄌㄧˋ ˙ㄏㄞ、熱騰騰打 ㄖㄜˋ ㄊㄥ ㄊㄥ）也解得出來；預設開啟，變更會重新載入核心。" IsOn="{x:Bind Vm.Tone3Sandhi, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="學習我的選字偏好" IsOn="{x:Bind Vm.Learning, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="Ctrl＋Shift＋Backspace 忘記目前候選的學習" Description="學習開啟且有反白候選時生效；不刪除個人詞庫。" IsEnabled="{x:Bind Vm.Learning, Mode=OneWay}" IsOn="{x:Bind Vm.ForgetCandidate, Mode=TwoWay}"/>

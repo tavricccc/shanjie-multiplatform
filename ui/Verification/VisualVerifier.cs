@@ -346,6 +346,23 @@ internal static class VisualVerifier
         if (feature == "zhuyin-mode") { settings.Close(); return; }
         if (feature is null or "mixed-english-writing") await VerifyMixedEnglishWriting(settings, output);
         if (feature == "mixed-english-writing") { settings.Close(); return; }
+        var oneSymbolToggle = (Controls.SettingToggle)settings.FindName("FuzzyOneSymToggle");
+        foreach (bool windows in new[] { true, false })
+        {
+            settings.LoadProfile(windows);
+            if (settings.Vm.FuzzyOneSym) throw new InvalidDataException("One-symbol tolerance must default off");
+            oneSymbolToggle.SetToggleForVerification(true);
+            settings.Vm.Save(); settings.Vm.Load();
+            if (!settings.Vm.FuzzyOneSym || !oneSymbolToggle.IsOn)
+                throw new InvalidDataException("One-symbol tolerance did not survive save and reload");
+            settings.Vm.Keyboard = 3; await Task.Delay(60);
+            if (oneSymbolToggle.IsEnabled || !settings.Vm.FuzzyOneSym)
+                throw new InvalidDataException("Pinyin must disable one-symbol tolerance while retaining its value");
+            settings.Vm.Keyboard = 0; await Task.Delay(60);
+            if (!oneSymbolToggle.IsEnabled) throw new InvalidDataException("Zhuyin must restore one-symbol tolerance");
+            oneSymbolToggle.SetToggleForVerification(false);
+            settings.Vm.Save();
+        }
         if (feature is "about-models" or "contributors" or "model-picker")
         {
             settings.Vm.Save();
