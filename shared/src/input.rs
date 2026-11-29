@@ -148,6 +148,8 @@ pub fn candidate_key(mut k: ShanjieKey, s: &Snapshot, windows: bool) -> ShanjieK
     }
     // Expanded arrows follow the core's visual rows. Collapsed arrows step one item.
     k.kind = match k.kind {
+        // Windows: in an entered English completion row the second Tab completes, as in a command line; the arrows still move.
+        13 if windows && s.prediction && s.english_run_utf16_len != 0 => 3,
         10 if s.columns == 0 => 8,
         9 if s.columns == 0 => 7,
         13 if windows => 8,
@@ -171,6 +173,21 @@ mod candidate_tests {
         // Without an action (none) Tab is the next candidate in the Windows interaction; the Shanjie one hands it to the core.
         assert_eq!(candidate_key(key(13, 0), &list, true).kind, 8);
         assert_eq!(candidate_key(key(13, 0), &list, false).kind, 13);
+    }
+    #[test]
+    fn tab_completes_an_entered_english_row_in_the_windows_interaction_only() {
+        let key = |kind| ShanjieKey { kind, ch: 0, modifiers: 0 };
+        let english = Snapshot { candidates: vec!["hello".into(), "help".into()], selected: Some(0), prediction: true,
+            english_run_utf16_len: 3, ..Default::default() };
+        assert_eq!(candidate_key(key(13), &english, true).kind, 3, "the second Tab completes");
+        assert_eq!(candidate_key(key(13), &english, false).kind, 13, "the Shanjie interaction keeps upstream's next item");
+        assert_eq!(candidate_key(key(10), &english, true).kind, 8, "arrows still move");
+        let shift_tab = ShanjieKey { modifiers: 1, ..key(13) };
+        assert_eq!(candidate_key(shift_tab, &english, true).kind, 13, "Shift+Tab still leaves the row");
+        let unentered = Snapshot { selected: None, ..english.clone() };
+        assert_eq!(candidate_key(key(13), &unentered, true).kind, 13, "the first Tab enters the row");
+        let chinese = Snapshot { english_run_utf16_len: 0, ..english };
+        assert_eq!(candidate_key(key(13), &chinese, true).kind, 8, "a Chinese prediction row keeps Tab as next");
     }
     #[test]
     fn page_keys_need_an_open_list_and_cycle_only_with_wrap() {
