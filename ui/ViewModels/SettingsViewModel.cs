@@ -143,7 +143,7 @@ public partial class SettingsViewModel : ObservableObject
     internal string AppearanceDocument() => $"[appearance]\naccent={new[] { "default", "windows", "custom" }[Math.Clamp(AccentMode,0,2)]}\naccent_color={(TryAccent(AccentColor,out uint rgb) ? $"#{rgb:X6}" : "#5874C9")}\npure_black={(PureBlack ? 1 : 0)}\nanimation={new[] { "system", "on", "off" }[Math.Clamp(AnimationMode,0,2)]}\n";
     [ObservableProperty] public partial double FontSize { get; set; }
     /// <summary>Picker entries: the automatic choice, then every installed family.</summary>
-    public IReadOnlyList<string> FontChoices { get; } = ["預設字體", .. UiFont.Families];
+    public IReadOnlyList<string> FontChoices { get; } = (string[])["預設字體", .. UiFont.Families];
     /// <summary>Index into <see cref="FontChoices"/>; 0 keeps the automatic family (Noto Sans or the system font).</summary>
     [ObservableProperty] public partial int FontChoice { get; set; }
     internal string FontFamilyName => FontChoice > 0 && FontChoice < FontChoices.Count ? FontChoices[FontChoice] : "";
