@@ -1,6 +1,6 @@
 # 架構
 
-Windows 版是原生 Rust TSF 輸入法，使用由上游產生的核心。Linux 版 IBus 引擎（`linux/`）已停止維護。輸入內容只在本機處理，不上網傳送。
+Windows 版是原生 Rust TSF 輸入法，使用由上游產生的核心。Linux 版已移除。輸入內容只在本機處理，不上網傳送。
 
 ## 模組
 
@@ -8,14 +8,13 @@ Windows 版是原生 Rust TSF 輸入法，使用由上游產生的核心。Linux
 | --- | --- |
 | `upstream/shanjie` | 固定 commit 的上游子模組，保持乾淨 |
 | `platform/`、`scripts/prepare-*.ps1` | Windows 對核心的擴充；prepare 時套入 `build/core`（產生檔，不手改） |
-| `shared/` | Windows 與 Linux 共用：按鍵決策、設定檔解析與遷移、詞庫合併、模型驗證、核心通訊協定 |
+| `shared/` | 平台無關的共用程式：按鍵決策、設定檔解析與遷移、詞庫合併、模型驗證、核心通訊協定 |
 | `windows/src/tsf/` | COM factory、組字與 edit session、sink、按鍵、候選 UI element、工作列模式按鈕 |
 | `windows/src/engine.rs`、`input.rs` | 核心 handle、學習 mutex／epoch、拼音、符號／字碼、聯想與按鍵政策 |
 | `windows/src/candidate.rs`、`native.rs` | Direct2D／DirectWrite 候選窗、DPI 與工作區定位、中英模式提示、設定通知 |
 | `windows/src/profile.rs`、`bridge.rs` | 設定範本、原子保存、個人詞庫、給 WinUI 的窄 C ABI |
 | `windows/src/registration.rs`、`installer.rs` | 註冊、校驗、更新與回復、舊版清理、解除安裝 |
 | `ui/` | WinUI 3 設定程式（C#／XAML）、快速設定、模型下載與更新／安裝畫面；資料保存與安裝變更透過原生介面執行 |
-| `linux/` | IBus 引擎、GTK 4＋libadwaita 設定程式、安裝腳本（停止維護，未驗證） |
 | `tests/support/` | C++ 測試 adapter，不進安裝包 |
 
 Rust DLL 使用靜態 CRT，x64 與 x86 各一份（x86 供 32 位元 App 載入）。前端通常透過 Named Pipe 連到同一個 x64 常駐核心 `ShanjieCore`。各 TSF 工作階段各有引擎，共用可重用的詞庫、模型及索引；`SHANJIE_CORE_LOCAL` 則把引擎留在宿主程序。核心忙碌或斷線時，前端依請求序號確認結果，只重建已確認的未提交組字。每個工作階段各配一條專用 `Shanjie rerank` 背景執行緒，維持 `THREAD_PRIORITY_NORMAL` 並保持程序 `NORMAL_PRIORITY_CLASS` 與其餘執行緒優先序不變；背景語意校正的結果仍靠有序號的請求套用，Enter 在可校正且沒有正在選字時最多等目前的結果 100 毫秒。選用的 `rerank-timing` Cargo feature 預設關閉，僅於隔離實驗輸出純數值時間線事件。
@@ -47,7 +46,7 @@ Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在
 
 單一 Win32 layered popup，由 Rust 以 Direct2D software DC render target／DirectWrite 繪製，在 TSF 同程序內，不啟動子程序或載入 WinUI。視窗 `WS_EX_NOACTIVATE`，不搶焦點；以 premultiplied alpha 合成接近不透明的底面、細邊線、上緣亮邊與柔和陰影，不使用系統背景模糊。開啟時淡入並微幅縮放，選取高亮滑動，顯示中大小或位置改變時滑到新位置；隱藏立即完成，動畫政策關閉或跨螢幕 DPI 改變時直接定位。高對比改用不透明系統色並移除陰影。外觀來源與細節見 [DESIGN.md](DESIGN.md)。
 
-- **排列**：所有範本一律直式，一列一個候選，收合時每頁最多 9 項；舊設定的 `[candidates] layout` 讀入時丟棄，下次儲存就消失（範本保留這一行是因為 Linux 前端會讀）。右方向鍵選「展開」時顯示三欄多列候選；↑↓ 沿同一直排移動，頂列 ↑ 收回。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。核心與數字標籤仍以九項為一組；1–9 選取反白所在群組的候選。
+- **排列**：所有範本一律直式，一列一個候選，收合時每頁最多 9 項；舊設定的 `[candidates] layout` 讀入時丟棄，下次儲存就消失（範本保留這一行以相容舊設定）。右方向鍵選「展開」時顯示三欄多列候選；↑↓ 沿同一直排移動，頂列 ↑ 收回。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。核心與數字標籤仍以九項為一組；1–9 選取反白所在群組的候選。
 - **尺寸與字型**：字詞預設 16 DIP、序號 9 DIP，依個人字級（14–32）等比縮放；候選列至少 24 DIP，上下各留 5 DIP，與 caret 間距 6 DIP。已安裝時優先用 Noto Sans 家族；否則候選字用 Microsoft JhengHei UI，序號用 Segoe UI（`windows/src/font.rs`）。
 - **配色**：一般主題預設霧藍 `#5874C9`，可跟隨 Windows 強調色或選自訂 HEX；預設藍的選取文字為白色，其他強調色依對比選黑或白。淺色底為 `#F8F8FA`、深色底為 `#1C1C20`，底面 alpha 均為 0.97，字、邊線與標記另有透明度。深色可選不透明純黑，其他底面維持原色。共用政策在 `shared/src/appearance.rs`，Windows 系統色在 `windows/src/appearance.rs`，色值由 `candidate.rs::Palette` 管理；主題偏好與設定程式共用，跟隨 Windows 時讀 `AppsUseLightTheme`，高對比優先使用系統色。
 - **組字面板**（`[candidates] reading_panel`，預設關閉）：關閉時與上游相同，組字只在 App 內，沒有候選也沒有提示就不顯示面板，有候選時也不畫整句列（`shanjie_shell::input::panel_view`）。開啟後在候選窗位置顯示整句組字，游標移進句子時標出游標所在的字，使用者可依需要開啟（游標在句尾時不標；原鍵混打標的是正在打的注音）。原鍵混打需要它，`Document::reading_panel()` 在這個模式下讀出為開，不改寫設定值；舊 `[candidates] reading` 仍由遷移刪除，與它無關。
