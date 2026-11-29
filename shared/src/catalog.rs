@@ -59,7 +59,7 @@ fn fail<T>(s:&str)->Result<T>{Err(s.into())}
 // Receipts retain their original repository as part of their immutable bundle ID.
 // Downloads try upstream first, then the mirror; routing never rewrites receipts.
 fn trusted_repository(repository:&str)->bool {
-    matches!(repository,"tavricccc/shanjie-upstream-backup"|"Nanako0129/shanjie")
+    matches!(repository,"tavricccc/shanjie-upstream-backup"|"Nanako0129/BopoMola"|"Nanako0129/shanjie")
 }
 pub fn asset_capability(a:&Asset)->Result<Option<&'static str>> {
     let cap=match (a.role.as_str(),a.format_magic.as_str(),a.filename.as_str()) {
@@ -171,14 +171,15 @@ mod tests {
         m.id=identity(&m);m.advisory_revision=advisory_revision(&m);m
     }
     #[test]
-    fn legacy_and_mirror_receipts_validate_without_changing_their_identity(){
-        let old=receipt("Nanako0129/shanjie");let mirror=receipt("tavricccc/shanjie-upstream-backup");
+    fn official_aliases_and_mirror_receipts_validate_without_changing_their_identity(){
+        let old=receipt("Nanako0129/shanjie");let official=receipt("Nanako0129/BopoMola");let mirror=receipt("tavricccc/shanjie-upstream-backup");
         let old_json=serde_json::to_vec(&old).unwrap();
+        assert_ne!(old.id,official.id,"repository remains part of the immutable identity");
         assert_ne!(old.id,mirror.id,"repository remains part of the immutable identity");
-        assert!(validate(&old).is_ok()&&validate(&mirror).is_ok());
+        assert!(validate(&old).is_ok()&&validate(&official).is_ok()&&validate(&mirror).is_ok());
         assert_eq!(serde_json::to_vec(&old).unwrap(),old_json,"validation must not migrate a receipt");
-        let list=json!({"format":2,"revision":"","generated_at":"t","example_only":false,"models":[old,mirror]});
-        assert_eq!(parse(&signed(list)).unwrap().models.len(),2,"legacy offline catalogs still validate");
+        let list=json!({"format":2,"revision":"","generated_at":"t","example_only":false,"models":[old,official,mirror]});
+        assert_eq!(parse(&signed(list)).unwrap().models.len(),3,"legacy and current catalog sources validate together");
     }
     #[test]
     fn legacy_compatibility_does_not_accept_other_sources_or_rewritten_receipts(){

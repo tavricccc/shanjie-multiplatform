@@ -7,8 +7,8 @@ $cache = [IO.Path]::GetFullPath((Join-Path $root 'build/model'))
 $destinationPath = [IO.Path]::GetFullPath($Destination)
 if ([IO.Path]::GetDirectoryName($destinationPath) -ne $cache) { throw 'Unexpected model cache path.' }
 $urls = @($Url)
-if ($Url -match '^https://github.com/(?:Nanako0129/shanjie|tavricccc/shanjie-upstream-backup)/releases/download/(.+)$') {
-    $urls = @("https://github.com/Nanako0129/shanjie/releases/download/$($Matches[1])", "https://github.com/tavricccc/shanjie-upstream-backup/releases/download/$($Matches[1])")
+if ($Url -match '^https://github.com/(?:Nanako0129/(?:BopoMola|shanjie)|tavricccc/shanjie-upstream-backup)/releases/download/(.+)$') {
+    $urls = @("https://github.com/Nanako0129/BopoMola/releases/download/$($Matches[1])", "https://github.com/tavricccc/shanjie-upstream-backup/releases/download/$($Matches[1])")
 }
 $parts = "$destinationPath.parts"
 New-Item -ItemType Directory -Path $parts -Force | Out-Null

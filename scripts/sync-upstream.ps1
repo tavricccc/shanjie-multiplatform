@@ -8,7 +8,7 @@ $checkout = Join-Path $root 'upstream/shanjie'
 if ((Test-Path -LiteralPath "$checkout/.git") -and (git -C $checkout status --porcelain)) {
     throw 'Upstream checkout must be clean before synchronization.'
 }
-foreach ($repository in @('https://github.com/Nanako0129/shanjie', 'https://github.com/tavricccc/shanjie-upstream-backup')) {
+foreach ($repository in @($pin.repository, 'https://github.com/tavricccc/shanjie-upstream-backup')) {
     if (!(Test-Path -LiteralPath "$checkout/.git")) {
         git -C $root -c "submodule.upstream/shanjie.url=$repository.git" submodule update --init --no-fetch -- upstream/shanjie
         if (!(Test-Path -LiteralPath "$checkout/.git")) { continue }

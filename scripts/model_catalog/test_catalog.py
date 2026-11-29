@@ -15,6 +15,29 @@ class Contract(unittest.TestCase):
     def catalog(self,m):
         x={"format":2,"example_only":False,"models":[m],"generated_at":c.now()};x["revision"]=c.digest(c.semantic(x));return x
     def test_known_format_new_release_name(self):c.validate(self.catalog(self.bundle()))
+    def test_discovery_uses_bopomola_urls_and_preserves_existing_bundle_identity(self):
+        legacy=self.bundle()
+        asset=legacy["assets"][0]
+        asset.update(repository="Nanako0129/shanjie",release="sj-lm-7-9.7m")
+        legacy["id"]=c.model(legacy["assets"],legacy["name"])["id"]
+        release={"id":1,"tag_name":"sj-lm-7-9.7m","prerelease":False,"assets":[{
+            "id":2,"name":"bigram.sjlm","size":asset["size"],"digest":"sha256:"+asset["sha256"],
+            "browser_download_url":"https://github.com/Nanako0129/BopoMola/releases/download/sj-lm-7-9.7m/bigram.sjlm"}]}
+        for previous in ([],[legacy]):
+            with self.subTest(previous=bool(previous)),fixture() as out:
+                header=out/"model";header.write_bytes(b"SJLM0001")
+                with patch.object(c,"releases",return_value=[release]),patch.object(c,"previous",return_value=(None,{"models":previous},{})),patch.object(c,"download",return_value=header) as download:
+                    c.discover(out)
+                download.assert_called_once_with(release["assets"][0],out/"assets")
+                plan=c.read(out/"plan.json")
+                self.assertEqual(plan["sources"][0]["repository"],"Nanako0129/BopoMola")
+                candidate,=plan["candidates"]
+                if previous:
+                    self.assertEqual(candidate["id"],legacy["id"])
+                    self.assertEqual(candidate["assets"],legacy["assets"])
+                else:
+                    self.assertEqual(candidate["assets"][0]["repository"],"Nanako0129/BopoMola")
+                    self.assertNotEqual(candidate["id"],legacy["id"])
     def test_regression_is_advisory_not_availability_gate(self):
         m=self.bundle();m["advisories"]=[{"code":"quality-regression","title":"Lower score","body":"Still usable","measurements":[{"sample_count":20,"unit":"sentences","baseline":20,"candidate":0}]}]
         m["advisory_revision"]=c.digest(c.semantic(m["advisories"]));c.validate(self.catalog(m))

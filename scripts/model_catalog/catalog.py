@@ -1,6 +1,6 @@
 """Source-verified discovery, native probes, advisory evaluation and atomic catalog publication.
 
-Model assets come from Nanako0129/shanjie, with tavricccc/shanjie-upstream-backup as a read fallback. No upstream script is executed.
+Model assets come from Nanako0129/BopoMola, with tavricccc/shanjie-upstream-backup as a read fallback. No upstream script is executed.
 All native parsers run in disposable child processes with a private LOCALAPPDATA.
 """
 from __future__ import annotations
@@ -9,7 +9,8 @@ import urllib.request, urllib.error
 if hasattr(sys.stdout,"reconfigure"):sys.stdout.reconfigure(encoding="utf-8")
 
 REPO = "tavricccc/shanjie-multiplatform"
-UPSTREAM = "Nanako0129/shanjie"
+UPSTREAM = "Nanako0129/BopoMola"
+LEGACY_UPSTREAM = "Nanako0129/shanjie"
 MIRROR = "tavricccc/shanjie-upstream-backup"
 SOURCES = (UPSTREAM, MIRROR)
 PROFILE = "windows-bundle-v1"
@@ -145,7 +146,7 @@ def discover(out):
                                 "size":a["size"],"digest":a["digest"]})
             except Exception as e:
                 pending.append({"release":r["tag_name"],"filename":a["name"],"state":"unsupported" if isinstance(e,NotImplementedError) else "unverified","reason":str(e)[:600]})
-    candidates=[];baseline=None
+    candidates=[]
     # The model files decide; license notices ride along with their release and are not part of the identity.
     files=lambda assets:{a["sha256"] for a in assets if a["role"] not in ("license","attribution")}
     builtin=files(read(ROOT/"MODEL-SOURCES.json")["builtin"]["assets"])
@@ -176,9 +177,16 @@ def discover(out):
             if colloquial:assets+=[colloquial]+legal_of(colloquial["release"])
         if len(assets)>len([b])+(1 if default else 0)+len(legal_of(b["release"])):
             candidates.append(model(assets," ＋ ".join(dict.fromkeys(a["release"] for a in assets))))
-        for m in candidates:
-            if files(m["assets"])==builtin:baseline=m["id"]
+    # A repository name is part of the bundle ID. Keep the published receipt when
+    # the rename is the only difference, while recording the live URL in sources.
+    legacy_assets={}
+    for m in old.get("models",[]):
+        if valid_model(m) and any(a["repository"]==LEGACY_UPSTREAM for a in m["assets"]):
+            renamed=[dict(a,repository=UPSTREAM) if a["repository"]==LEGACY_UPSTREAM else a for a in m["assets"]]
+            legacy_assets[model(renamed,m["name"])["id"]]=m["assets"]
+    candidates=[model(legacy_assets[m["id"]],m["name"]) if m["id"] in legacy_assets else m for m in candidates]
     candidates=list({m["id"]:m for m in candidates}.values())
+    baseline=next((m["id"] for m in reversed(candidates) if files(m["assets"])==builtin),None)
     used={a["sha256"] for m in candidates for a in m["assets"]}
     for x in found:
         if x["asset"]["sha256"] not in used:
@@ -293,7 +301,7 @@ def validate_model(m):
     if not any(x["state"]=="usable" for x in m["compatibility"]):raise ValueError("No tested usable target")
     roles=set();hashes={a["sha256"] for a in m["assets"]};graph={}
     for a in m["assets"]:
-        if a["role"] in roles or a["repository"] not in SOURCES or not safe(a["release"],96) or not safe(a["filename"]):raise ValueError("Unsafe or duplicate asset")
+        if a["role"] in roles or a["repository"] not in (*SOURCES,LEGACY_UPSTREAM) or not safe(a["release"],96) or not safe(a["filename"]):raise ValueError("Unsafe or duplicate asset")
         if not 0<a["size"]<=1073741824 or not re.fullmatch("[a-f0-9]{64}",a["sha256"]):raise ValueError("Invalid source identity")
         allowed={"bigram":{"SJLM0001"},"classes":{"SJCL0001"},"smoothing":{"SJKN0002"},"trigram":{"SJT30001"},
                  "trigram-chat":{"SJT30001"},"semantic":{f"SJTL000{i}" for i in range(1,7)},"colloquial":{"SJLM0001"},

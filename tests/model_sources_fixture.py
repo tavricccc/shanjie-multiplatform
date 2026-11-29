@@ -100,5 +100,5 @@ for model in models:
             continue
         release["assets"].append({"name": asset["filename"], "size": asset["size"],
             "digest": "sha256:" + asset["sha256"],
-            "browser_download_url": f"https://github.com/{catalog.UPSTREAM}/releases/download/{asset['release']}/{asset['filename']}"})
+            "browser_download_url": f"https://github.com/Nanako0129/BopoMola/releases/download/{asset['release']}/{asset['filename']}"})
 catalog.write(folder / "upstream-releases.json", list(releases.values()))
