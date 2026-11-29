@@ -60,7 +60,16 @@ runs:
         SHANJIE_CARGO_CACHE_CONTEXT: ${{ steps.key.outputs.x64_prefix }}-parallel-v3-${{ inputs.role }}-${{ inputs.architecture }}-${{ steps.key.outputs.inputs }}
       run: |
         "SHANJIE_CARGO_CACHE_CONTEXT=$env:SHANJIE_CARGO_CACHE_CONTEXT" >> $env:GITHUB_ENV
-        pwsh -NoProfile -File scripts/cargo-input-cache.ps1 -Operation Restore -Architecture '${{ inputs.architecture }}' -Context $env:SHANJIE_CARGO_CACHE_CONTEXT
+        try {
+          & ./scripts/cargo-input-cache.ps1 -Operation Restore -Architecture '${{ inputs.architecture }}' -Context $env:SHANJIE_CARGO_CACHE_CONTEXT
+        } catch {
+          # Rejected outputs cannot be reused; keep them for diagnosis and rebuild.
+          Write-Warning "Cargo cache rejected; rebuilding: $($_.Exception.Message)"
+          . ./scripts/preserve-output.ps1
+          foreach($path in 'windows/target','shared/target','build/native-${{ inputs.architecture }}','build/cargo-inputs/${{ inputs.architecture }}.json'){
+            Preserve-Output (Join-Path $PWD $path)
+          }
+        }
     - name: Cache model sources and verified conversion output
       if: inputs.role == 'core' || (inputs.role == 'build' && inputs.architecture == 'x64')
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
