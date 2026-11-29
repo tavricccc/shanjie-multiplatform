@@ -1566,6 +1566,26 @@ class ReleaseTests(unittest.TestCase):
         self.api.set_commit_files(before,'0.16.0-beta.1')
         decision=r.plan_release(self.api,self.config,event_name='push',before=before)
         self.assertEqual((decision['run_release'],decision['run_full_tests'],decision['publish']),(True,True,False))
+    def test_new_version_with_unreadable_before_keeps_full_release_without_reuse(self):
+        head='6'*40
+        config=dict(self.config,sha=head)
+        self.api.set_merged_pr_ci(head,'7'*40,base_sha='e'*40)
+        for label,before in [('missing_404','d'*40),('zero_sha','0'*40)]:
+            with self.subTest(case=label):
+                decision=r.plan_release(self.api,config,event_name='push',before=before)
+                self.assertEqual((decision['run_release'],decision['run_full_tests'],decision['publish'],decision['reason']),
+                                 (True,True,True,'new_release_required'))
+                self.assertNotIn('reuse_source_commit',decision)
+                self.assertIn('before_commit_unavailable',decision['reuse_detail'])
+    def test_push_with_foreign_draft_verifies_without_touching_it(self):
+        self.api.release=dict(id=7,draft=True,tag_name=self.config['tag'],target_commitish='9'*40,
+                              body='notes\n\n'+r.marker(dict(self.config,sha='9'*40)))
+        decision=r.plan_release(self.api,self.config,event_name='push',before='b'*40)
+        self.assertEqual((decision['run_release'],decision['run_full_tests'],decision['publish'],decision['reason']),
+                         (True,True,False,'draft_source_differs_release_unpublished'))
+        self.assertEqual(self.api.writes,[])
+        with self.assertRaisesRegex(ValueError,'Draft source is missing or differs'):
+            r.plan_release(self.api,self.config,event_name='workflow_dispatch')
     def test_manual_verify_runs_full_acceptance_even_when_tag_is_published(self):
         repo = self.folder / 'manual-verify'
         self._write_repo_version_tree(repo, '0.16.1-beta.2')

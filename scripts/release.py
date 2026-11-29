@@ -852,7 +852,15 @@ def plan_release(api, config, verify=False, event_name='workflow_dispatch', befo
     if event_name == 'push' and before and not SHA_RE.fullmatch(before):
         raise ValueError(f'before_commit_unavailable: invalid before commit SHA {before!r}')
     current_channel = channel_policy_from_config(config)
-    release = existing(api, config)
+    try:
+        release = existing(api, config)
+    except ValueError as error:
+        # Every main push reaches Plan. A draft left by another commit must stay
+        # untouched, but it must not turn unrelated pushes red: verify without publishing.
+        if event_name != 'push' or not str(error).startswith('Draft source is missing or differs'):
+            raise
+        return {'run_release': True, 'run_full_tests': True, 'publish': False,
+                'reason': 'draft_source_differs_release_unpublished', 'detail': str(error)}
     if release and not release['draft']:
         if event_name == 'push':
             before_channel = read_before_channel(api, before)
@@ -910,13 +918,18 @@ def plan_release(api, config, verify=False, event_name='workflow_dispatch', befo
     # A pure-version main push may subsequently prove a narrow Core reuse scope.
     result = {'run_release': True, 'run_full_tests': True, 'publish': True, 'reason': 'new_release_required'}
     if event_name == 'push':
-        before_channel = read_before_channel(api, before)
+        try:
+            before_channel = read_before_channel(api, before)
+        except ValueError as error:
+            # The before commit only decides optional Core reuse; keep the Full release.
+            before_channel = None
+            result['reuse_detail'] = str(error)
         pulls = api.request('GET', f'/commits/{config["sha"]}/pulls?per_page=100')
         merged = [pr for pr in pulls if isinstance(pr, dict) and pr.get('merged_at')
                   and pr.get('merge_commit_sha') == config['sha'] and pr.get('base', {}).get('ref') == 'main'] if isinstance(pulls, list) else []
         if target_branch != 'main' or len(merged) != 1:
             result.update(publish=False, reason='unverified_main_push_full_release')
-        elif before_channel['version'] != config['version']:
+        elif before_channel and before_channel['version'] != config['version']:
             result['reuse_source_commit'] = before
     return result
 
