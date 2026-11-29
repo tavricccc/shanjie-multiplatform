@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
 . "$PSScriptRoot/preserve-output.ps1"
+. "$PSScriptRoot/export-upstream.ps1"
 $upstream = Join-Path $root 'upstream/shanjie'
 $pin = Get-Content (Join-Path $root 'UPSTREAM.json') -Raw | ConvertFrom-Json
 $actual = git -C $upstream rev-parse HEAD
@@ -15,7 +16,7 @@ $null = & "$PSScriptRoot/prepare-english.ps1"
 $english = Join-Path $root 'build/english-words.txt'
 $englishHash = (Get-FileHash -LiteralPath $english -Algorithm SHA256).Hash.ToLowerInvariant()
 $preparationScripts = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'prepare-*.ps1' -File | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) })
-$cacheInputs = @('UPSTREAM.json','MODEL-SOURCES.json','platform') + $preparationScripts
+$cacheInputs = @('UPSTREAM.json','MODEL-SOURCES.json','platform','scripts/export-upstream.ps1') + $preparationScripts
 $cacheValues = @($pin.commit,$englishHash)
 $key = Get-ContentFingerprint -Root $root -Paths $cacheInputs -Values $cacheValues
 $cacheManifest = Join-Path $output '.prepare-cache.json'
@@ -42,7 +43,10 @@ foreach ($relative in $cachePaths) {
     if (Test-Path -LiteralPath $old) { Preserve-Output $old }
 }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
-Copy-Item (Join-Path $upstream 'core/src') $output -Recurse -Force
+$source = Join-Path $output 'upstream'
+if (Test-Path -LiteralPath $source) { Preserve-Output $source }
+Export-Upstream $source @('core/src') -WithCoreBackport
+Copy-Item (Join-Path $source 'core/src') $output -Recurse -Force
 # Keep upstream's compiled-in official spellings in the standalone source cache.
 Copy-Item "$upstream/data/english-extra.txt","$upstream/data/lexicon/names-english.txt" "$output/src" -Force
 $engineFile = Join-Path $output 'src/engine.rs'

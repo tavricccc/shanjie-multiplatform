@@ -4,8 +4,11 @@ $upstreamLexiconBackports = @(
     'data/overlay-rare-prune.patch',
     'data/names-expansion.patch'
 )
+$upstreamCoreBackports = @(
+    'platform/upstream/rerank-confident.patch'
+)
 
-function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport) {
+function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {
     $project = Split-Path $PSScriptRoot -Parent
     $upstream = Join-Path $project 'upstream/shanjie'
     $pin = (Get-Content "$project/UPSTREAM.json" -Raw | ConvertFrom-Json).commit
@@ -17,15 +20,16 @@ function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLe
     & git -c core.autocrlf=false -c core.eol=lf -C $upstream archive --format=zip -o $archive $pin -- @Paths
     if ($LASTEXITCODE) { throw 'Pinned upstream export failed.' }
     Expand-Archive -LiteralPath $archive -DestinationPath $destinationPath -Force
-    if ($WithLexiconBackport) {
+    if ($WithLexiconBackport -or $WithCoreBackport) {
         $relative = [IO.Path]::GetRelativePath($project, $destinationPath).Replace('\','/')
         $include = @(foreach ($path in $Paths) {
             "--include=$relative/$path"
             "--include=$relative/$path/*"
         })
-        foreach ($patch in $upstreamLexiconBackports) {
+        $patches = @(if ($WithLexiconBackport) { $upstreamLexiconBackports }) + @(if ($WithCoreBackport) { $upstreamCoreBackports })
+        foreach ($patch in $patches) {
             & git -C $project apply --whitespace=error "--directory=$relative" @include -- "$project/$patch"
-            if ($LASTEXITCODE) { throw "The upstream lexicon backport $patch did not apply." }
+            if ($LASTEXITCODE) { throw "The upstream backport $patch did not apply." }
         }
     }
 }
