@@ -378,7 +378,7 @@ const PERSONAL: [(&str, &[&str]); 3] = [
         "input",
         &["dictionary", "keyboard", "learning", "context", "chinese", "full_width", "cjk_spacing", "english_overwrite"],
     ),
-    ("appearance", &["theme", "font_size", "mode_indicator", "glass_tint", "accent", "accent_color", "pure_black", "animation"]),
+    ("appearance", &["theme", "font_size", "font_family", "mode_indicator", "glass_tint", "accent", "accent_color", "pure_black", "animation"]),
 ];
 const CHOICES: [(&str, &str, &[&str]); 9] = [
     ("profile", "interaction", &["windows", "shanjie"]),
@@ -751,14 +751,15 @@ mod tests {
     }
     #[test]
     fn shared_presets_keep_personal_choices_and_reject_bad_values() {
-        let mine = "[profile]\nschema=6\ninteraction=windows\n[input]\ndictionary=mine.tsv\nkeyboard=2\n[appearance]\nfont_size=24\n";
-        let source = "[profile]\nschema=6\ninteraction=windows\n[input]\ndictionary=../evil.tsv\nkeyboard=1\n[punctuation]\nstyle=mcbopomofo\nplain_lbracket=1\n[candidates]\nanchor=left\n";
+        let mine = "[profile]\nschema=6\ninteraction=windows\n[input]\ndictionary=mine.tsv\nkeyboard=2\n[appearance]\nfont_size=24\nfont_family=Segoe UI\n";
+        let source = "[profile]\nschema=6\ninteraction=windows\n[appearance]\nfont_family=Comic Sans MS\n[input]\ndictionary=../evil.tsv\nkeyboard=1\n[punctuation]\nstyle=mcbopomofo\nplain_lbracket=1\n[candidates]\nanchor=left\n";
         let shared = export_preset(source, "朋友\n").unwrap();
         assert!(!shared.contains("dictionary") && !shared.contains("\nkeyboard=") && !shared.contains("[appearance]"));
         let merged = Document::parse(&import_preset(mine, &shared).unwrap()).unwrap();
         assert_eq!(merged.get("input", "dictionary", ""), "mine.tsv");
         assert_eq!(merged.number("input", "keyboard", 0), 2);
         assert_eq!(merged.number("appearance", "font_size", 0), 24);
+        assert_eq!(merged.get("appearance", "font_family", ""), "Segoe UI");
         assert!(merged.flag("punctuation", "plain_lbracket", false));
         assert_ne!(merged.input_options() & (1 << 26), 0);
         assert!(('2'..='8').all(|key| merged.shift_punctuation(key)));

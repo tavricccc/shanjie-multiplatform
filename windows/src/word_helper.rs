@@ -164,7 +164,7 @@ impl State{
             if reconcile_released(&mut self.held,|key|GetAsyncKeyState(key as i32) as u16&0x8000!=0){
                 crate::runtime_log::event("word.gesture.reconciled");
             }
-            if let Ok(p)=crate::profile::load(&crate::profile::path()){self.prefs=p;}
+            if let Ok(p)=crate::profile::load(&crate::profile::path()){crate::font::choose(p.get("appearance","font_family",""));self.prefs=p;}
             self.refresh=Instant::now();
             if !self.prefs.flag("shortcuts","add_word",true){self.close();}
             if let Some(p)=&self.popup{let _=p.set_appearance(self.prefs.number("appearance","theme",0),crate::appearance::Appearance::from_document(&self.prefs));}
@@ -247,7 +247,9 @@ pub fn serve(parent:u32)->Result<()> {unsafe{
     RegisterRawInputDevices(&devices,std::mem::size_of::<RAWINPUTDEVICE>() as u32)?;
     let data=std::env::current_exe().map_err(|_|Error::from_hresult(E_FAIL))?.parent().unwrap().parent().unwrap().join("data");
     let handle=if parent==0{None}else{Some(OpenProcess(PROCESS_SYNCHRONIZE,false,parent)?)};
-    STATE.with(|s|*s.borrow_mut()=Some(State{window,source:HWND::default(),data,prefs:crate::profile::load(&crate::profile::path()).unwrap(),
+    let prefs=crate::profile::load(&crate::profile::path()).unwrap();
+    crate::font::choose(prefs.get("appearance","font_family",""));
+    STATE.with(|s|*s.borrow_mut()=Some(State{window,source:HWND::default(),data,prefs,
         refresh:Instant::now(),gesture:Gesture::default(),held:[false;256],epoch:0,worker:None,popup:None,parent:handle,notice:None,hook:None}));
     SetPropW(window,w!("Shanjie.WordHelper.Ready.v1"),Some(HANDLE(1usize as _)))?;
     SetTimer(Some(window),1,1000,None);

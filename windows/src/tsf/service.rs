@@ -960,6 +960,7 @@ impl Data {
                     c.data.close();
                 }
             }
+            crate::font::choose(current.get("appearance", "font_family", ""));
             if let Some(c) = &s.candidates {
                 c.data.theme.set(current.number("appearance", "theme", 0));
                 c.data.appearance.set(crate::appearance::Appearance::from_document(&current));
@@ -1181,6 +1182,7 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
                     crate::bridge::failure(format!("initial input compartment: {e}"));
                     e
                 })?;
+            crate::font::choose(preferences.get("appearance", "font_family", ""));
             let candidates = candidates::new(
                 &thread,
                 Rc::downgrade(&self.data),
