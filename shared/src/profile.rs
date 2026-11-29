@@ -101,7 +101,6 @@ impl Document {
             out.set(&section, key.trim(), value.trim());
         }
         // The candidate window is vertical only on Windows: a line left in an old profile is dropped unread.
-        // The Linux frontends still read `layout`.
         if cfg!(windows) {
             if let Some(candidates) = out.0.get_mut("candidates") {
                 candidates.remove("layout");

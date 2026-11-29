@@ -4,7 +4,7 @@
 
 - **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/shanjie-multiplatform/releases)。
 - **上游核心**使用善解 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)。
-- **Linux**：IBus 版停在 0.12.1，已停止維護；`linux/` 的原始碼沒有再編譯或測試。
+- **Linux**：IBus 版停在 0.12.1，原始碼已移除，不再維護。
 
 版本歷程見 [Changelog](Changelog.md)，各版說明在 [docs/releases/](docs/releases/)。
 
