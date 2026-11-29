@@ -5,3 +5,4 @@
 *.res binary
 *.bin binary
 *.sjtl binary
+data/*.patch whitespace=-blank-at-eol

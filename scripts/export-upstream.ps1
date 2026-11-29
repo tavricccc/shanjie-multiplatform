@@ -3,6 +3,7 @@ $upstreamLexiconBackports = @(
     'data/overlay-twin-keep.patch',
     'data/overlay-rare-prune.patch',
     'data/names-expansion.patch'
+    'data/names-and-slang.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
@@ -30,7 +31,9 @@ function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLe
         })
         $patches = @(if ($WithLexiconBackport) { $upstreamLexiconBackports }) + @(if ($WithCoreBackport) { $upstreamCoreBackports })
         foreach ($patch in $patches) {
-            & git -C $project apply --whitespace=error "--directory=$relative" @include -- "$project/$patch"
+            # TSV source records retain their trailing empty columns byte for byte.
+            $whitespace = if ($patch -in $upstreamLexiconBackports) { 'nowarn' } else { 'error' }
+            & git -C $project apply "--whitespace=$whitespace" "--directory=$relative" @include -- "$project/$patch"
             if ($LASTEXITCODE) { throw "The upstream backport $patch did not apply." }
         }
     }

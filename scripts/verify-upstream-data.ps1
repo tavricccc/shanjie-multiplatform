@@ -55,19 +55,25 @@ if ($prepareData -notmatch 'data/lexicon/\*') { Fail 'prepare-data.ps1 must copy
 if ($Dist) {
     # Compare with the pinned Git blobs: the shipped data comes from them, and the checkout may have other line endings.
     function Same-AsUpstream([string]$built, [string]$path) { (git -C (Join-Path $root 'upstream/shanjie') rev-parse "HEAD:data/$path") -eq (git hash-object --no-filters $built) }
-    # Exact Windows backports from Nanako0129/shanjie PR #125 and PR #131 (dfbeb954bb63).
+    # Selected lexicon updates match BopoMola e89e53d byte for byte.
     $backportedLexicon = @{
-        'overlay-add.tsv' = '8dcdfba89eed4a3a91aaf812ed6704202a2247c1'
-        'names-add.tsv' = 'af6ee419071045995d3a820c2138ecb682bd5351'
-        'names-sources.tsv' = '1abe1cadb6adc3e6b570f340ad859d9dbaede3ad'
-        'names.json' = 'beb558aa1eb9809869180c546831c80eea7ebe6e'
+        'overlay-add.tsv' = '38bedca92a979ac89af5729283bde8b9fe08f4fe'
+        'overlay-manual.tsv' = '5adb99519d8c911031f12a63a977a535880e4c33'
+        'slang-add.tsv' = '09714cb422bd12ccac7b4bcdae4a8634d2e69799'
+        'names-add.tsv' = 'b6f1df4301f265b00c5c6214185bea929cbdd5d3'
+        'names-sources.tsv' = '8072f035b19a4da22ac9db50d65b3844fd135c99'
+        'names.json' = '041401b3992cba5ada3dfc8587a637a5152fd48a'
         'names-collisions.tsv' = '5d0e86440d89fefe9e7cee318251a2c1081e5c50'
-        'names-manual.tsv' = '9d122d48e733490dc2909cadea854b3a584dcbbe'
+        'names-manual.tsv' = '74ea91dc31af29555dcfda0a66390c35af40f3ac'
         'names-readings.tsv' = '3908d3782355975c4849fb315ca8959a98d0fa30'
-        'names-stores.tsv' = '36b4d398bf4ad7d0b0e99035681f5f2086f8f090'
+        'names-stores.tsv' = '6c9ed4c55eaa1926dbc594cf42cc650abe1f00cf'
+        'names-creators.tsv' = '8c075087ab1c1ed150ad7928513fa51728d75d3c'
+        'names-kept-c.tsv' = '9d5cf43452f6930bc16f496907d3774d9ea23ffc'
     }
     $data = Join-Path $RuntimeRoot 'data'
-    foreach ($file in Get-ChildItem (Join-Path $upstream 'lexicon') -File) {
+    $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv')
+    foreach ($name in $lexiconNames) {
+        $file = [pscustomobject]@{ Name=$name }
         $built = Join-Path $data $file.Name
         if (!(Test-Path $built)) { Fail "dist/data is missing lexicon file $($file.Name)."; continue }
         if ($backportedLexicon.ContainsKey($file.Name)) {
@@ -76,11 +82,17 @@ if ($Dist) {
             }
         } elseif (!(Same-AsUpstream $built "lexicon/$($file.Name)")) { Fail "dist/data/$($file.Name) differs from upstream." }
     }
+    $backportedPacks = @{
+        'meme-add.tsv' = '6e7f75283dec6a9a076fbdd0d8eba63cef6de361'
+        'meme.json' = 'bfe6a8129f0c4c6163824a26c8714cf3230b0db8'
+    }
     foreach ($id in $upstreamPacks) {
         foreach ($name in "$id-add.tsv", "$id.json") {
             $built = Join-Path $data "packs/$name"
             if (!(Test-Path $built)) { Fail "dist/data/packs is missing $name."; continue }
-            if (!(Same-AsUpstream $built "packs/$name")) { Fail "dist/data/packs/$name differs from upstream." }
+            if ($backportedPacks.ContainsKey($name)) {
+                if ((git hash-object --no-filters $built) -cne $backportedPacks[$name]) { Fail "dist/data/packs/$name differs from its upstream backport." }
+            } elseif (!(Same-AsUpstream $built "packs/$name")) { Fail "dist/data/packs/$name differs from upstream." }
         }
     }
     foreach ($name in $assets.Keys) {
