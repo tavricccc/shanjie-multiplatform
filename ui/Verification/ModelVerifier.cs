@@ -19,13 +19,13 @@ internal static class ModelVerifier
         var requests=new List<string>();bool mirrorOnly=false,staleIndex=false,newRelease=false,indexUnavailable=false,revisedRelease=false;
         using var client=new HttpClient(new Replies(request=>{
             string url=request.RequestUri!.AbsoluteUri;requests.Add(url);
-            if(mirrorOnly&&url.Contains("/Nanako0129/shanjie/"))return new(HttpStatusCode.ServiceUnavailable);
+            if(mirrorOnly&&(url.Contains("/Nanako0129/BopoMola/")||url.Contains("/Nanako0129/shanjie/")))return new(HttpStatusCode.ServiceUnavailable);
             if(url==ModelCatalog.V2Endpoint)return indexUnavailable?new(HttpStatusCode.ServiceUnavailable):new(HttpStatusCode.OK){Content=new StringContent(File.ReadAllText(Path.Combine(fixtures,staleIndex?"stale-v2.json":"fixture-v2.json")))};
             if(url.Contains("/releases?"))
             {
                 var releases=JsonSerializer.Deserialize<List<Release>>(File.ReadAllText(Path.Combine(fixtures,"upstream-releases.json")),ModelCatalog.Json)!;
                 if(revisedRelease){var release=releases.Single(r=>r.TagName==selected.Assets.Single(a=>a.Role=="semantic").Release);int index=release.Assets.FindIndex(a=>a.Name=="tinylm.sjtl");release.Assets[index]=release.Assets[index] with{Digest="sha256:"+new string('f',64)};}
-                if(newRelease){var semantic=selected.Assets.Single(a=>a.Role=="semantic");releases.Add(new(futureRelease,false,false,[new("tinylm.sjtl",semantic.Size,"sha256:"+semantic.Sha256,$"https://github.com/Nanako0129/shanjie/releases/download/{futureRelease}/tinylm.sjtl")]));}
+                if(newRelease){var semantic=selected.Assets.Single(a=>a.Role=="semantic");releases.Add(new(futureRelease,false,false,[new("tinylm.sjtl",semantic.Size,"sha256:"+semantic.Sha256,$"https://github.com/Nanako0129/BopoMola/releases/download/{futureRelease}/tinylm.sjtl")]));}
                 return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(releases,ModelCatalog.Json))};
             }
             if(url.EndsWith("/main/MODEL-CATALOG.json"))return new(HttpStatusCode.OK){Content=new StringContent(JsonSerializer.Serialize(new Compatibility(1,ModelCatalog.Known()),ModelCatalog.Json))};
@@ -38,17 +38,18 @@ internal static class ModelVerifier
             byte[]? before=File.Exists(ProfileStore.Path)?await File.ReadAllBytesAsync(ProfileStore.Path):null;
             var online=await ModelCatalog.Online(CancellationToken.None);
             Check(online.Rows.Any(r=>r.Spec?.Id==selected.Id&&r.Available&&r.Summary.Contains("退步")),"regression advisory remains downloadable in v2 UI");
-            Check(requests.Any(url=>url.Contains("api.github.com/repos/Nanako0129/shanjie/"))&&!requests.Any(url=>url.Contains("/tavricccc/shanjie-upstream-backup/")),"reachable official repository does not query the mirror");
+            Check(ModelCatalog.IsUpstreamAssetUrl("https://github.com/Nanako0129/BopoMola/releases/download/t/f","t","f")&&ModelCatalog.IsUpstreamAssetUrl("https://github.com/Nanako0129/shanjie/releases/download/t/f","t","f")&&!ModelCatalog.IsUpstreamAssetUrl("https://github.com/other/BopoMola/releases/download/t/f","t","f"),"renamed and original author URLs are both the author source");
+            Check(requests.Any(url=>url.Contains("api.github.com/repos/Nanako0129/BopoMola/"))&&!requests.Any(url=>url.Contains("/tavricccc/shanjie-upstream-backup/")),"reachable official repository does not query the mirror");
             requests.Clear();mirrorOnly=true;
             var fallback=await ModelCatalog.Online(CancellationToken.None);
             Check(fallback.Rows.Any(r=>r.Spec?.Id==selected.Id&&r.Available)&&fallback.Status.Contains("鏡像"),"official failure uses the mirror release list");
-            Check(requests.FindIndex(url=>url.Contains("api.github.com/repos/Nanako0129/shanjie/"))<requests.FindIndex(url=>url.Contains("api.github.com/repos/tavricccc/shanjie-upstream-backup/")),"release list attempts official before mirror");
+            Check(requests.FindIndex(url=>url.Contains("api.github.com/repos/Nanako0129/BopoMola/"))<requests.FindIndex(url=>url.Contains("api.github.com/repos/tavricccc/shanjie-upstream-backup/")),"release list attempts official before mirror");
             requests.Clear();
             var main=selected.Assets.Single(a=>a.Role=="bigram");var classes=selected.Assets.Single(a=>a.Role=="classes");
             var spec=new ModelSpec(selected.Id,selected.Name,main.Release,classes.Release,main.Sha256,classes.Sha256,main.Size,classes.Size,selected);
             var choice=await ModelCatalog.Download(spec,new ProgressLog(_=>{}),CancellationToken.None);
             foreach(var asset in selected.Assets)
-                Check(requests.FindIndex(url=>url==$"https://github.com/Nanako0129/shanjie/releases/download/{asset.Release}/{asset.Filename}") is var first&&first>=0&&first<requests.FindIndex(url=>url==$"https://github.com/tavricccc/shanjie-upstream-backup/releases/download/{asset.Release}/{asset.Filename}"),"asset download attempts official before mirror: "+asset.Role);
+                Check(requests.FindIndex(url=>url==$"https://github.com/Nanako0129/BopoMola/releases/download/{asset.Release}/{asset.Filename}") is var first&&first>=0&&first<requests.FindIndex(url=>url==$"https://github.com/tavricccc/shanjie-upstream-backup/releases/download/{asset.Release}/{asset.Filename}"),"asset download attempts official before mirror: "+asset.Role);
             Check(ModelCatalog.Installed().Any(m=>m.Id==choice.Id&&m.Catalog?.Advisories.Count>0),"native bundle download retains offline advisory metadata");
             var switched=spec with {Id="alternate-source-fixture",Catalog=selected with {Id="alternate-source-fixture",Assets=selected.Assets.Select(a=>a with {Repository=a.Repository=="Nanako0129/shanjie"?"tavricccc/shanjie-upstream-backup":"Nanako0129/shanjie"}).ToList()}};
             var stored=ModelCatalog.FindInstalled(switched,ModelCatalog.Installed());
