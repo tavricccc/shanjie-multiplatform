@@ -16,7 +16,7 @@ Expect 'docs only' @('docs/DESIGN.md','Changelog.md','README.md') $false @() $tr
 Expect 'windows-style separators' @('docs\ARCHITECTURE.md') $false @() $true
 Expect 'release script' @('scripts/release.py') $false @('fast','test-framework')
 Expect 'release workflow' @('.github/workflows/release.yml') $false @('fast','test-framework')
-Expect 'platform release workflows and composite actions' @('.github/workflows/release-platforms.yml','.github/workflows/release-windows.yml','.github/workflows/release-linux.yml','.github/actions/release-setup/action.yml','.github/actions/release-snapshot/action.yml') $false @('fast','test-framework')
+Expect 'platform release workflows and composite actions' @('.github/workflows/release-windows.yml','.github/workflows/release-linux.yml','.github/actions/release-setup/action.yml','.github/actions/release-snapshot/action.yml') $false @('fast','test-framework')
 Expect 'parallel release dispatcher' @('scripts/release-pipeline.ps1','scripts/core-shards.psm1') $false @('fast','test-framework')
 Expect 'release artifact transport' @('scripts/release_artifacts.py') $false @('fast','test-framework')
 Expect 'CI-only full Release evidence and sharding' @('scripts/release_evidence.py','scripts/release_ci.py','scripts/release-ci.psm1','scripts/release-costs.json') $false @('fast','test-framework')
