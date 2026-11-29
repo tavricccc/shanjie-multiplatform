@@ -12,6 +12,10 @@ on:
         type: choice
         default: verify
         options: [verify, publish]
+      cargo_diagnostics:
+        description: 'Collect detailed Cargo build and fingerprint diagnostics'
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -158,11 +162,12 @@ jobs:
       - name: Build, native prepare and Chat/Formal evaluation
         env:
           GH_TOKEN: ${{ github.token }}
-          CARGO_LOG: cargo::compiler::fingerprint=trace,cargo::core::compiler::fingerprint=trace
+          CARGO_LOG: ${{ inputs.cargo_diagnostics && 'cargo::compiler::fingerprint=trace,cargo::core::compiler::fingerprint=trace' || '' }}
+          CARGO_DIAGNOSTICS: ${{ inputs.cargo_diagnostics && 'true' || 'false' }}
         run: |
           $folder='build/model-catalog/windows-${{ matrix.architecture }}'
           New-Item -ItemType Directory -Path $folder -Force | Out-Null
-          ./scripts/model_catalog/probe.ps1 -Architecture '${{ matrix.architecture }}' *>&1 | Tee-Object -FilePath "$folder/probe.log"
+          ./scripts/model_catalog/probe.ps1 -Architecture '${{ matrix.architecture }}' -CargoVerbose:($env:CARGO_DIAGNOSTICS -eq 'true') *>&1 | Tee-Object -FilePath "$folder/probe.log"
           if($LASTEXITCODE){throw 'Architecture probe failed.'}
       - name: Architecture evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

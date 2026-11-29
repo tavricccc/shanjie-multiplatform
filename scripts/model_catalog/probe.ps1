@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('x64','x86')][string]$Architecture,
     [string]$Output='build/model-catalog',
     [string]$CacheContext=$env:SHANJIE_CARGO_CACHE_CONTEXT,
-    [switch]$UseCurrentToolchain
+    [switch]$UseCurrentToolchain,
+    [switch]$CargoVerbose
 )
 $ErrorActionPreference='Stop'
 $project=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -22,7 +23,7 @@ try {
             }
         }
     }
-    & "$project/scripts/build.ps1" -Architecture $Architecture -SkipSettings -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose -UseCurrentToolchain:$UseCurrentToolchain
+    & "$project/scripts/build.ps1" -Architecture $Architecture -SkipSettings -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose:$CargoVerbose -UseCurrentToolchain:$UseCurrentToolchain
     if($LASTEXITCODE){throw 'Native checker build failed.'}
     if($Architecture -eq 'x86'){
         # On a separate runner the cached built-in model does not imply that

@@ -153,7 +153,7 @@ if($Licenses -ne 'dist/LICENSES'){throw 'Licenses were not prepared.'}
     try { & "$driverRoot/scripts/model_catalog/probe.ps1" -Architecture $cacheArch -CacheContext 'compiler-profile-v1' }
     finally {Remove-Item Function:python}
     $built=Get-Content "$driverRoot/build-call.json" -Raw|ConvertFrom-Json
-    Assert-PathCheck ($built.architecture -eq $cacheArch -and $built.skip_settings -and $built.verbose) "$cacheArch rejected cache still builds the same verbose product targets"
+    Assert-PathCheck ($built.architecture -eq $cacheArch -and $built.skip_settings -and !$built.verbose) "$cacheArch rejected cache still builds the same product targets without opt-in Cargo diagnostics"
     if($cacheArch -eq 'x86'){
         Assert-PathCheck ($built.skip_shared_data -and (Get-Content "$driverRoot/data-call.txt" -Raw) -ceq "models`ndata`n" -and (Test-Path "$driverRoot/dist/data/dictionary.tsv")) 'Independent x86 runner validates cached models and prepares missing runtime data exactly once'
     }else{Assert-PathCheck (!$built.skip_shared_data) 'x64 keeps its normal model and runtime data preparation'}
