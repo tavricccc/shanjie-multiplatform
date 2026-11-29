@@ -363,6 +363,29 @@ internal static class VisualVerifier
             oneSymbolToggle.SetToggleForVerification(false);
             settings.Vm.Save();
         }
+        var abbreviationToggle = (Controls.SettingToggle)settings.FindName("AbbreviationToggle");
+        var mixedSelector = (ComboBox)settings.FindName("MixedModeSelector");
+        foreach (bool windows in new[] { true, false })
+        {
+            settings.LoadProfile(windows);
+            if (settings.Vm.Abbreviation) throw new InvalidDataException("Abbreviation must default off");
+            settings.Vm.MixedMode = 1;
+            abbreviationToggle.SetToggleForVerification(true);
+            settings.Vm.Save(); settings.Vm.Load(); await Task.Delay(80);
+            if (!settings.Vm.Abbreviation || mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
+                throw new InvalidDataException("Abbreviation must retain the raw-mixing choice and disable its selector");
+            string abbreviationPreset = settings.Vm.ExportPreset("縮寫輸入");
+            if (!abbreviationPreset.Contains("abbreviation=1"))
+                throw new InvalidDataException("Abbreviation was lost from the shared preset");
+            settings.Vm.Keyboard = 3; await Task.Delay(60);
+            if (abbreviationToggle.IsEnabled || settings.Vm.AbbreviationEnabled || !settings.Vm.Abbreviation)
+                throw new InvalidDataException("Pinyin must retain and deactivate abbreviation");
+            settings.Vm.Keyboard = 0;
+            abbreviationToggle.SetToggleForVerification(false); await Task.Delay(60);
+            if (!mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
+                throw new InvalidDataException("Disabling abbreviation must restore the selected mixing mode");
+            settings.Vm.Save();
+        }
         if (feature is "about-models" or "contributors" or "model-picker")
         {
             settings.Vm.Save();

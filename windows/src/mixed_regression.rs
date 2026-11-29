@@ -1040,3 +1040,36 @@ fn one_symbol_typo_survives_windows_mixing_and_both_candidate_anchors() {
         }
     }
 }
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn abbreviation_uses_r3_predictions_without_raw_key_mixing() {
+    let data = test_data_root();
+    for layout in [Layout::Standard, Layout::Eten] {
+        let mut engine = Engine::new_with_personal(&data, layout, None,
+            shanjie_core::engine::PACK_ACG | shanjie_core::engine::PACK_IT
+                | shanjie_core::engine::PACK_MEME | shanjie_core::engine::PACK_BEAUTY).unwrap();
+        engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+        engine.set_prediction(true).unwrap();
+        for mixed in [false, true] {
+            engine.set_abbreviation(true).unwrap();
+            engine.set_upstream_english(!mixed, false, true, true).unwrap();
+            engine.set_mixed_input(mixed);
+            for (symbols, expected) in [("ㄇㄊ", "明天"), ("ㄇㄅㄈ", "沒辦法"), ("ㄗㄨㄟㄐㄧㄣ", "最近")] {
+                engine.reset(ResetMode::Discard);
+                let mut snapshot = engine.set_prediction(true).unwrap();
+                for symbol in symbols.chars() {
+                    snapshot = engine.key(Key::ch(layout.key_of_symbol(symbol).unwrap(), 0)).unwrap();
+                }
+                assert_eq!(snapshot.candidates.first().map(String::as_str), Some(expected),
+                    "eten={} mixed={mixed} symbols={symbols}", layout == Layout::Eten);
+                let picked = engine.pick(0).unwrap().unwrap();
+                assert_eq!(picked.preedit, expected);
+                engine.key(Key::new(KeyKind::End)).unwrap();
+                assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+            }
+            engine.set_abbreviation(false).unwrap();
+            engine.set_mixed_input(mixed);
+        }
+    }
+}

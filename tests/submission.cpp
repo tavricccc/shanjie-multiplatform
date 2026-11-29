@@ -653,6 +653,21 @@ int wmain(int argc,wchar_t** argv) {
      pump();require(store->text==expected&&store->endedText.empty(),62);press(VK_RETURN);require(store->endedText==expected,63);
    }
  }
+ else if(mode.starts_with(L"abbreviation-")) {
+   press(VK_TAB);
+   ComPtr<ITfUIElementMgr> manager;require(SUCCEEDED(thread.As(&manager)),401);
+   ComPtr<IEnumTfUIElements> elements;require(SUCCEEDED(manager->EnumUIElements(&elements)),402);
+   ComPtr<ITfUIElement> element;ULONG count=0;
+   require(SUCCEEDED(elements->Next(1,&element,&count))&&count==1,403);
+   ComPtr<ITfCandidateListUIElementBehavior> candidates;require(SUCCEEDED(element.As(&candidates)),404);
+   UINT length=0,pick=UINT_MAX;require(SUCCEEDED(candidates->GetCount(&length)),405);
+   for(UINT i=0;i<length;++i) {
+     BSTR word=nullptr;require(SUCCEEDED(candidates->GetString(i,&word)),406);
+     if(word&&expected==word)pick=i;SysFreeString(word);
+   }
+   require(pick<9,407);press('1'+pick);press(VK_RETURN);
+   require(store->text==expected&&store->endedText==expected&&!store->composing,408);
+ }
  else if(mode==L"cancel") {press(VK_ESCAPE);require(store->endedText.empty(),20);require(store->text.empty(),21);}
  else if(mode==L"cancel-generation"||mode==L"deactivate") {
    first->deferAsync=true;

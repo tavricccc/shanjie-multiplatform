@@ -980,7 +980,7 @@ impl Data {
         if self.state.borrow().engine.is_open() && !adopted {
             let mut operations=std::collections::VecDeque::from(option_operations(&current));
             if demote_changed {operations.push_back(crate::broker::Op::Demote(current.flag("engine","demote",true)));}
-            if prediction_changed {operations.push_back(crate::broker::Op::Prediction(current.flag("engine","prediction",false)));}
+            if prediction_changed {operations.push_back(crate::broker::Op::Prediction(current.flag("engine","prediction",false) || current.abbreviation()));}
             let context=self.state.borrow().context.clone();
             if prediction_changed || demote_changed {
                 let mut s=self.state.borrow_mut();s.associated.clear();s.association_caret=None;
@@ -1087,7 +1087,7 @@ fn configure_options(s: &mut State) -> Result<()> {
 pub(super) fn option_operations(p:&Document) -> [crate::broker::Op;6] {
     let keyboard=p.number("input","keyboard",0);
     let zhuyin=keyboard<3;
-    let upstream=zhuyin && keyboard!=2 && p.flag("input","upstream_english",false);
+    let upstream=zhuyin && keyboard!=2 && !p.abbreviation() && p.flag("input","upstream_english",false);
     // Keep upstream's key order and reversal guard; Windows defaults overwrite to off.
     let english=upstream as u32 | (p.flag("input","english_overwrite",false) as u32)<<1
         | (p.flag("input","english_key_order",true) as u32)<<2 | (p.flag("input","english_reversal_guard",true) as u32)<<3;

@@ -15,7 +15,7 @@ pub const FUZZY_KEYS: [&str; 6] = ["fuzzy_en_eng", "fuzzy_zh_z", "fuzzy_ch_c", "
 /// replaces the list.
 pub const CHAT_APPS: &str = "discord.exe;line.exe;slack.exe;telegram.exe;whatsapp.exe;whatsapp.root.exe;messenger.exe";
 /// Settings that change how the core is built: a change to any of them opens a new engine.
-pub const REBUILD: [(&str, &str); 30] = [
+pub const REBUILD: [(&str, &str); 31] = [
     ("input", "keyboard"),
     ("engine", "ranking"),
     ("engine", "chat_apps"),
@@ -35,6 +35,7 @@ pub const REBUILD: [(&str, &str); 30] = [
     ("engine", FUZZY_KEYS[4]),
     ("engine", FUZZY_KEYS[5]),
     ("engine", "tone3_sandhi"),
+    ("engine", "abbreviation"),
     ("input", "english_key_order"),
     ("candidates", "anchor"),
     ("input", "learning"),
@@ -68,7 +69,11 @@ impl Document {
     }
     /// The raw-key mixing mode (`[input] mixed_input`): takes effect on Zhuyin keyboards only, whatever the file says.
     pub fn raw_key_mixing(&self) -> bool {
-        self.number("input", "keyboard", 0) < 3 && self.flag("input", "mixed_input", false)
+        self.number("input", "keyboard", 0) < 3 && !self.abbreviation() && self.flag("input", "mixed_input", false)
+    }
+    pub fn abbreviation(&self) -> bool {
+        self.number("input", "keyboard", 0) < 3
+            && !self.zhuyin_only() && self.flag("engine", "abbreviation", false)
     }
     /// Pure Zhuyin is a Windows typing mode; Pinyin keeps its usual converter.
     pub fn zhuyin_only(&self) -> bool {

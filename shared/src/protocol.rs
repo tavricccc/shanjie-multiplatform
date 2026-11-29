@@ -67,6 +67,8 @@ pub struct Config {
     /// shanjie_engine_set_fuzzy bits: the four sound pairs, adjacent keys, then a one-symbol typo.
     #[serde(default)]
     pub fuzzy: u32,
+    #[serde(default)]
+    pub abbreviation: bool,
     /// shanjie_engine_set_tone3: third-tone sandhi, default on as upstream.
     #[serde(default = "on")]
     pub tone3: bool,
@@ -98,6 +100,7 @@ impl Default for Config {
             rerank: true,
             rerank_level: standard(),
             fuzzy: 0,
+            abbreviation: false,
             tone3: true,
             quotes: false,
         }
@@ -116,7 +119,7 @@ impl Config {
             right: p.get("candidates", "anchor", "right") == "right",
             learning: p.flag("input", "learning", true),
             dictionary: p.get("input", "dictionary", "dictionary.tsv").to_owned(),
-            prediction: p.flag("engine", "prediction", true),
+            prediction: p.flag("engine", "prediction", true) || p.abbreviation(),
             acg: p.flag("engine", "acg_pack", true),
             it: p.flag("engine", "it_pack", true),
             beauty: p.flag("engine", "beauty_pack", true),
@@ -124,6 +127,7 @@ impl Config {
             rerank: p.flag("engine", "rerank", true),
             rerank_level: crate::profile::RERANK_LEVELS.iter().position(|l| *l == p.get("engine", "rerank_level", "standard")).unwrap_or(1) as u32,
             fuzzy: p.fuzzy(),
+            abbreviation: p.abbreviation(),
             tone3: p.flag("engine", "tone3_sandhi", true),
             quotes: p.flag("engine", "quote_pack", false),
         }
@@ -212,5 +216,35 @@ mod pack_tests {
         let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
         legacy.as_object_mut().unwrap().remove("tone3");
         assert!(serde_json::from_value::<Config>(legacy).unwrap().tone3);
+    }
+    #[test]
+    fn abbreviation_defaults_off_and_restores_the_stored_mixing_and_prediction() {
+        let mut profile = crate::profile::Document::parse(
+            "[profile]\nschema=9\n[engine]\nprediction=0\n[input]\nmixed_input=1\nupstream_english=1\n"
+        ).unwrap();
+        assert!(!Config::from_profile(&profile, 0).abbreviation);
+        assert!(profile.raw_key_mixing());
+        profile.set("engine", "abbreviation", 1);
+        let active = Config::from_profile(&profile, 0);
+        assert!(active.abbreviation && active.prediction);
+        assert!(!profile.raw_key_mixing());
+        assert!(profile.flag("input", "mixed_input", false));
+        for keyboard in [3, 4] {
+            profile.set("input", "keyboard", keyboard);
+            assert!(!Config::from_profile(&profile, 0).abbreviation);
+        }
+        profile.set("input", "keyboard", 0);
+        profile.set("input", "zhuyin_only", 1);
+        assert!(!Config::from_profile(&profile, 0).abbreviation);
+        profile.set("input", "zhuyin_only", 0);
+        let exported = crate::profile::export_preset(&profile.content(), "縮寫").unwrap();
+        let imported = crate::profile::import_preset("[profile]\nschema=9\n", &exported).unwrap();
+        assert!(crate::profile::Document::parse(&imported).unwrap().abbreviation());
+        profile.set("engine", "abbreviation", 0);
+        let inactive = Config::from_profile(&profile, 0);
+        assert!(!inactive.abbreviation && !inactive.prediction && profile.raw_key_mixing());
+        let mut legacy = serde_json::to_value(active).unwrap();
+        legacy.as_object_mut().unwrap().remove("abbreviation");
+        assert!(!serde_json::from_value::<Config>(legacy).unwrap().abbreviation);
     }
 }

@@ -73,6 +73,10 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     }
     if($case[0] -like 'busy*'){$testContent=$testContent -replace '(?m)^learning=.*','learning=1'}
     $interaction=if($case.Count -gt 4){$case[4]}else{'windows'}
+    $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction"
+    if($case[0] -like 'abbreviation-*'){
+     $testContent=$testContent -replace '(?m)^abbreviation=.*','abbreviation=1' -replace '(?m)^prediction=.*','prediction=0' -replace '(?m)^ranking=.*',"ranking=$($case[5])"
+    }
     if($case[0] -eq 'async-keys'){
      $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction" -replace '(?m)^right_action=.*','right_action=none' -replace '(?m)^prediction=.*','prediction=0'
     }
@@ -80,7 +84,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
      $testContent=$testContent -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^prediction=.*','prediction=0'
      if($keyboard -eq 2){$testContent=$testContent -replace '(?m)^anchor=.*','anchor=left'}
     }
-    $pipe=$case[0] -eq 'rebuild-pipe'
+    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe'
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
     $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
     $taskProfileRoot=Join-Path $out "$name/profile"
@@ -103,6 +107,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     $start.ArgumentList.Add($case[0])
     foreach($entry in $group){$start.ArgumentList.Add($entry[1]);$start.ArgumentList.Add($entry[2])}
     $identity=@{architecture=$arch;keyboard=$keyboard;mode=$case[0];mix=if($case.Count -gt 3){$case[3]}else{1};interaction=$interaction}
+    if($case[0] -like 'abbreviation-*'){$identity.ranking=$case[5]}
     if($digitBatch){
      $caseStage=Start-TestStage -Name "Submission digit batch $arch/$name" -Category 'submission.batch' -Details ($identity+@{cases=$group.Count})
     }else{

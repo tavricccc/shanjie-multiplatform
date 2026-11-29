@@ -82,7 +82,7 @@
                         </controls:SettingCard>
                         <TextBlock Text="中英混打" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow Label="中英混打方式" IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}"><ComboBox x:Name="MixedModeSelector" SelectedIndex="{x:Bind Vm.MixedMode, Mode=TwoWay}"><ComboBoxItem Content="關閉"/><ComboBoxItem Content="{x:Bind Vm.RawKeyMixingLabel, Mode=OneTime}"/><ComboBoxItem Content="上游判斷（僅標準注音）" IsEnabled="{x:Bind Vm.SupportsUpstreamEnglish, Mode=OneWay}"/></ComboBox></controls:SettingRow>
+                            <controls:SettingRow Label="中英混打方式" IsEnabled="{x:Bind Vm.CanUseEnglishMixing, Mode=OneWay}"><ComboBox x:Name="MixedModeSelector" SelectedIndex="{x:Bind Vm.MixedMode, Mode=TwoWay}"><ComboBoxItem Content="關閉"/><ComboBoxItem Content="{x:Bind Vm.RawKeyMixingLabel, Mode=OneTime}"/><ComboBoxItem Content="上游判斷（僅標準注音）" IsEnabled="{x:Bind Vm.SupportsUpstreamEnglish, Mode=OneWay}"/></ComboBox></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Style="{StaticResource SjNote}" Text="{x:Bind Vm.MixedModeNote, Mode=OneTime}"/>
                         <controls:SettingCard>
@@ -180,6 +180,12 @@
                         </controls:SettingCard>
                     </StackPanel>
                     <StackPanel x:Name="Candidates" Visibility="Collapsed">
+                        <TextBlock Text="縮寫輸入" Style="{StaticResource SjGroupTitle}"/>
+                        <controls:SettingCard>
+                            <controls:SettingToggle x:Name="AbbreviationToggle" Label="可省略韻母" Description="只打聲母或省略聲調，從預測列選字。開啟時暫停中英混打；關閉後沿用原選擇。適用標準與倚天注音，純注音輸出優先。"
+                                                    IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.Abbreviation, Mode=TwoWay}"/>
+                        </controls:SettingCard>
+                        <TextBlock Style="{StaticResource SjNote}" Text="ㄇ ㄊ → 明天　　ㄇ ㄅ ㄈ → 沒辦法　　ㄗㄨㄟ ㄐㄧㄣ → 最近"/>
                         <TextBlock Text="選字操作" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
                             <controls:SettingRow Label="方向鍵操作"><controls:Segmented Options="Windows／微軟注音 ↑↓|善解上游 ←→" SelectedIndex="{x:Bind Vm.Interaction, Mode=TwoWay}" MinWidth="180"/></controls:SettingRow>

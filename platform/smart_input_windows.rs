@@ -588,7 +588,7 @@ impl Engine {
             || (self.windows_shifted_boundaries && self.shifted_run_reading(0).is_some())
     }
     pub fn set_mixed_input(&mut self, mixed: bool) {
-        self.mixed_input = mixed;
+        self.mixed_input = mixed && !self.abbr;
     }
     pub fn set_mixed_tolerance(&mut self, enabled: bool) { self.mixed_tolerance = enabled; }
     pub fn set_mixed_english_writing(&mut self, enabled: bool) { self.mixed_english_writing = enabled; }

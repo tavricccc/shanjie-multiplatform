@@ -381,7 +381,7 @@ impl Engine {
         }
         let was_latin = self.mixed_latin;
         let original = if self.mixed_input { self.mixed_raw.clone() } else { self.windows_raw.clone() };
-        if plain && key.kind == KeyKind::Space && !self.space_inputs_zhuyin
+        if plain && key.kind == KeyKind::Space && !self.space_inputs_zhuyin && !self.abbr
             && self.windows_phonetic_pending() && !was_latin && self.pend_prev.is_empty()
             && !self.lex.entries(&[self.pending()]).iter().any(|(word,_)| !windows_reading_text(word)) {
             self.clear_pend();
@@ -393,7 +393,7 @@ impl Engine {
         if !self.mixed_input && self.cands.is_none() && self.pred_sel.is_none() && plain {
             if key.kind == KeyKind::Char && self.layout.symbol_of(key.ch).is_some() {
                 if !self.windows_phonetic_pending() { self.windows_raw.clear(); }
-                if !self.abbr_active() {
+                if !self.abbr_composer() {
                     let column = self.layout.symbol_of(key.ch).unwrap().0;
                     self.windows_raw = self.windows_raw.chars()
                         .filter(|&ch| !self.layout.symbol_of(ch).is_some_and(|(col,_)| col == column)).collect();
