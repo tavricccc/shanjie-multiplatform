@@ -208,6 +208,11 @@
                         <TextBlock Style="{StaticResource SjNote}" Text="每頁最多九項，一列一個候選，與微軟注音相同。"/>
                         <controls:SettingCard>
                             <controls:SettingRow Label="候選文字大小"><NumberBox Value="{x:Bind Vm.FontSize, Mode=TwoWay}" Minimum="14" Maximum="32" SmallChange="1" SpinButtonPlacementMode="Inline"/></controls:SettingRow>
+                            <controls:SettingRow Label="字體" Description="套用到候選視窗、加詞浮層與設定介面。">
+                                <ComboBox ItemsSource="{x:Bind Vm.FontChoices}" SelectedIndex="{x:Bind Vm.FontChoice, Mode=TwoWay}" MinWidth="220" MaxDropDownHeight="420" AutomationProperties.Name="字體">
+                                    <ComboBox.ItemTemplate><DataTemplate x:DataType="x:String"><TextBlock Text="{x:Bind}" FontFamily="{x:Bind}"/></DataTemplate></ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Text="主題與提示" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
