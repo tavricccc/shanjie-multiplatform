@@ -39,7 +39,6 @@ CI_TEST_CONTRACT_PATHS = (
     'scripts/prepare-english.ps1',
     'scripts/prepare-keys.ps1',
     'scripts/prepare-lm.ps1',
-    'scripts/prepare-memory.ps1',
     'scripts/prepare-resident.ps1',
     'scripts/prepare-selection-learning.ps1',
     'scripts/prepare-smart-input.ps1',

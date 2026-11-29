@@ -1544,7 +1544,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
             'memory_total_bytes':16*1024**3, 'memory_available_bytes':10*1024**3,
             'background_cpu_percent':8, 'timing_runner_class':None,
         }
-        names = ['core','engine_cap','engine_lm','engine_replay','engine_newword','kn_tiny'] + [f'suite_{i}' for i in range(31)]
+        names = ['core','engine_cap','engine_lm','engine_replay','engine_newword','kn_tiny'] + [f'suite_{i}' for i in range(32)]
         binaries = [{'name': n, 'executable': f'test/core/{n}.exe', 'cases': [n+'::case']} for n in names]
         shards = [{'id':'cap','tests':['engine_cap']},
                   {'id':'mixed','tests':['core'] + [n for n in names if n.startswith('suite_')]},
@@ -1924,7 +1924,7 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_full_fallback_partitions_exact_coverage_and_keeps_local_fixture_and_latency_order(self):
         self.assertEqual(len(self.plan['core']),6)
-        self.assertEqual(sum(len(p['tests']) for p in self.plan['core']),37)
+        self.assertEqual(sum(len(p['tests']) for p in self.plan['core']),38)
         holders=[p for p in self.plan['core'] if set(ci.LATENCY_ORDER)&set(p['tests'])]
         self.assertEqual([p['tests'] for p in holders],[list(ci.LATENCY_ORDER)])
         part=next(p for p in self.plan['native'] if 'full.native.x64' in p['tests'])
@@ -1932,7 +1932,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),6)
         report=self.write_evidence()
         native,core=self.verify(report)
-        self.assertEqual(len(core),37)
+        self.assertEqual(len(core),38)
         self.assertEqual(len(report['subcases']),1)
         self.assertIn('windows-x64::fast.infrastructure',native)
         self.assertNotIn('windows-x64::release.ui.verify',native)
@@ -2020,7 +2020,7 @@ class PartitionedReleaseTests(unittest.TestCase):
             for path,data in files.items():archive.writestr(path,data)
             archive.writestr('attestation.json',json.dumps(att))
         restored=ev.validate_archive(buffer.getvalue())
-        self.assertEqual(len(restored[2]),37)
+        self.assertEqual(len(restored[2]),38)
         self.assertIn('Windows Release / CTest x86 3',restored[0]['required_jobs'])
 
 if __name__ == '__main__':

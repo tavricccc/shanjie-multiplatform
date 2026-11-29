@@ -33,42 +33,71 @@ impl Engine {
         if packs & !PACK_ALL != 0 { return Err(EngineError::LoadFailed); }
         let pack_dir = data.join("packs");
         let Some(personal) = personal else { return Engine::new_with_packs(data,layout,(packs != 0).then_some((pack_dir.as_path(),packs))) };
-        let original = std::fs::read_to_string(data.join("mcbpmf-data.txt")).map_err(|_| EngineError::LoadFailed)?;
-        // Personal rows use the base reading/word/score format, so existing words may be reprioritized.
-        let mut base = std::fs::read_to_string(personal).map_err(|_| EngineError::LoadFailed)?;
+        let personal_text = std::fs::read_to_string(personal).map_err(|_| EngineError::LoadFailed)?;
         let mut personal_keys: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
-        for line in base.lines() {
+        let mut personal_sources: HashMap<String, u8> = HashMap::new();
+        for line in personal_text.lines() {
             let mut fields = line.split_whitespace();
             let (Some(reading), Some(word), Some(_), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
             if word.chars().count() == reading.split('-').count() {
                 personal_keys.entry(reading.to_owned()).or_default().insert(word.to_owned());
+                personal_sources.insert(word.to_owned(), 0);
             }
         }
         let replaced = |r: &str, w: &str| personal_keys.get(r).is_some_and(|words| words.contains(w));
-        // Replace only the same reading/word pair. Other pronunciations of the word survive.
-        let original: String = original.lines().filter(|line| {
+        let mut builder = crate::Builder::default();
+        builder.feed_base(&personal_text);
+        let personal_rows = builder.raw.len();
+        stream_lines(data.join("mcbpmf-data.txt"), |line| {
             let mut fields = line.split_whitespace();
-            !matches!((fields.next(), fields.next()), (Some(r), Some(w)) if replaced(r,w))
-        }).map(|line| format!("{line}\n")).collect();
-        base.reserve_exact(original.len()+1); base.push('\n'); base.push_str(&original); drop(original);
-        let overlay = std::fs::read_to_string(data.join("overlay-add.tsv")).map_err(|_| EngineError::LoadFailed)?;
-        let sandhi = std::fs::read_to_string(data.join("sandhi-add.tsv")).map_err(|_| EngineError::LoadFailed)?;
-        // Same fixed order as upstream load_lexicon: overlay, sandhi, then the always-on names layer.
-        let names = std::fs::read_to_string(data.join(NAMES_FILE)).map_err(|_| EngineError::LoadFailed)?;
-        let mut overlay = join_overlays(join_overlays(overlay,&sandhi),&names);
-        let (pack_text, pack_oov_len) = if packs != 0 { read_packs_split(&pack_dir,packs).map_err(|_| EngineError::LoadFailed)? } else { (String::new(), 0) };
-        if !pack_text.is_empty() { overlay = join_overlays(overlay,&pack_text); }
-        // Keep the original manual protection, including a manual row replaced by a personal score.
-        // Keep pack_text unchanged too: upstream uses its tags to identify pack OOV words.
-        let manual = crate::ManualSet::from_pairs(overlay.lines().filter_map(|line| {
-            crate::overlay_row(line).and_then(|(r,w,_,tag)| (tag == "manual").then_some((w,r)))
-        }));
-        let filtered: String = overlay.lines().filter(|line| {
-            !crate::overlay_row(line).is_some_and(|(r,w,_,_)| replaced(r,w))
-        }).map(|line| format!("{line}\n")).collect();
+            if let (Some(reading), Some(word)) = (fields.next(), fields.next()) {
+                if let Some(source) = personal_sources.get_mut(word) { *source |= crate::SRC_BASE; }
+                if replaced(reading, word) { return; }
+            }
+            builder.feed_base_line(line);
+        }).map_err(|_| EngineError::LoadFailed)?;
+        builder.finish_base();
+
+        // Keep upstream layer flags even when a personal score replaces a row.
+        // The colloquial k term still uses membership of the shipped base/overlay.
+        for (file, layer) in [
+            ("overlay-add.tsv", crate::OverlayLayer::Overlay),
+            ("sandhi-add.tsv", crate::OverlayLayer::Sandhi),
+            (NAMES_FILE, crate::OverlayLayer::Names),
+        ] {
+            stream_lines(data.join(file), |line| {
+                if let Some((reading, word, _, tag)) = crate::overlay_row(line) {
+                    if layer == crate::OverlayLayer::Overlay {
+                        if let Some(source) = personal_sources.get_mut(word) { *source |= crate::SRC_OVL_PACK; }
+                    }
+                    if replaced(reading, word) {
+                        if tag == "manual" { builder.manual.push(word, reading); }
+                        return;
+                    }
+                }
+                builder.feed_overlay_line(line, layer);
+            }).map_err(|_| EngineError::LoadFailed)?;
+        }
+        let (pack_text, pack_oov_len) = if packs != 0 {
+            read_packs_split(&pack_dir, packs).map_err(|_| EngineError::LoadFailed)?
+        } else { (String::new(), 0) };
+        for line in pack_text.lines() {
+            if let Some((reading, word, _, tag)) = crate::overlay_row(line) {
+                if let Some(source) = personal_sources.get_mut(word) { *source |= crate::SRC_OVL_PACK; }
+                if replaced(reading, word) {
+                    if tag == "manual" { builder.manual.push(word, reading); }
+                    continue;
+                }
+            }
+            builder.feed_overlay_line(line, crate::OverlayLayer::Pack);
+        }
+        for index in 0..personal_rows {
+            let ent = builder.raw[index].ent;
+            let word = &builder.words[ent.off as usize..(ent.off + ent.len) as usize];
+            builder.src[index] = personal_sources.get(word).copied().unwrap_or(0);
+        }
         let variants = VariantOrder::parse(&std::fs::read_to_string(data.join(VARIANT_ORDER_FILE)).map_err(|_| EngineError::LoadFailed)?).map_err(|_| EngineError::LoadFailed)?;
-        let mut lex = Lexicon::parse_with_variants(&base,Some(&filtered),Some(&variants)).map_err(|_| EngineError::LoadFailed)?;
-        lex.manual = Arc::new(manual);
+        let lex = builder.finish(Some(&variants), crate::apply_variant_order).map_err(|_| EngineError::LoadFailed)?;
         let protect = std::fs::read_to_string(data.join(RERANK_PROTECT_FILE)).map_err(|_| EngineError::LoadFailed)?;
         let lex = lex.with_protected(&protect).map_err(|_| EngineError::LoadFailed)?;
         let lex = Arc::new(lex);
@@ -229,6 +258,12 @@ mod personal_lexicon_tests {
                 }
                 assert!(e.lex.manual().iter().any(|(w,r)| w==['好'] && r==["ㄏㄠˇ"]));
                 assert!(e.lex.manual().iter().any(|(w,r)| w==['著'] && r==["ㄓㄜ˙"]));
+                assert!(!e.lex.is_overlay_only("我"));
+                assert!(!e.lex.is_overlay_only("一"));
+                assert!(!e.lex.is_overlay_only("李"));
+                assert!(e.lex.is_overlay_only("好") && e.lex.is_overlay_only("著"));
+                assert_eq!(e.lex.is_overlay_only("米卡"), packs & PACK_ACG != 0);
+                assert_eq!(e.lex.is_overlay_only("電腦"), packs & PACK_IT != 0);
                 if packs & PACK_ACG != 0 { assert!(e.pack_text.as_ref().unwrap().contains("\tacg")); }
             }
         }

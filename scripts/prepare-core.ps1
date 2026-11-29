@@ -77,7 +77,6 @@ Set-Content $lib $content -Encoding utf8NoBOM
 & "$PSScriptRoot/prepare-smart-input.ps1" -CorePath $output
 & "$PSScriptRoot/prepare-selection-learning.ps1" -CorePath $output
 & "$PSScriptRoot/prepare-resident.ps1" -CorePath $output
-& "$PSScriptRoot/prepare-memory.ps1" -CorePath $output
 Save-ContentCache -Root $output -ManifestPath $cacheManifest -Key $key -Paths $cachePaths
     Complete-TestStage -Stage $stage -Status 'passed' -Details @{ cache='miss'; upstream_commit=$pin.commit }
 } catch {

@@ -10,6 +10,8 @@ $upstreamCoreBackports = @(
     'platform/upstream/one-symbol.patch'
     'platform/upstream/flat-tables.patch'
     'platform/upstream/abbreviation.patch'
+    'platform/upstream/lexicon-stream.patch'
+    'platform/upstream/predict-index.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {

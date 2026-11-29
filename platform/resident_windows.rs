@@ -198,8 +198,7 @@ impl Engine {
         e.load_lm_with_shared(model, Some(shared))?;
         e.set_tinylm(shared.tinylm.clone());
         if let Some(table) = &shared.colloquial {
-            e.colloquial = Some(Arc::new(e.colloquial_on(table.clone(), &shared.data_dir)
-                .map_err(|_| EngineError::LoadFailed)?));
+            e.colloquial = Some(Arc::new(e.colloquial_on(table.clone())));
         }
         Ok(e)
     }
@@ -290,23 +289,25 @@ impl Engine{
         if cache.len()>=4{cache.remove(0);}
         cache.push((path.to_owned(),meta.len(),meta.modified().ok(),sha,kn,self.tinylm.as_ref().unwrap().clone()));Ok(())
     }
-    /// 常談 reads the lexicon's word sets and this engine's pack rows on every load; engines built from the same
-    /// data share one table.
-    pub fn load_colloquial(&mut self,path:&Path)->Result<(),EngineError>{
-        use std::hash::{Hash,Hasher};
-        type CachedColloquial=(std::path::PathBuf,u64,Option<std::time::SystemTime>,std::path::PathBuf,u64,Arc<Colloquial>);
-        static CACHE:OnceLock<Mutex<Vec<CachedColloquial>>>=OnceLock::new();
-        let dir=self.data_dir.clone().ok_or(EngineError::LoadFailed)?;
-        let meta=std::fs::metadata(path).map_err(|_|EngineError::LoadFailed)?;
-        let mut hasher=std::collections::hash_map::DefaultHasher::new();self.pack_text.hash(&mut hasher);let packs=hasher.finish();
-        let key=|e:&CachedColloquial|e.0==path&&e.1==meta.len()&&e.2==meta.modified().ok()&&e.3==dir&&e.4==packs;
-        let mut cache=CACHE.get_or_init(Default::default).lock().map_err(|_|EngineError::LoadFailed)?;
-        if let Some(entry)=cache.iter().find(|e|key(e)){
-            let table=entry.5.clone();self.invalidate();self.colloquial=Some(table);return Ok(());
+    /// The colloquial k mask belongs to the immutable lexicon, including personal
+    /// replacements and the selected packs. Reuse it only with that same lexicon.
+    pub fn load_colloquial(&mut self, path: &Path) -> Result<(), EngineError> {
+        type CachedColloquial = (std::path::PathBuf, u64, Option<std::time::SystemTime>, Arc<Lexicon>, Arc<Colloquial>);
+        static CACHE: OnceLock<Mutex<Vec<CachedColloquial>>> = OnceLock::new();
+        self.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
+        let meta = std::fs::metadata(path).map_err(|_| EngineError::LoadFailed)?;
+        let mut cache = CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
+        if let Some(entry) = cache.iter().find(|entry| entry.0 == path && entry.1 == meta.len()
+            && entry.2 == meta.modified().ok() && Arc::ptr_eq(&entry.3, &self.lex)) {
+            let table = entry.4.clone();
+            self.invalidate();
+            self.colloquial = Some(table);
+            return Ok(());
         }
         self.load_colloquial_uncached(path)?;
-        if cache.len()>=4{cache.remove(0);}
-        cache.push((path.to_owned(),meta.len(),meta.modified().ok(),dir,packs,self.colloquial.as_ref().unwrap().clone()));Ok(())
+        if cache.len() >= 4 { cache.remove(0); }
+        cache.push((path.to_owned(), meta.len(), meta.modified().ok(), self.lex.clone(), self.colloquial.as_ref().unwrap().clone()));
+        Ok(())
     }
 }
 

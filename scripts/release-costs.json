@@ -7,6 +7,7 @@
   "snapshot_bytes": 1144023178,
   "core_seconds": {
     "colloquial": 0.0394,
+    "colloquial_overlay_bits": 5.0,
     "core": 23.7119,
     "engine": 31.7532,
     "engine_auto_english": 78.5222,
