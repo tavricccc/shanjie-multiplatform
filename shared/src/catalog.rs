@@ -129,7 +129,7 @@ pub fn validate(m:&Model)->Result<()> {
     Ok(())
 }
 pub fn usable(m:&Model)->bool {
-    if !cfg!(windows){return false;} // Linux keeps v1 until its own reader and advisory UI are integrated.
+    if !cfg!(windows){return false;} // Model catalog v2 targets Windows only.
     let target=if cfg!(target_pointer_width="32"){"windows-x86"}else{"windows-x64"};
     validate(m).is_ok()&&m.compatibility.iter().any(|c|c.target==target&&c.profile_id==PROFILE
         &&c.state=="usable"&&c.source_commit.len()==40&&c.source_commit.bytes().all(|b|b.is_ascii_hexdigit())

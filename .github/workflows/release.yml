@@ -25,7 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      build_linux: ${{ steps.release.outputs.build_linux }}
       publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
@@ -194,52 +193,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  linux:
-    needs: release
-    if: needs.release.outputs.build_linux == 'true'
-    runs-on: ubuntu-latest
-    # Linux 版的目標是 Fedora 44 GNOME；在同版容器建置，GTK 4／libadwaita 與 glibc 和使用者一致。
-    container: fedora:44
-    outputs:
-      artifact_name: linux-package-${{ github.run_attempt }}
-    steps:
-      - name: Install build tools
-        run: |
-          dnf install -y git gh rust cargo gcc pkgconf-pkg-config gtk4-devel libadwaita-devel \
-            https://github.com/PowerShell/PowerShell/releases/download/v7.5.4/powershell-7.5.4-1.rh.x86_64.rpm
-          git config --global --add safe.directory '*'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node.js 24)
-        with:
-          persist-credentials: false
-      - name: Initialize pinned upstream (official, then mirror)
-        run: pwsh -NoProfile -File scripts/sync-upstream.ps1
-      - name: Cache upstream models
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (Node.js 24)
-        with:
-          path: build/model
-          key: models-${{ hashFiles('MODEL-SOURCES.json') }}
-      - name: Build the package
-        run: linux/scripts/package.sh
-      - name: Prepare verified release assets
-        run: |
-          python3 scripts/release.py manifest --platform linux --folder build/linux/dist
-      - name: Upload verified artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node.js 24)
-        with:
-          name: linux-package-${{ github.run_attempt }}
-          path: |
-            build/linux/dist/shanjie-linux-*.tar.gz
-            build/linux/dist/shanjie-linux-*.tar.gz.sha256
-            build/linux/dist/release-source.json
-          if-no-files-found: error
-          retention-days: 7
-
   publish:
-    needs: [release, windows, linux]
+    needs: [release, windows]
     if: >-
       ${{ always() && needs.release.outputs.publish == 'true' &&
-          needs.windows.result == 'success' &&
-          (needs.linux.result == 'success' || needs.linux.result == 'skipped') }}
+          needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -252,11 +210,6 @@ jobs:
         with:
           name: ${{ needs.windows.outputs.artifact_name }}
           path: build/release-assets/windows
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.release.outputs.build_linux == 'true'
-        with:
-          name: ${{ needs.linux.outputs.artifact_name }}
-          path: build/release-assets/linux
       - name: Resume and publish only a complete same-source draft
         env:
           GH_TOKEN: ${{ github.token }}

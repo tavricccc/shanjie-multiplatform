@@ -46,7 +46,7 @@ def configuration(root, sha):
         raise ValueError('A full source commit is required')
     channel = json.loads((root / 'RELEASE-CHANNEL.json').read_text(encoding='utf-8-sig'))
     match = re.search(r'^version = "([^"]+)"', (root / 'windows/Cargo.toml').read_text(), re.M)
-    if not match or channel['version'] != match[1] or type(channel['prerelease']) is not bool or type(channel['build_linux']) is not bool:
+    if not match or channel['version'] != match[1] or type(channel['prerelease']) is not bool:
         raise ValueError('Release channel does not match the source version')
     version = match[1]
     if not re.fullmatch(r'\d+\.\d+\.\d+(?:-beta\.\d+)?', version):
@@ -98,8 +98,7 @@ def plan(api, config, verify):
     return not verify and not ((release := existing(api, config)) and not release['draft'])
 
 def manifest(config, platform, folder):
-    pattern = 'Shanjie-Windows-Setup.exe' if platform == 'windows' else 'shanjie-linux-*.tar.gz'
-    packages = list(folder.glob(pattern))
+    packages = list(folder.glob('Shanjie-Windows-Setup.exe'))
     if len(packages) != 1:
         raise ValueError('Expected one installer/package')
     package = packages[0]
@@ -129,14 +128,13 @@ def assets_for(config, folder):
                 raise ValueError('Artifact content differs from its manifest')
             files[name] = (source, asset)
         # Recheck the relationship, not just two independently valid hashes.
-        pattern = 'Shanjie-Windows-Setup.exe' if data['platform'] == 'windows' else 'shanjie-linux-*.tar.gz'
-        packages = list(path.parent.glob(pattern))
+        packages = list(path.parent.glob('Shanjie-Windows-Setup.exe'))
         if len(packages) != 1 or set(a['name'] for a in data['assets']) != {packages[0].name, packages[0].name + '.sha256'}:
             raise ValueError('Unexpected release asset names')
         checksum = packages[0].with_name(packages[0].name + '.sha256')
         if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(packages[0])}  {packages[0].name}':
             raise ValueError('Artifact checksum does not match its package')
-    if platforms != ({'windows', 'linux'} if config['build_linux'] else {'windows'}):
+    if platforms != {'windows'}:
         raise ValueError('Missing or unexpected platform artifacts')
     return files
 
@@ -185,7 +183,7 @@ def main():
     parser.add_argument('mode', choices=['plan', 'manifest', 'publish'])
     parser.add_argument('--root', type=pathlib.Path, default=ROOT)
     parser.add_argument('--folder', type=pathlib.Path)
-    parser.add_argument('--platform', choices=['windows', 'linux'])
+    parser.add_argument('--platform', choices=['windows'])
     parser.add_argument('--verify', action='store_true')
     args = parser.parse_args()
     config = configuration(args.root, os.environ.get('GITHUB_SHA', ''))
@@ -194,7 +192,7 @@ def main():
         return
     api = GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN'])
     if args.mode == 'plan':
-        outputs = {'tag': config['tag'], 'build_linux': config['build_linux'], 'publish': plan(api, config, args.verify)}
+        outputs = {'tag': config['tag'], 'publish': plan(api, config, args.verify)}
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
             for key, value in outputs.items():
                 print(f'{key}={str(value).lower() if isinstance(value, bool) else value}', file=stream)

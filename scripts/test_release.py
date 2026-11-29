@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
         # Keep scratch recoverable, including failed tests; no permanent deletion.
         self.addCleanup(self.archive)
         self.config = dict(sha='a'*40, version='0.16.0-beta.2', tag='v0.16.0-beta.2',
-                           prerelease=True, build_linux=False, notes='Public release notes')
+                           prerelease=True, notes='Public release notes')
         self.api = FakeGitHub()
         self.package = self.folder / 'windows' / 'Shanjie-Windows-Setup.exe'
         self.package.parent.mkdir()
@@ -102,7 +102,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): r.plan(self.api, self.config, False)
         self.assertEqual(self.api.writes, [])
     def test_incomplete_platforms_do_not_create_a_draft(self):
-        self.config['build_linux'] = True
+        (self.package.parent / 'release-source.json').unlink()
         with self.assertRaises(ValueError): r.publish(self.api, self.config, self.folder)
         self.assertEqual(self.api.writes, [])
     def test_changed_artifacts_do_not_create_a_draft(self):
