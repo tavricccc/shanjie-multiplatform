@@ -36,7 +36,7 @@ PowerPoint 等宿主可拒絕同步編輯鎖。TSF 分開處理 `RequestEditSess
 
 ## 候選窗
 
-Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及善解範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。收合清單的 ↑↓ 映射為逐項移動，展開後沿三欄的直排移動；PageUp／PageDown 交給 App，換頁使用空白或 `right_action=page`。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
+Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及善解範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。收合清單的 ↑↓ 映射為逐項移動，展開後沿三欄的直排移動；候選、聯想與符號表開著時 PageUp／PageDown 以 `shanjie_windows_page_candidates` 整頁翻（兩端循環跟 `wrap_pages`），其餘情況交給 App；空白或 `right_action=page` 也可換頁。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
 
 Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在一般核心輸入之前分流 Alt、AltGr／Ctrl+Alt 及 Windows 鍵；`Ctrl+Alt+,` 保留符號鍵盤入口。這不表示 macOS Option 與 Windows Alt 的操作契約相同；核心 `engine_option` 只驗證抽象鍵，Windows harness 的 `SetKeyboardState` 也只代表合成鍵盤狀態。
 

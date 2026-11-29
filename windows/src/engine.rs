@@ -950,6 +950,10 @@ impl Engine {
                 self.operation(|h, o| unsafe { shanjie_windows_punctuation(h, s.as_ptr(), o) })
             }
             Op::Cycle => self.operation(|h, o| unsafe { shanjie_windows_cycle_candidate(h, o) }),
+            Op::Page { forward, wrap } => {
+                let flags = forward as u32 | (wrap as u32) << 1;
+                self.operation(|h, o| unsafe { shanjie_windows_page_candidates(h, flags, o) })
+            }
             Op::Space => self.operation(|h, o| unsafe { shanjie_windows_insert_space(h, o) }),
             Op::Context(s) => {
                 let s = string(if self.privacy_allowed { s } else { String::new() })?;

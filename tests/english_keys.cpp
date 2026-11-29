@@ -94,7 +94,7 @@ int wmain(int argc,wchar_t** argv) {
         auto match=std::find(words.begin(),words.end(),L"Karaoke");
         require(match!=words.end(),999);
         press(VK_TAB);
-        for(auto i=words.begin();i!=match;++i)press(VK_TAB);
+        for(auto i=words.begin();i!=match;++i)press(VK_RIGHT);
         press(VK_RETURN);expect(L"K書K書T字Karaoke",1000);
         // Windows' Enter commits the picked word; Shanjie's first Enter only picks.
         require(press(VK_RETURN,false,false,false)==(scenario==L"mixed-words-shanjie"),1001);
@@ -105,6 +105,15 @@ int wmain(int argc,wchar_t** argv) {
         require(!restored.empty()&&restored[0]==L"Cm3",1002);
         press('1');expect(L"K書K書T字KaraokeCm3",1003);
         press(VK_RETURN);expect(L"K書K書T字KaraokeCm3",1004);
+
+        // Windows: the second Tab completes the highlighted word; Shanjie keeps upstream's next item.
+        press('K',true);for(int key:{'A','R','A'})press(key);
+        const auto row=candidates();require(row.size()>=2,1006);
+        press(VK_TAB);press(VK_TAB);
+        const bool shanjie=scenario==L"mixed-words-shanjie";
+        if(shanjie)press(VK_RETURN);
+        expect(L"K書K書T字KaraokeCm3"+row[shanjie?1:0],1007);
+        press(VK_RETURN);expect(L"K書K書T字KaraokeCm3"+row[shanjie?1:0],1008);
     }else if(scenario==L"digit-navigation"){
         std::wstring committed;
         for(auto digit:std::wstring(L"125890")){

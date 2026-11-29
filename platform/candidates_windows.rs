@@ -256,6 +256,37 @@ impl Engine {
         self.choose(next)?; self.cursor = cursor;
         self.handled()
     }
+
+    /// Page Up／Page Down in an open window, as in Microsoft Bopomofo: whole nine-item pages. Collapsed, the
+    /// selection goes to the first item of the next or previous page; expanded, it keeps its place in the page.
+    /// With `wrap`, the ends cycle (Page Up on the first page goes to the last one); otherwise they stay.
+    /// A vertical window keeps upstream's rule 5p.
+    pub fn page_windows_candidates(&mut self, forward: bool, wrap: bool) -> Result<Output, EngineError> {
+        let Some(c) = &mut self.cands else { return self.handled(); };
+        if c.vertical {
+            return self.key(Key::new(if forward { KeyKind::PageDown } else { KeyKind::PageUp }));
+        }
+        let sel = c.sel;
+        if let Some(start) = shanjie_page_target(sel, c.list.len(), forward, wrap) {
+            let offset = if c.expanded { sel % PAGE_SIZE } else { 0 };
+            c.sel = (start + offset).min(c.list.len() - 1);
+            if c.expanded { c.scroll(); }
+        }
+        self.handled()
+    }
+}
+
+/// The first item of the page Page Up／Page Down goes to from `sel`, or `None` when it stays on its page.
+fn shanjie_page_target(sel: usize, len: usize, forward: bool, wrap: bool) -> Option<usize> {
+    let (page, last) = (sel / PAGE_SIZE, len.max(1).div_ceil(PAGE_SIZE) - 1);
+    let target = match forward {
+        true if page < last => page + 1,
+        false if page > 0 => page - 1,
+        true if wrap => 0,
+        false if wrap => last,
+        _ => page,
+    };
+    (target != page).then_some(target * PAGE_SIZE)
 }
 
 #[cfg(test)]
@@ -393,6 +424,37 @@ mod windows_grid_tests {
         c.scroll();
         e.key(Key::new(KeyKind::Down)).unwrap();
         assert_eq!(e.cands.as_ref().unwrap().sel, last);
+    }
+
+    #[test]
+    fn page_keys_move_whole_pages_and_wrap_only_when_asked() {
+        // 53 items: pages 0..=5, the last one has eight.
+        let mut e = expanded();
+        e.key(Key::new(KeyKind::Up)).unwrap();
+        let sel = |e: &Engine| e.cands.as_ref().unwrap().sel;
+        assert!(!e.cands.as_ref().unwrap().expanded);
+        e.cands.as_mut().unwrap().sel = 4;
+        for (forward, wrap, expected) in [(true, true, 9), (true, true, 18), (false, true, 9), (false, true, 0),
+            (false, false, 0), (false, true, 45), (true, false, 45), (true, true, 0)] {
+            let out = e.page_windows_candidates(forward, wrap).unwrap();
+            assert!(out.handled);
+            assert_eq!(sel(&e), expected, "forward={forward} wrap={wrap}");
+            assert_eq!(out.first as usize, expected / 9 * 9);
+        }
+        let mut e = expanded();
+        e.cands.as_mut().unwrap().sel = 7;
+        e.page_windows_candidates(true, true).unwrap();
+        assert_eq!(sel(&e), 16, "expanded keeps the place in the page");
+        e.cands.as_mut().unwrap().sel = 43;
+        e.page_windows_candidates(true, false).unwrap();
+        assert_eq!(sel(&e), 52, "a short last page clamps to its last item");
+        let out = e.page_windows_candidates(true, true).unwrap();
+        assert_eq!((sel(&e), out.columns), (7, 3));
+        let mut single = expanded();
+        single.cands.as_mut().unwrap().list.truncate(5);
+        single.cands.as_mut().unwrap().sel = 2;
+        single.page_windows_candidates(false, true).unwrap();
+        assert_eq!(sel(&single), 2, "one page never moves");
     }
 
     #[test]
