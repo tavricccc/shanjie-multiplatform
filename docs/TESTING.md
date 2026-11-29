@@ -1,4 +1,4 @@
-# Windows 與 Linux 驗收流程
+# Windows 驗收流程
 
 `full.core.learning-status.x64`、`full.core.privacy.x64` 及對應的 x86 RELEASE 案例以隔離檔案驗證 local／pipe 學習失敗、恢復、明確關閉及隱私暫停。`private.tsf-compat` 的 `privacy-*` 用啟用前文的普通欄位做正向控制，確認前文查詢發生於第一次組字寫入前。同一階段在關閉前文、private、password 與 PIN 案例須為零讀取，隱私案例另驗證零學習寫入。組字後 TSF 自身的讀取次數另行記錄。`modifiers-*` 使用 `SetKeyboardState` 加真實 TSF callback；`range-refresh` 記錄未變文字重寫及最終組字結果。均不代表前景 App 或實體鍵盤已驗收。
 
@@ -48,50 +48,27 @@ GitHub Actions 固定使用 `pwsh -File scripts/test.ps1 -Level CI -CiSafe`，�
 
 PR 指向 main 時，開啟、更新提交與重新開啟會跑輕量 CI；`workflow_dispatch` 也只跑相同集合。一般開發分支 push、本機編譯、commit 或 CTest 都不觸發 Actions。完整驗收在本機執行；未另加自動或手動 FULL workflow。Release workflow 的每次 main push 都先執行輕量 Plan，另保留明確的手動入口，手動預設僅驗證，發布仍受原本的版本、相依 job 與模式檢查約束。
 
-Release Actions 由 `Plan` 平行呼叫 `Windows Release` 與 `Linux Release`，最後匯合至 `Publish`；兩個平台入口及 Publish 的相依關係維持原樣，Windows 的測試矩陣由同一次 Seal 產生。三個決策各自記錄：`run_release` 控制是否啟動平台流程，`run_full_tests` 表示完整回歸或有逐項重用，`publish` 控制新版本發布。人工 `verify` 固定為 `true / true / false`。功能、Cargo feature、依賴、核心、模型、測試或未知輸入改變，即使版本未變、舊 Tag 已發布、PR CI 成功且 Merge Tree 相同，仍為 `true / true / false`。新版本沒有可信任完整證據時為 `true / true / true`；無法確認 main 合併 PR 來源時不發布。既有同來源 Draft 續作與已公開 Release 不覆寫的契約保留。
+Release Actions 由 `Plan` 呼叫 `Windows Release`，再交給 `Publish`；Windows 的測試矩陣由同一次 Seal 產生。三個決策各自記錄：`run_release` 控制是否啟動平台流程，`run_full_tests` 表示完整回歸或有逐項重用，`publish` 控制新版本發布。人工 `verify` 固定為 `true / true / false`。功能、Cargo feature、依賴、核心、模型、測試或未知輸入改變，即使版本未變、舊 Tag 已發布、PR CI 成功且 Merge Tree 相同，仍為 `true / true / false`。新版本沒有可信任完整證據時為 `true / true / true`；無法確認 main 合併 PR 來源時不發布。既有同來源 Draft 續作與已公開 Release 不覆寫的契約保留。
 
-已公開 Tag 的 main push 只有在產品／測試輸入指紋完全相同、四處版本及完整 Channel 政策不變，且既有 CI Context 的同 Repository／PR／Run／Attempt／Merge Tree 與受管的 CI 執行契約檔驗證通過後，才能為 `false / false / false`。CI Context 僅支持「沒有產品影響變更」的判斷，不能替代功能第一次的完整 RELEASE。API、完整 Git Tree 或來源無法核實時保守執行 Full；版本改指已公開 Tag、未知 Channel 欄位、同版本的 `prerelease`／`recommended_stable`／`build_linux` 或其他政策改變，仍明確失敗關閉。
+已公開 Tag 的 main push 只有在產品／測試輸入指紋完全相同、四處版本及完整 Channel 政策不變，且既有 CI Context 的同 Repository／PR／Run／Attempt／Merge Tree 與受管的 CI 執行契約檔驗證通過後，才能為 `false / false / false`。CI Context 僅支持「沒有產品影響變更」的判斷，不能替代功能第一次的完整 RELEASE。API、完整 Git Tree 或來源無法核實時保守執行 Full；版本改指已公開 Tag、未知 Channel 欄位、同版本的 `prerelease`／`recommended_stable` 或其他政策改變，仍明確失敗關閉。
 
 純升版的 Plan 先保持 `run_full_tests=true`，只傳遞 `github.event.before` 的來源候選；它尚未看到新編譯產物及實際 Windows Runner，不能提前宣稱已符合重用條件。Seal 在完成當次 x64／x86、WinUI、資料與 Core 建置後才評估候選。來源必須是同 Repository 的 main push、最新 Run／Attempt 整體成功，必要 Build、FAST、CTest、實際排定的 Core 分片、Merge、Package 全數實跑成功，且具有新的 `release-test-attestation-<run>-<attempt>` artifact（90 天）。來源 Run、Attempt、Commit、Tree、Snapshot、原始收據、JUnit、子案例、37 支逐斷言日誌與 SHA-256、Artifact Digest 均須核實；不接受 PR／Fork 或舊格式 artifact，也不以 reused Run 建立下一輪完整基準。PR #138／#139 的既有歷史 Run 沒有這種 Attestation，不能認列為新格式證據。
 
 `scripts/release_evidence.py` 對完整 tracked Git Tree 的路徑、mode、blob／gitlink 內容身分計算 SHA-256 指紋，包含產品、測試、Workflow／Local Action、依賴、pin、模型與資料。只在四處版本檔正規化核准的版本值；保留所有其他原始內容，包括 Cargo features／dependencies 與 Channel 政策。文件排除僅限 `Changelog.md` 與 `docs/releases/RELEASE-NOTES-<合法版本>.md`。Core 編譯收據另核對 Rust／MSVC／SDK／Cargo 設定身分；實際 shard 逐項核對 ImageVersion、OS、CPU、程序環境與 workspace，缺少或不同就實跑。
 
-全部 37 支 Core 都是重用候選。Seal 依測試輸入指紋、各 executable SHA-256、整份 Core 共用來源與相依 DLL／模型／fixture 清冊、參數與執行緒、Rust／MSVC／SDK、Runner 映像、OS 與執行環境篩選。八支含時間檢查或量測的測試另需可比較的 CPU、負載、記憶體及專用效能 Runner 證據。GitHub 共用 Runner 無法從一次負載取樣提供這種證明，因此八支仍實跑；其他項目也只在完整證據相符時重用。Linux 啟用時兩平台維持 Full。
+全部 37 支 Core 都是重用候選。Seal 依測試輸入指紋、各 executable SHA-256、整份 Core 共用來源與相依 DLL／模型／fixture 清冊、參數與執行緒、Rust／MSVC／SDK、Runner 映像、OS 與執行環境篩選。八支含時間檢查或量測的測試另需可比較的 CPU、負載、記憶體及專用效能 Runner 證據。GitHub 共用 Runner 無法從一次負載取樣提供這種證明，因此八支仍實跑；其他項目也只在完整證據相符時重用。
 
 Seal 以實際 CMake 清冊封存每項指令、參數、分片歸屬、模型鎖、處理器、fixture 與參數化子案例。CTest 中只有 `full.dist-data` 接入跨 Run 重用，須核對完整新舊出貨資料、Profiles、固定上游與腳本指紋、PowerShell／Git 和執行環境。FAST、Smoke、Windows Rust 單元測試及新版產物相關項目均實跑。其他原生案例記錄執行檔及依賴指紋；完整依賴尚無法證明等價時按 C 類實跑。出貨資料及安裝包的完整 SHA-256、候選包與新 Snapshot 一致性核對每輪照常執行。
 
 CI 專用 schema 6 分開保存本輪 JUnit／日誌、逐項 `executed` 或 `reused` 收據及完整 Core 結果。重用列保留來源 Run、Attempt、Commit、Snapshot、輸入指紋、Artifact Digest 及原始收據雜湊，沒有本輪 JUnit 或執行次數。舊 ZIP 保存在新 Snapshot 內供 Merge／Package 重驗。只有全數實跑的成功 main push 才留下新 Attestation；相同版本或找不到合格前次 Run 時回到完整分片。CI permit 只供 GitHub Actions 匯出。本機正式 RELEASE 繼續按 schema 4 核對完整當輪證據。
 
-`Linux Release / Package` 封裝後，以既有的 `scripts/release.py manifest --platform linux` 核對校驗檔並產生來源清冊，連同封裝內容上傳。`Linux Release / Package` 上傳後再重新下載這份 artifact，透過 `scripts/release.py check --platform linux` 核對來源 manifest 的同 commit／tag、Linux 平台、檔案大小、SHA-256 及校驗檔內容；不重新建置、封裝或修改 GitHub Release。Publish 等待兩個平台 Workflow，並保留原匯合條件：`run_release` 與 `publish` 必須皆為 `true`、整個 Windows Workflow 必須成功；Linux 啟用時整個 Linux Workflow 必須成功，停用時必須 skipped。任一平台失敗或取消均不能發布。verify 模式的 Publish 維持跳過；發布時仍由原本的 `release.py publish` 重新核對所有必要平台產物。Linux Release / Package 是 Linux 發布前的最後一站；不再另開 Linux Manifest、Linux Artifact Gate 或只輸出訊息的 Release Ready Job。
+Publish 的條件是 `run_release` 與 `publish` 皆為 `true`，且整個 Windows Workflow 成功；失敗或取消均不能發布。verify 模式的 Publish 維持跳過；發布時仍由原本的 `release.py publish` 重新核對安裝包、來源 manifest 與 SHA-256。`RELEASE-CHANNEL.json` 的 `build_linux` 只為跨 commit 政策比對保留，必須為 `false`。
 
 Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計畫與來源證據，先完成五個原有 FAST 項目，再在同一 Runner 執行 x64 mixed regression，共用其 Cargo 測試編譯。FAST 通過後，x64、x86 各三個 CTest 分片與必要的 Core 分片同時展開。Core 最多六片，已完全覆蓋的分片不啟動；`engine_cap` 實跑時獨立，`engine_lm`、`engine_replay`、`engine_newword` 維持同一份分片、原順序和各一執行緒。其他分片按已保存的實測項目成本排程。
 
 各 Runner 都從同一新 Snapshot 建立自己的 RuntimePayload、Profile、TEMP、Registry／桌面與進程；CTest 鎖只約束單一 Runner。Fixture setup／cleanup 跟隨各自的使用者；額外準備有獨立收據，但同一 CTest 的正式覆蓋只認列指定分片一次。CTest Merge 擋下缺漏、重複、錯誤參數、架構、Snapshot、Run／Attempt 或雜湊，再簽發 CI permit。Package 重新核對 permit、產物和安裝包 SHA-256，成功後才可交給 Publish。原有 CI-safe 互動 UI 排除及本機實跑要求維持原樣。
 
 產品 Cargo 快取包含各架構的 `build/native-*` 與輸入時間戳清冊。`cargo-input-cache.ps1` 只在編譯情境、全部來源雜湊與全部快取產物雜湊吻合時還原來源 mtime，來源包含 crate 目錄、透過 `#[path]` 引入的 `platform/` 模組及內嵌資料，避免新 checkout 的時間戳使同內容程式碼失效；情境或來源不同時保留 Cargo 正常增量判斷，產物清冊或雜湊不符則拒絕使用。資源仍每次重新編譯到暫存檔，比對相同位元組才保留既有 `.res` 時間戳；不改 Cargo 指紋、不略過 build.rs 或測試。成功建置後才保存這份清冊，快取版本與編譯輸入綁定。GitHub Actions 的 Windows Release 預設關閉詳細 Cargo 診斷。從 Run workflow 手動勾選 `cargo_diagnostics`，可在 x64、x86 建置日誌取得 Cargo 詳細輸出、fingerprint trace 及輸入時間戳與 SHA-256。這個選項只作用於建置步驟的日誌，不進入快取鍵或變更編譯設定。
-
-### Linux 發布基本測試
-
-Linux 分支只在 `build_linux=true` 時執行。`Linux Release / Build` 在 Fedora 44 建置安裝樹，傳遞產物、產生的 core 來源與 Cargo 編譯產物；`Linux Release / CTest` 還原後透過 `linux/scripts/test.sh <安裝樹>` 實測，Cargo 仍重新驗證編譯指紋。通過後傳遞安裝樹、清冊、JUnit、日誌與收據；`Linux Release / Package` 使用 `linux/scripts/package.sh --tested <安裝樹> <收據>`，由 `scripts/release_linux.py` 核對同 commit／run、版本、完整清冊、JUnit 與安裝樹 SHA-256 後才建立 `.tar.gz` 與校驗檔，不重跑建置或測試。缺少、跳過、失敗或雜湊不一致的證據均不能封裝。
-
-直接呼叫 `linux/scripts/package.sh` 仍會先建置並執行基本 CTest，再驗證同一份收據封裝。跨 Job 只傳遞測試報告檔案，不傳遞私人 D-Bus／XDG fixture。Windows 的固定 CI 與 FULL／RELEASE 清冊不變。
-
-Linux 清冊由 `linux/tests/CMakeLists.txt` 管理，包含 shared、Linux common、IBus、settings 四組 Cargo 單元測試，以及 `linux/tests/scenarios/` 的八個既有 IBus 情境。Cargo 使用鎖定依賴與 release profile，不執行上游 37 支重型核心測試或標示為 ignored 的線上測試。CTest 依序執行並於失敗時停止；IBus 情境以安裝樹內的引擎與資料，在私人 D-Bus／IBus 與獨立 XDG profile 執行。
-
-報告保存在 `build/reports/linux-*/inventory.json`、`junit.xml` 與 `ctest.log`，Actions 無論測試成功或失敗都上傳已產生的報告。這是基本單元與隔離 IBus 驗收，不代表實際 GNOME 桌面、設定視窗操作或安裝／解除安裝已驗收。本機沒有 Linux 執行環境時，僅認列腳本語法、CTest 清冊及封裝失敗門控的合成測試。
-
-直接使用 CTest：
-
-```powershell
-cmake --preset windows-x64
-cmake --build --preset windows-x64 --target shanjie_tsf_smoke
-ctest --preset windows-x64 --show-only
-ctest --preset windows-x64 -L english --output-on-failure
-ctest --preset windows-x64 -R 'full\.private\.popup-lifecycle\.' --output-on-failure
-pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
-```
-
-CTest 單獨執行時，先用 `scripts/build.ps1 -Architecture x64` 準備產品、模型與資料；`scripts/test.ps1` 會依測試需要自動完成這些步驟。每次入口驗收在 ignored 的 `build/reports/<run>/` 產生 `report.json`、CTest 輸出日誌、每次執行的 `LastTest-<preset>[-retry].log` 和保留完整案例輸出的 JUnit XML。CTest 本身也能以 `-L` 標籤或 `-R` 名稱選測、`--repeat until-pass:2` 重跑失敗案例；預設不重跑已通過案例。
 
 ## 層級與變更影響
 
@@ -265,7 +242,6 @@ CTest 與核心測試統一採用「上次失敗優先，其次耗時較長優�
 | 環境 | 可驗證內容 |
 | --- | --- |
 | Codex Cloud Linux | PowerShell 語法解析、選測規則、檔案／mock 框架自檢、Python 發布交易單元測試與 JSON/YAML 靜態檢查；缺少 Fedora 發布依賴時僅認列靜態及合成結果，不能宣稱 MSVC、WinUI、TSF、x64／x86 或 RELEASE 通過 |
-| Linux 發布環境（Fedora 44） | 四組 Cargo 單元測試、八個隔離 IBus 情境與封裝／雜湊檢查；由 `build_linux` 控制，不代表完整 GNOME 桌面或實際安裝驗收 |
 | GitHub Actions Windows | PR 與手動 ci 固定跑 CI 基線；不建置 WinUI 或產品。既有 Release job 才跑 RELEASE -CiSafe，略過的互動項目列為未執行，須本機補驗 |
 | Windows 本機 | FAST、AFFECTED、FULL、RELEASE 全部實際 Windows 測試；WinUI 驗收與候選 host 可使用本機 Windows／SDK |
 
@@ -289,7 +265,7 @@ RELEASE 收據 schema 4 保存驗收前後原始碼身分、固定快照、雙�
 
 GitHub Actions 的 Release job 跑 `RELEASE -CiSafe` 並匯出 CI artifact。x64 和 x86 的 Cargo 產物各有獨立的鍵與路徑，兩個架構共用 registry 與 host 套件。產物依 Rust、MSVC、Windows SDK、編譯設定及來源選擇快取，registry 可跨工具鏈版本還原。Cargo 指紋、core overlay 收據及模型雜湊會核對還原內容。NuGet 及內建模型轉換產物也有快取。x64 的發布建置與測試使用 Thin LTO 與 8 個 codegen units，x86 沿用 Fat LTO 與 1 個 codegen unit。Windows Rust 單元與混打回歸共用各自架構的測試執行檔，快取身分斷言仍在獨立程序執行。互動驗收另依本機 RELEASE 清冊執行。
 
-遠端發布保留上游 #86 的 `scripts/release.py`：先檢查平台產物、來源 manifest 與 SHA-256；只續作同來源草稿，發布過的 Release 不覆寫，artifact 名稱包含 run attempt。這套遠端發布交易與本機完整驗收收據各自保留原有防護，不用 CI-safe 產物冒充本機 RELEASE。Linux 發布沿用既有容器、產物與平台開關，封存前先跑基本 CTest。
+遠端發布保留上游 #86 的 `scripts/release.py`：先檢查平台產物、來源 manifest 與 SHA-256；只續作同來源草稿，發布過的 Release 不覆寫，artifact 名稱包含 run attempt。這套遠端發布交易與本機完整驗收收據各自保留原有防護，不用 CI-safe 產物冒充本機 RELEASE。Linux 版已移除，發布只含 Windows 安裝包。
 
 ## 新舊耗時比較
 
