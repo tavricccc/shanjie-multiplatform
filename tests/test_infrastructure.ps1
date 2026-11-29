@@ -64,11 +64,16 @@ Assert-Check ($english.Count -eq 37 -and @($english | Where-Object {$_[1] -eq 's
 Assert-Check ($verbatimWritingCases.Count -eq 2 -and @($verbatimWritingCases | Where-Object {$_[0] -eq 1 -and $_[2] -eq 1}).Count -eq 2 -and @(Compare-Object @('shift','shift-caps-zh') @($verbatimWritingCases | ForEach-Object {$_[1]})).Count -eq 0) 'Exercise official-writing opt-out in both raw-key Shift regressions'
 foreach($keyboard in 1,2) {
     $submissionCases=Get-SubmissionCases $keyboard
-    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){66}else{30})) 'Preserve existing submission combinations and cover both interactions in the async lock regression'
+    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){82}else{46})) 'Preserve existing submission combinations and add all R3 abbreviation configurations'
     $asyncCases=@($submissionCases | Where-Object {$_[0] -eq 'async-keys'})
     Assert-Check ($asyncCases.Count -eq 2 -and @($asyncCases | Where-Object {$_[4] -eq 'shanjie'}).Count -eq 1) "Keep both async lock interaction profiles with keyboard $keyboard"
     foreach($mode in 'async-keys','rebuild-local','rebuild-pipe','segment') {
         Assert-Check ($mode -in ($submissionCases | ForEach-Object {$_[0]})) "Keep $mode covered with keyboard $keyboard"
+    }
+    foreach($transport in 'local','pipe'){
+        $abbreviations=@($submissionCases|Where-Object {$_[0] -eq "abbreviation-$transport"})
+        $combinations=@($abbreviations|ForEach-Object {"$($_[3])/$($_[4])/$($_[5])"}|Sort-Object -Unique)
+        Assert-Check ($abbreviations.Count -eq 8 -and $combinations.Count -eq 8) "Abbreviation $transport covers both mixing, interaction and ranking modes with keyboard $keyboard"
     }
 }
 $rows=@(
@@ -210,10 +215,12 @@ $resumeResults=@(Read-CtestResults $script:ctestReports)
 Assert-Check ($script:mockCalls.Count -eq 3 -and ('--rerun-failed' -in $script:mockCalls[1]) -and ('^(unstarted_tail)$' -in $script:mockCalls[2])) 'Recovering a flaky failure resumes only unstarted rows without rerunning passed tests'
 Assert-Check (($resumeResults | Where-Object name -eq 'flaky_mid').flaky -and ($resumeResults | Where-Object name -eq 'flaky_mid').attempts[0].failure -eq 'flaky initial failure' -and ($resumeResults | Where-Object name -eq 'unstarted_tail').status -eq 'passed') 'Flaky retry plus tail resume preserves first failure evidence and completes the wave'
 Remove-Item Function:ctest
-& "$root/tests/release_guard.ps1" -ResultRoot (Join-Path $ResultRoot 'release-guard')
+# The synthetic Cargo-layout .cmd files must stay below cmd.exe's path limit
+# even when this checkout is itself nested inside an integration worktree.
+& "$root/tests/release_guard.ps1" -ResultRoot (Join-Path $ResultRoot 'rg')
 # Windows fixture plumbing: the real TSF payload must use sealed bytes and data,
 # while its private executable path continues to isolate the core IPC identity.
-$guardSource=Join-Path $ResultRoot 'release-guard/source'
+$guardSource=Join-Path $ResultRoot 'rg/source'
 $sealed=Get-ChildItem "$guardSource/build/release-snapshots" -Directory|Select-Object -First 1
 $snapshot=Get-ReleaseSnapshot $guardSource $sealed.Name (Get-FileHash "$($sealed.FullName)/snapshot.json").Hash.ToLowerInvariant()
 $privatePayload=Join-Path $root ('build/cmake/release-guard-payload-'+[guid]::NewGuid().ToString('N'))

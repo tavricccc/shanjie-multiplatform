@@ -1956,7 +1956,7 @@ class PartitionedReleaseTests(unittest.TestCase):
     def test_reuse_keeps_binary_partition_nonempty_and_never_schedules_an_empty_job(self):
         names={b['name'] for b in self.bundle['binaries']}
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names-ci.TIMING_CORE})
-        self.assertEqual(len(names-ci.TIMING_CORE),29)
+        self.assertEqual(len(names-ci.TIMING_CORE),30)
         self.assertCountEqual([n for p in plans['core'] for n in p['tests']],ci.TIMING_CORE)
         self.assertLess(len(plans['core']),6)
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names})
