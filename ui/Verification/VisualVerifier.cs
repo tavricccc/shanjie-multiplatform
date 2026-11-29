@@ -374,6 +374,8 @@ internal static class VisualVerifier
             settings.Vm.Save(); settings.Vm.Load(); await Task.Delay(80);
             if (!settings.Vm.Abbreviation || mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
                 throw new InvalidDataException("Abbreviation must retain the raw-mixing choice and disable its selector");
+            if (!settings.Vm.PredictionShown || settings.Vm.CanChoosePrediction)
+                throw new InvalidDataException("Abbreviation must show its effective prediction row");
             string abbreviationPreset = settings.Vm.ExportPreset("縮寫輸入");
             if (!abbreviationPreset.Contains("abbreviation=1"))
                 throw new InvalidDataException("Abbreviation was lost from the shared preset");

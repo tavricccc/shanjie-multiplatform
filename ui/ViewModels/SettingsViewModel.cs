@@ -37,7 +37,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool CodeInput { get; set; }
     [ObservableProperty] public partial bool Learning { get; set; }
     [ObservableProperty] public partial bool Associations { get; set; }
-    [ObservableProperty] public partial bool Prediction { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PredictionShown))] public partial bool Prediction { get; set; }
+    public bool CanChoosePrediction => !AbbreviationEnabled;
+    public bool PredictionShown { get => Prediction || AbbreviationEnabled; set { if (CanChoosePrediction) Prediction = value; } }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RerankLevelEnabled))] public partial bool Demote { get; set; }
     [ObservableProperty] public partial bool AcgPack { get; set; }
     [ObservableProperty] public partial bool QuotePack { get; set; }
@@ -61,6 +63,8 @@ public partial class SettingsViewModel : ObservableObject
     private void NotifyAbbreviation()
     {
         OnPropertyChanged(nameof(AbbreviationEnabled));
+        OnPropertyChanged(nameof(CanChoosePrediction));
+        OnPropertyChanged(nameof(PredictionShown));
         OnPropertyChanged(nameof(CanUseEnglishMixing));
         OnPropertyChanged(nameof(SupportsUpstreamEnglish));
         OnPropertyChanged(nameof(UsesUpstreamEnglish));

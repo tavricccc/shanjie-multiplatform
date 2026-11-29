@@ -241,7 +241,7 @@
                     <StackPanel x:Name="Dictionary" Visibility="Collapsed">
                         <TextBlock Text="預測與選字" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingToggle x:Name="PredictionToggle" Label="未完成讀音的即時預測" Description="第一個注音鍵就提示可能的完整詞。Tab 進入，數字／Enter 選詞；Shift＋Tab 或 Esc 退出。Windows 預設關閉。" IsOn="{x:Bind Vm.Prediction, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="PredictionToggle" Label="未完成讀音的即時預測" Description="第一個注音鍵就提示可能的完整詞。Tab 進入，數字／Enter 選詞；Shift＋Tab 或 Esc 退出。Windows 預設關閉，可省略韻母啟用時固定開啟。" IsEnabled="{x:Bind Vm.CanChoosePrediction, Mode=OneWay}" IsOn="{x:Bind Vm.PredictionShown, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="選字後的聯想詞" Description="數字或滑鼠選字後提示尚未輸入的後續詞，以 Shift＋數字或滑鼠選取。Windows 預設關閉。" IsOn="{x:Bind Vm.Associations, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="使用游標前文改善選字" Description="只使用游標前的少量文字作為本機選字與學習的前文，不傳送到網路。" IsOn="{x:Bind Vm.UseContext, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="避免敏感詞排在第一名" Description="套用上游的特定詞降權表；詞仍可選取，並非刪除詞庫。" IsOn="{x:Bind Vm.Demote, Mode=TwoWay}"/>
