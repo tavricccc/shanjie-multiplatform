@@ -28,6 +28,46 @@ mod windows_composition_tests {
         out
     }
     #[test]
+    fn raw_decimals_preserve_digits_with_one_symbol_fuzz_and_standalone_tones() {
+        for fuzzy in [0, 32] {
+            for standalone in [false, true] {
+                let lex = Lexicon::parse("ㄏㄡˋ 後 -1\nㄅㄧˇ 比 -1\nㄨㄛˇ 我 -1\nㄒㄧㄤˇ 想 -1\nㄑㄩˋ 去 -1\n").unwrap();
+                let mut e = Engine::with_lexicon(Arc::new(lex), Layout::Standard);
+                e.set_mixed_input(true);
+                e.set_windows_input_options((1 << 20) | (1 << 23) | (1 << 24) | u32::from(standalone));
+                e.set_fuzzy(fuzzy).unwrap();
+                for number in ["3.14", "0.5", "13.14", "34.6", "6.7", "7.3"] {
+                    let out = type_keys(&mut e, number);
+                    assert_eq!(out.preedit, number, "fuzzy={fuzzy} standalone={standalone}");
+                    assert!(out.commit.is_empty());
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, number);
+                    assert!(e.key(Key::new(KeyKind::Enter)).unwrap().commit.is_empty());
+                }
+                for (digit, mark) in [('3', "ˇ"), ('4', "ˋ"), ('6', "ˊ"), ('7', "˙")] {
+                    let out = e.key(Key::ch(digit, 0)).unwrap();
+                    let expected = if standalone { mark.to_string() } else { digit.to_string() };
+                    assert_eq!(out.preedit, expected);
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                }
+            }
+        }
+    }
+    #[test]
+    fn raw_decimal_policy_keeps_eten_numeric_candidate_selection() {
+        let lex = Lexicon::parse("ㄋㄧˇ 你 -0.1\nㄋㄧˇ 妳 -0.2\nㄋㄧˇ 擬 -0.3\nㄋㄧˇ 旎 -0.4\nㄋㄧˇ 禰 -0.5\nㄋㄧˇ 苨 -0.6\n").unwrap();
+        let mut e = Engine::with_lexicon(Arc::new(lex), Layout::Eten);
+        e.set_mixed_input(true);
+        e.set_windows_input_options(1 << 20);
+        for symbol in "ㄋㄧˇ".chars() {
+            let key = e.layout.key_of_tone(symbol).or_else(|| e.layout.key_of_symbol(symbol)).unwrap();
+            e.key(Key::ch(key, 0)).unwrap();
+        }
+        let opened = e.key(Key::new(KeyKind::Down)).unwrap();
+        let expected = opened.candidates[5].clone();
+        assert_eq!(e.key(Key::ch('6', 0)).unwrap().preedit, expected);
+        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+    }
+    #[test]
     fn mcbopomofo_punctuation_maps_new_keys_and_keeps_individual_switches() {
         const MCBOPOMOFO: u32 = 1 << 26;
         const ALL_PUNCTUATION: u32 = (1 << 20) - 2;
@@ -349,6 +389,42 @@ impl Engine {
 
     fn windows_key(&mut self, key: Key) -> Result<Output, EngineError> {
         let plain = key.modifiers == 0;
+        // A dot after raw digits confirms a decimal, including a tone-number
+        // key that was still displayed as its standalone mark. Preserve that
+        // key's provenance instead of treating the following .14 as Zhuyin.
+        let extends_tone = key.ch.is_ascii_digit() && self.cursor > 0
+            && self.typed_literals.get(&(self.cursor - 1)).is_some_and(|raw| {
+                raw.len() == 1 && self.layout.key_tone_mark(raw.as_bytes()[0] as char)
+                    .is_some_and(|mark| self.syls[self.cursor - 1] == format!("{PUNCT_PREFIX}{mark}"))
+            });
+        if self.mixed_input && plain && key.kind == KeyKind::Char && (key.ch == '.' || extends_tone)
+            && self.cands.is_none() && self.pred_sel.is_none() && !self.mixed_explicit_english
+            && self.mixed_raw.bytes().all(|ch| ch.is_ascii_digit())
+            && (!self.windows_phonetic_pending() || !self.mixed_raw.is_empty())
+        {
+            let mut digits = self.mixed_raw.clone();
+            let mut start = self.cursor;
+            while start > 0 && self.is_punct(start - 1) {
+                let index = start - 1;
+                let literal = self.syls[index].strip_prefix(PUNCT_PREFIX).unwrap();
+                let raw = self.typed_literals.get(&index).map_or(literal, String::as_str);
+                if raw.is_empty() || !raw.bytes().all(|ch| ch.is_ascii_digit()) { break; }
+                digits.insert_str(0, raw);
+                start -= 1;
+            }
+            if !digits.is_empty() {
+                for index in (start..self.cursor).rev() { self.remove_syllable(index)?; }
+                self.cursor = start;
+                self.clear_pend();
+                self.clear_pred();
+                digits.push(key.ch);
+                self.mixed_raw = digits;
+                self.mixed_latin = true;
+                self.mixed_shifted_end = 0;
+                self.windows_raw.clear();
+                return self.handled();
+            }
+        }
         if key.kind == KeyKind::Char && key.ch == '\\' && key.modifiers == MOD_CONTROL {
             return self.insert_windows_literal("、");
         }
@@ -373,8 +449,11 @@ impl Engine {
             }
             if plain && self.layout.symbol_of(key.ch).is_none()
                 && ((key.ch.is_ascii_punctuation() && self.layout.tone_of(key.ch).is_none())
+                    || (self.mixed_input && self.cands.is_none() && self.pred_sel.is_none()
+                        && key.ch.is_ascii_digit() && self.layout.tone_of(key.ch).is_none())
                     || (self.cands.is_none() && !self.windows_phonetic_pending()
-                        && self.layout.tone_of(key.ch).is_some() && !self.standalone_tones
+                        && self.layout.tone_of(key.ch).is_some()
+                        && (!self.standalone_tones || (self.mixed_input && !self.syls.is_empty()))
                         && !self.mixed_latin)) {
                 return self.insert_windows_literal(&key.ch.to_string());
             }
@@ -410,6 +489,16 @@ impl Engine {
         }
         let before = self.syls.len();
         let mut out = self.mixed_key(key)?;
+        if self.mixed_input && plain && key.kind == KeyKind::Char && key.ch.is_ascii_digit()
+            && self.syls.len() > before
+        {
+            if let Some(tone) = self.layout.tone_of(key.ch) {
+                let index = self.cursor - 1;
+                if self.syls[index] == format!("{PUNCT_PREFIX}{}", TONE_MARKS[tone]) {
+                    self.typed_literals.insert(index, key.ch.to_string());
+                }
+            }
+        }
         if !self.windows_phonetic_pending() {
             if self.mixed_input && !was_latin && !original.is_empty() && self.syls.len() > before
                 && (key.kind == KeyKind::Space || (plain && self.layout.tone_of(key.ch).is_some())) {

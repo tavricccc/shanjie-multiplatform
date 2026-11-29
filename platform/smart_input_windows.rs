@@ -1163,6 +1163,7 @@ impl Engine {
             if let Some(tone) = self.layout.tone_of(key.ch) {
                 let mark = TONE_MARKS[tone];
                 let out = self.insert_token(format!("{PUNCT_PREFIX}{mark}"), Some(mark.to_string()), None)?;
+                if self.mixed_input { self.typed_literals.insert(0, key.ch.to_string()); }
                 return Ok(self.mixed_view(out));
             }
         }
@@ -1273,6 +1274,14 @@ impl Engine {
         if self.mixed_latin {
             if key.modifiers & !MOD_SHIFT != 0 {
                 return self.passthrough(String::new());
+            }
+            if key.kind == KeyKind::Char && key.modifiers == 0 && key.ch.is_ascii_digit()
+                && self.mixed_raw.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && self.mixed_raw.contains('.')
+                && self.mixed_raw.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.')
+            {
+                self.mixed_raw.push(key.ch);
+                return self.handled();
             }
             if key.kind == KeyKind::Char && key.modifiers == 0 && !key.ch.is_ascii_alphabetic()
                 && !self.mixed_explicit_english
