@@ -1,7 +1,7 @@
 #Requires -Version 7
 param([switch]$Benchmark,[Alias('Architectures')][ValidateSet('x64','x86')][string[]]$Architecture=@('x64','x86'),
     [Alias('NativeOnly')][switch]$CandidateHostOnly,[Alias('SkipNative')][switch]$SkipCandidateHost,[string]$HarnessPath,[Alias('ResultRoot')][string]$OutputRoot,
-    [ValidateSet('all','general','startup','disabled')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
+    [ValidateSet('all','general','startup','disabled','punctuation')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -63,6 +63,13 @@ function Invoke-UiFixture([string[]]$Arguments,[string]$WorkingDirectory="$Runti
         if(!$process.WaitForExit(180000)){$process.Kill($true);$process.WaitForExit(5000)|Out-Null;throw "WinUI fixture timed out: $($Arguments[0])"}
         if($process.ExitCode){throw "WinUI fixture failed: $($Arguments[0]), exit $($process.ExitCode)"}
     } finally {$process.Dispose()}
+}
+if($Scenario -eq 'punctuation'){
+    Invoke-UiFixture @('--verify-ui',$uiRoot,'punctuation') -GlassFailure:$Visual
+    $result=Get-Content -LiteralPath "$uiRoot/result.txt" -Raw
+    if($result -ne 'PASS'){throw "WinUI punctuation page: $result"}
+    Write-Host "WinUI punctuation page passed: $uiRoot"
+    return
 }
 if($Scenario -in 'all','startup'){
     $startupPhases=if($Phases){$Phases}else{@('clean','reopen','different-directory','glass-fallback')}

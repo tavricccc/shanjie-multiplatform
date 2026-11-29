@@ -115,26 +115,28 @@
                         <TextBlock Style="{StaticResource SjNote}" Text="Windows 標誌鍵與一般 App 的 Ctrl／Alt 快捷鍵交由系統及 App 處理。"/>
                     </StackPanel>
                     <StackPanel x:Name="Punctuation" Visibility="Collapsed">
-                        <controls:SettingCard>
+                        <TextBlock x:Name="PunctuationStyleHeading" Text="標點樣式" Style="{StaticResource SjGroupTitle}"/>
+                        <controls:SettingCard x:Name="PunctuationStyleCard">
                             <controls:SettingRow Label="標點排列"><controls:Segmented Options="善解／Apple|麥注音" SelectedIndex="{x:Bind Vm.PunctuationLayout, Mode=TwoWay}" MinWidth="200"/></controls:SettingRow>
-                            <controls:SettingToggle Label="部分符號使用半形" Description="中文模式以半形輸入勾選的符號。倚天的單按 '、= 仍輸入注音。反引號快捷鍵開啟時優先執行。"
+                            <controls:SettingToggle x:Name="HalfPunctuationToggle" Label="部分符號使用半形" Description="在中文模式輸入選定的半形符號。倚天的 ' 與 = 仍是注音鍵。反引號快捷鍵優先。"
                                                     IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.HalfPunct, Mode=TwoWay}"/>
+                            <Expander x:Name="HalfPunctuationOptions" Header="自訂半形符號" Margin="14,0,14,12"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                      Visibility="{x:Bind Vm.CanCustomizeHalfPunct, Mode=OneWay}">
+                                <StackPanel Spacing="8">
+                                    <Button Content="回復預設勾選" HorizontalAlignment="Right" Click="ResetHalfPunctuation"/>
+                                    <ItemsControl x:Name="HalfPunctuationKeys" ItemsSource="{x:Bind Vm.HalfPunctKeys, Mode=OneTime}">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="150"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="models:PunctuationKey">
+                                                <CheckBox Content="{x:Bind Label, Mode=OneWay}" IsChecked="{x:Bind IsOn, Mode=TwoWay}"
+                                                          IsEnabled="{x:Bind Available, Mode=OneWay}"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Expander>
                         </controls:SettingCard>
-                        <Expander Header="自訂半形符號" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                  IsEnabled="{x:Bind Vm.CanCustomizeHalfPunct, Mode=OneWay}">
-                            <StackPanel Spacing="8">
-                                <Button Content="回復預設勾選" Click="ResetHalfPunctuation"/>
-                                <ItemsControl ItemsSource="{x:Bind Vm.HalfPunctKeys, Mode=OneTime}">
-                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="150"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="models:PunctuationKey">
-                                            <CheckBox Content="{x:Bind Label, Mode=OneWay}" IsChecked="{x:Bind IsOn, Mode=TwoWay}"
-                                                      IsEnabled="{x:Bind Available, Mode=OneWay}"/>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Expander>
                         <TextBlock x:Name="AdvancedKeys" Text="Shift＋符號直接輸入中文標點" Style="{StaticResource SjGroupTitle}"/>
                         <TextBlock Style="{StaticResource SjNote}" Text="以下各鍵可分別開關。麥注音排列另外讓 Shift＋2 到 Shift＋8 輸入 ＠＃＄％︿＆＊。"/>
                         <controls:SettingCard>
