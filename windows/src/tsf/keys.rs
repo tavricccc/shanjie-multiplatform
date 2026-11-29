@@ -35,6 +35,23 @@ fn translate(vk: WPARAM, flags: LPARAM) -> Option<ShanjieKey> {
         None
     }
 }
+/// Page Up／Page Down (`Some(forward)`). They never reach the core's key table: an open list pages, otherwise the App gets them.
+fn page_key(vk: WPARAM) -> Option<bool> {
+    match vk.0 as u16 {
+        v if v == VK_PRIOR.0 => Some(false),
+        v if v == VK_NEXT.0 => Some(true),
+        _ => None,
+    }
+}
+fn pages(s: &State) -> bool {
+    let mut modifiers = unsafe { crate::bridge::key_modifiers() };
+    if !s.prefs.flag("input", "caps_lock_english", false) {
+        modifiers &= !16;
+    }
+    s.pinyin.pending.is_empty()
+        && if s.special.mode != 0 { s.special.grid() && modifiers == 0 }
+        else { input::pages_candidates(&if s.associated.active() { s.associated.view() } else { s.snapshot.clone() }, modifiers) }
+}
 pub(super) enum KeyAction {
     Pass,
     Ime,
@@ -219,6 +236,9 @@ impl Data {
             }
             let Some(mut key) = translate(vk, flags) else {
                 self.ascii_spacing_continuation.set(false);
+                if page_key(vk).is_some() && s.context.as_ref() == Some(context) && pages(&s) {
+                    return Ok(KeyAction::Ime);
+                }
                 return Ok(KeyAction::Pass);
             };
             let chinese = s
@@ -409,6 +429,21 @@ impl Data {
                 out
             };
             self.apply(context, cookie, out, false)?;
+        }
+        if let Some(forward) = page_key(vk) {
+            let wrap = p.flag("candidates", "wrap_pages", true);
+            let out = {
+                let mut s = self.state.borrow_mut();
+                if s.special.mode != 0 {
+                    s.special.page(forward, wrap)
+                } else if s.associated.active() {
+                    s.associated.page(forward, wrap)
+                } else {
+                    output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+                }
+            };
+            self.apply(context, cookie, out, false)?;
+            return Ok(true);
         }
         let mut key = translate(vk, flags).ok_or(E_FAIL)?;
         if !p.flag("input", "caps_lock_english", false) {

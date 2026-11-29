@@ -147,6 +147,8 @@ pub enum Op {
     Demote(bool),
     Punctuation(String),
     Cycle,
+    /// Page Up／Page Down in an open candidate window: whole pages, cycling at the ends when `wrap`.
+    Page { forward: bool, wrap: bool },
     Space,
     Context(String),
     /// Per-document privacy gate. The user's learning preference remains unchanged.

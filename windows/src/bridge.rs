@@ -372,18 +372,18 @@ pub unsafe extern "C" fn sj_engine_context(p: *mut Engine, value: *const c_char)
 pub unsafe extern "C" fn sj_engine_options(p: *mut Engine, value: u32) -> bool {
     !p.is_null() && (*p).perform(crate::broker::Op::Options(value)).is_some()
 }
+/// The core's modifier bits for the key being processed.
+pub unsafe fn key_modifiers() -> u32 {
+    let state = |k| GetKeyState(k) as u16 & 0x8000 != 0;
+    state(VK_SHIFT.0 as i32) as u32
+        | ((state(VK_CONTROL.0 as i32) as u32) << 1)
+        | ((state(VK_MENU.0 as i32) as u32) << 2)
+        | (((state(VK_LWIN.0 as i32) || state(VK_RWIN.0 as i32)) as u32) << 3)
+        | (((GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0) as u32) << 4)
+}
 #[no_mangle]
 pub unsafe extern "C" fn sj_translate(vk: usize, flags: isize, out: *mut ShanjieKey) -> bool {
-    let state = |k| GetKeyState(k) as u16 & 0x8000 != 0;
-    let mut k = ShanjieKey {
-        kind: 0,
-        ch: 0,
-        modifiers: state(VK_SHIFT.0 as i32) as u32
-            | ((state(VK_CONTROL.0 as i32) as u32) << 1)
-            | ((state(VK_MENU.0 as i32) as u32) << 2)
-            | (((state(VK_LWIN.0 as i32) || state(VK_RWIN.0 as i32)) as u32) << 3)
-            | (((GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0) as u32) << 4),
-    };
+    let mut k = ShanjieKey { kind: 0, ch: 0, modifiers: key_modifiers() };
     k.kind = match vk as u16 {
         32 => 2,
         13 => 3,

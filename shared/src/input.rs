@@ -125,6 +125,23 @@ mod width_tests {
 pub fn right_action_key(k: &ShanjieKey, s: &Snapshot, windows: bool) -> bool {
     (k.kind == 8 || (windows && k.kind == 13)) && k.modifiers == 0 && !s.prediction && !s.candidates.is_empty()
 }
+/// Page Up／Page Down page an open list (not the prediction row), without modifiers.
+pub fn pages_candidates(s: &Snapshot, modifiers: u32) -> bool {
+    modifiers == 0 && !s.candidates.is_empty() && !s.prediction
+}
+/// The first item of the page Page Up／Page Down goes to from `selected`, or `None` when it stays.
+/// With `wrap` the ends cycle, as Microsoft Bopomofo's Page Up does on the first page.
+pub fn page_target(selected: usize, len: usize, forward: bool, wrap: bool) -> Option<usize> {
+    let (page, last) = (selected / 9, len.max(1).div_ceil(9) - 1);
+    let target = match forward {
+        true if page < last => page + 1,
+        false if page > 0 => page - 1,
+        true if wrap => 0,
+        false if wrap => last,
+        _ => page,
+    };
+    (target != page).then_some(target * 9)
+}
 pub fn candidate_key(mut k: ShanjieKey, s: &Snapshot, windows: bool) -> ShanjieKey {
     if s.candidates.is_empty() || k.modifiers != 0 || (s.prediction && s.selected.is_none()) {
         return k;
@@ -154,6 +171,19 @@ mod candidate_tests {
         // Without an action (none) Tab is the next candidate in the Windows interaction; the Shanjie one hands it to the core.
         assert_eq!(candidate_key(key(13, 0), &list, true).kind, 8);
         assert_eq!(candidate_key(key(13, 0), &list, false).kind, 13);
+    }
+    #[test]
+    fn page_keys_need_an_open_list_and_cycle_only_with_wrap() {
+        let list = Snapshot { candidates: vec!["字".into(); 9], selected: Some(0), ..Default::default() };
+        assert!(pages_candidates(&list, 0));
+        assert!(!pages_candidates(&list, 1) && !pages_candidates(&list, 2), "modified keys go to the App");
+        assert!(!pages_candidates(&Snapshot { prediction: true, ..list.clone() }, 0));
+        assert!(!pages_candidates(&Snapshot::default(), 0));
+        for (selected, len, forward, wrap, expected) in [(4, 20, true, true, Some(9)), (13, 20, true, true, Some(18)),
+            (19, 20, true, true, Some(0)), (19, 20, true, false, None), (4, 20, false, true, Some(18)),
+            (4, 20, false, false, None), (13, 20, false, false, Some(0)), (3, 9, true, true, None), (3, 9, false, true, None)] {
+            assert_eq!(page_target(selected, len, forward, wrap), expected, "{selected}/{len} forward={forward} wrap={wrap}");
+        }
     }
     #[test]
     fn both_interactions_preserve_expanded_arrows_and_step_collapsed_items() {
@@ -193,6 +223,16 @@ impl Special {
     }
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+    /// Whether the symbol grid is open for Page Up／Page Down.
+    pub fn grid(&self) -> bool {
+        self.mode == 4
+    }
+    pub fn page(&mut self, forward: bool, wrap: bool) -> Snapshot {
+        if let Some(start) = page_target(self.selected, SYMBOLS.chars().count(), forward, wrap).filter(|_| self.grid()) {
+            self.selected = start;
+        }
+        self.view()
     }
     fn view(&self) -> Snapshot {
         let mut s = Snapshot {
@@ -389,6 +429,12 @@ impl Associated {
             } else {
                 k.modifiers == 0 && [2, 6].contains(&k.kind)
             }
+    }
+    pub fn page(&mut self, forward: bool, wrap: bool) -> Snapshot {
+        if let Some(start) = page_target(self.selected, self.words.len(), forward, wrap) {
+            self.selected = start;
+        }
+        self.view()
     }
     pub fn pick(&mut self, index: usize) -> Snapshot {
         let frame = self.view();
