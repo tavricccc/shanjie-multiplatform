@@ -18,6 +18,7 @@ public sealed partial class MainWindow : UserControl
         Vm.PropertyChanged += (_, e) => {
             if (e.PropertyName == nameof(Vm.Theme)) ApplyTheme();
             if (e.PropertyName == nameof(Vm.GlassTint)) Host.Tint = (float)(Vm.GlassTint / 100);
+            if (e.PropertyName == nameof(Vm.FontChoice)) UiFont.Apply(Vm.FontFamilyName);
             if (e.PropertyName is nameof(Vm.AccentMode) or nameof(Vm.AccentColor) or nameof(Vm.PureBlack) or nameof(Vm.AnimationMode)) appearance.Apply();
             if (e.PropertyName == nameof(Vm.HasChanges) && Vm.HasChanges && StatusBar.Severity == InfoBarSeverity.Success) StatusBar.IsOpen = false;
             // An open bar with no message is an empty strip that eats the bottom of the page.

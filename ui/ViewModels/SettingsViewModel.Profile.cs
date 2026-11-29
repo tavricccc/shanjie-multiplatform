@@ -65,7 +65,7 @@ public partial class SettingsViewModel
             BackquoteSymbols = profile.Flag("shortcuts", "backquote_symbols", Interaction == 0); CodeInput = profile.Flag("shortcuts", "code_input", Interaction == 0);
             SymbolKeyboard = profile.Flag("shortcuts", "symbol_keyboard", Interaction == 0); CtrlBackslash = profile.Flag("shortcuts", "ctrl_backslash", Interaction == 1);
             ForgetCandidate = profile.Flag("shortcuts", "forget_candidate", false);
-            Theme = profile.Number("appearance", "theme", 0); FontSize = profile.Number("appearance", "font_size", 16); ModeIndicator = profile.Flag("appearance", "mode_indicator", true); GlassTint = Math.Clamp(profile.Number("appearance", "glass_tint", 42), 0, 100);
+            Theme = profile.Number("appearance", "theme", 0); FontSize = profile.Number("appearance", "font_size", 16); FontChoice = FontIndex(profile.Read("appearance", "font_family", "")); ModeIndicator = profile.Flag("appearance", "mode_indicator", true); GlassTint = Math.Clamp(profile.Number("appearance", "glass_tint", 42), 0, 100);
             AccentMode = Math.Max(0,Array.IndexOf(new[] { "default", "windows", "custom" },profile.Read("appearance","accent","default")));
             AccentColor = profile.Read("appearance","accent_color","#5874C9"); PureBlack = profile.Flag("appearance","pure_black",false);
             AnimationMode = Math.Max(0,Array.IndexOf(new[] { "system", "on", "off" },profile.Read("appearance","animation","system")));
@@ -178,7 +178,7 @@ public partial class SettingsViewModel
             ("shortcuts","shift_toggle",ShiftToggle), ("shortcuts","shift_side",ShiftSide), ("shortcuts","ctrl_space_toggle",CtrlSpaceToggle), ("shortcuts","shift_space_toggle",WidthToggle),
             ("shortcuts","ctrl_punctuation",CtrlPunctuation), ("shortcuts","backquote_symbols",BackquoteSymbols), ("shortcuts","code_input",CodeInput),
             ("shortcuts","symbol_keyboard",SymbolKeyboard), ("shortcuts","ctrl_backslash",CtrlBackslash), ("shortcuts","forget_candidate",ForgetCandidate),
-            ("appearance","theme",Theme), ("appearance","font_size",(int)FontSize), ("appearance","mode_indicator",ModeIndicator), ("appearance","glass_tint",(int)GlassTint)
+            ("appearance","theme",Theme), ("appearance","font_size",(int)FontSize), ("appearance","font_family",FontFamilyName), ("appearance","mode_indicator",ModeIndicator), ("appearance","glass_tint",(int)GlassTint)
         }) profile.Set(section, key, value);
         profile.Set("punctuation", "style", PunctuationLayout == 1 ? "mcbopomofo" : "apple");
         profile.Set("punctuation", "half_punct", HalfPunct);
@@ -201,7 +201,7 @@ public partial class SettingsViewModel
     public void SetAllPunctuation(bool shift, bool on) { foreach (var key in shift ? ShiftKeys : PlainKeys) key.IsOn = on; }
     public void Save()
     {
-        if (Keyboard is < 0 or > 4 || MixedMode is < 0 or > 2 || Trigger is < 0 or > 2 || Escape is < 0 or > 2 || RerankLevel is < 0 or > 2 || Ranking is < 0 or > 2 || !double.IsFinite(FontSize) || FontSize is < 14 or > 32)
+        if (Keyboard is < 0 or > 4 || MixedMode is < 0 or > 2 || Trigger is < 0 or > 2 || Escape is < 0 or > 2 || RerankLevel is < 0 or > 2 || Ranking is < 0 or > 2 || !double.IsFinite(FontSize) || FontSize is < 14 or > 32 || FontChoice < 0 || FontChoice >= FontChoices.Count)
             throw new InvalidDataException("請選擇有效的操作選項與 14–32 的候選文字大小。");
         if (Keyboard == 1 && !StandardInstalled || Keyboard == 2 && !EtenInstalled)
             throw new InvalidDataException("此鍵盤配置尚未安裝，請選擇可用配置。");

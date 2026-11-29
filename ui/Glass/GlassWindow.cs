@@ -51,7 +51,7 @@ internal sealed partial class GlassWindow : IDisposable
     internal GlassWindow(FrameworkElement content, string title, double width, double height, bool resizable, bool notification = false)
     {
         this.content = content; this.resizable = resizable; this.notification = notification; minWidth = width; minHeight = height;
-        if (Font is { } font && content is Microsoft.UI.Xaml.Controls.Control control) control.FontFamily = font;
+        if (content is Microsoft.UI.Xaml.Controls.Control control) UiFont.Track(control);
         proc = WindowProc;
         var module = GetModuleHandleW(null);
         var wc = new WndClass { Size = (uint)Marshal.SizeOf<WndClass>(), Proc = proc, Instance = module, Name = className, Icon = LoadIconW(module, 32512), Cursor = LoadCursorW(0, 32512) };
@@ -197,7 +197,8 @@ internal sealed partial class GlassWindow : IDisposable
 
     internal void Minimize(bool animate) { if (animate && revealed && Speed > 0) Minimize(); else ShowWindow(Handle, 6); }
 
-    /// <summary>Noto Sans when installed (looked up by <c>font.rs</c>), otherwise null for the system default.</summary>
+    /// <summary>Noto Sans when installed (looked up by <c>font.rs</c>), otherwise null for the system default.
+    /// <see cref="UiFont"/> puts the user's <c>font_family</c> in front of it.</summary>
     internal static FontFamily? Font { get; } = LoadFont();
     static FontFamily? LoadFont()
     {

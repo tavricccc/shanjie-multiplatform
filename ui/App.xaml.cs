@@ -12,7 +12,7 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         // Pop-ups (drop-downs, tool tips) do not inherit the window's font; they read the theme font. Resources are
-        // only available once the app has launched.
+        // only available once the app has launched. The saved choice follows when the first window opens.
         if (Glass.GlassWindow.Font is { } font) Resources["ContentControlThemeFontFamily"] = font;
         var arguments = Environment.GetCommandLineArgs();
         if (arguments.Length == 3 && arguments[1] == "--verify-startup")
