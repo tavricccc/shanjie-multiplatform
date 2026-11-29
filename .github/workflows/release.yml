@@ -33,7 +33,6 @@ jobs:
       actions: read
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      build_linux: ${{ steps.release.outputs.build_linux }}
       run_release: ${{ steps.release.outputs.run_release }}
       run_full_tests: ${{ steps.release.outputs.run_full_tests }}
       reuse_source_commit: ${{ steps.release.outputs.reuse_source_commit }}
@@ -71,26 +70,15 @@ jobs:
       run_release: ${{ needs.release.outputs.run_release == 'true' }}
       run_full_tests: ${{ needs.release.outputs.run_full_tests == 'true' }}
       reuse_source_commit: ${{ needs.release.outputs.reuse_source_commit }}
-      build_linux: ${{ needs.release.outputs.build_linux == 'true' }}
       publish: ${{ needs.release.outputs.publish == 'true' }}
-
-  z-linux:
-    name: Linux Release
-    needs: release
-    if: needs.release.outputs.run_release == 'true' && needs.release.outputs.build_linux == 'true'
-    uses: ./.github/workflows/release-linux.yml
-    with:
-      build_linux: ${{ needs.release.outputs.build_linux == 'true' }}
 
   publish:
     name: Publish
-    needs: [windows, z-linux]
+    needs: [windows]
     if: >-
       ${{ always() && needs.windows.outputs.run_release == 'true' &&
           needs.windows.outputs.publish == 'true' &&
-          needs.windows.result == 'success' &&
-          ((needs.windows.outputs.build_linux == 'true' && needs.z-linux.result == 'success') ||
-           (needs.windows.outputs.build_linux == 'false' && needs.z-linux.result == 'skipped')) }}
+          needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,11 +91,6 @@ jobs:
         with:
           name: ${{ needs.windows.outputs.artifact_name }}
           path: build/release-assets/windows
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.windows.outputs.build_linux == 'true'
-        with:
-          name: ${{ needs.z-linux.outputs.artifact_name }}
-          path: build/release-assets/linux
       - name: Resume and publish only a complete same-source draft
         env:
           GH_TOKEN: ${{ github.token }}

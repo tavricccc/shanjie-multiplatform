@@ -7,187 +7,6 @@ import release_evidence as ev
 import release_artifacts as artifacts
 
 
-class LinuxReleaseTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.bash = shutil.which('bash')
-        if os.name == 'nt':
-            git = shutil.which('git')
-            cls.bash = str(pathlib.Path(git).parent.parent / 'bin/bash.exe') if git else None
-        if not cls.bash or not pathlib.Path(cls.bash).is_file():
-            raise unittest.SkipTest('Bash is required for Linux package gate self-tests')
-
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='shanjie-linux-gate-')
-        self.addCleanup(self.temporary.cleanup)
-        self.root = pathlib.Path(self.temporary.name) / 'source tree'
-        scripts = self.root / 'linux/scripts'
-        scripts.mkdir(parents=True)
-        for name in ['package.sh', 'test.sh']:
-            shutil.copy2(r.ROOT / 'linux/scripts' / name, scripts / name)
-            (scripts / name).chmod(0o755)
-        helpers = self.root / 'scripts'
-        helpers.mkdir()
-        for name in ['release.py', 'release_linux.py']:
-            shutil.copy2(r.ROOT / 'scripts' / name, helpers / name)
-        ibus = self.root / 'linux/ibus'
-        ibus.mkdir()
-        (ibus / 'Cargo.toml').write_text('[package]\nname = "fixture"\nversion = "0.0.1"\n', encoding='utf-8')
-        package = self.root / 'linux/package'
-        package.mkdir()
-        (package / 'README.txt').write_text('synthetic package fixture', encoding='utf-8')
-        (scripts / 'build.sh').write_text('''#!/usr/bin/env bash
-set -euo pipefail
-echo build >> "$SHANJIE_GATE_LOG"
-mkdir -p "$1/files/libexec" "$1/files/share/shanjie/data"
-printf 'synthetic engine' > "$1/files/libexec/ibus-engine-shanjie"
-printf '0.0.1\n' > "$1/VERSION"
-''', encoding='utf-8', newline='\n')
-        (scripts / 'build.sh').chmod(0o755)
-        fakebin = self.root / 'fakebin'
-        fakebin.mkdir()
-        (fakebin / 'cmake').write_text('''#!/usr/bin/env bash
-set -euo pipefail
-echo configure >> "$SHANJIE_GATE_LOG"
-exit "${SHANJIE_FAKE_CONFIGURE_EXIT:-0}"
-''', encoding='utf-8', newline='\n')
-        (fakebin / 'ctest').write_text('''#!/usr/bin/env bash
-set -euo pipefail
-if [[ " $* " = *" --show-only=json-v1 "* ]]; then
-  printf '{"tests":[{"name":"synthetic.linux"}]}\n'
-  exit 0
-fi
-echo ctest >> "$SHANJIE_GATE_LOG"
-fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-test "$SHANJIE_TEST_PROFILE" = 1
-case "$XDG_DATA_HOME" in "$fixture"/build/reports/*/profile/data) ;; *) exit 91 ;; esac
-while (( $# )); do
-  if [[ "$1" = --output-junit ]]; then
-    shift
-    printf '<testsuite><testcase name="synthetic.linux" time="0.1"/></testsuite>\n' > "$1"
-  elif [[ "$1" = --output-log ]]; then
-    shift
-    printf 'synthetic CTest log\n' > "$1"
-  fi
-  shift
-done
-exit "${SHANJIE_FAKE_CTEST_EXIT:-0}"
-''', encoding='utf-8', newline='\n')
-        (fakebin / 'python3').write_text('''#!/usr/bin/env bash
-exec "$SHANJIE_PYTHON" "$@"
-''', encoding='utf-8', newline='\n')
-        for file in fakebin.iterdir():
-            file.chmod(0o755)
-        self.events = self.root / 'gate.log'
-        self.environment = dict(os.environ, SHANJIE_GATE_LOG=str(self.events), SHANJIE_PYTHON=sys.executable,
-                                GITHUB_SHA='a'*40, GITHUB_RUN_ID='synthetic-linux-run',
-                                PATH=str(fakebin) + os.pathsep + os.environ['PATH'])
-
-    def run_package(self, *arguments, **environment):
-        # Only these temporary fixture scripts run; no Cargo, IBus or user data.
-        return subprocess.run([self.bash, 'linux/scripts/package.sh', *map(str, arguments)], cwd=self.root,
-                              env=self.environment | environment, capture_output=True, timeout=30)
-
-    def test_tests_finish_before_an_archive_is_created(self):
-        result = self.run_package()
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-        self.assertEqual(self.events.read_text().splitlines(), ['build', 'configure', 'ctest'])
-        archives = list((self.root / 'build/linux/dist').glob('*.tar.gz'))
-        self.assertEqual(len(archives), 1)
-        with tarfile.open(archives[0]) as archive:
-            self.assertTrue(any(name.endswith('/README.txt') for name in archive.getnames()))
-        self.assertIn(r.filehash(archives[0]), archives[0].with_name(archives[0].name + '.sha256').read_text())
-
-    def test_a_failed_ctest_blocks_packaging_and_keeps_reports(self):
-        result = self.run_package(SHANJIE_FAKE_CTEST_EXIT='8')
-        self.assertEqual(result.returncode, 8)
-        self.assertEqual(self.events.read_text().splitlines(), ['build', 'configure', 'ctest'])
-        self.assertEqual(list((self.root / 'build/linux/dist').glob('*.tar.gz')), [])
-        self.assertEqual(len(list((self.root / 'build/reports').rglob('junit.xml'))), 1)
-
-    def test_a_failed_configuration_stops_before_tests_and_packaging(self):
-        result = self.run_package(SHANJIE_FAKE_CONFIGURE_EXIT='1')
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.events.read_text().splitlines(), ['build', 'configure'])
-        self.assertEqual(list((self.root / 'build/linux/dist').glob('*.tar.gz')), [])
-
-    def test_packaging_a_transferred_payload_does_not_repeat_build_or_tests(self):
-        first = self.run_package()
-        self.assertEqual(first.returncode, 0, first.stderr.decode(errors='replace'))
-        payload = next((self.root / 'build/linux/dist').glob('shanjie-linux-*/VERSION')).parent
-        receipt = self.root / 'build/linux/tested.json'
-        report = json.loads(receipt.read_text(encoding='utf-8'))['report']
-        transfer = self.root / 'tested.tar'
-        artifacts.main(['pack', str(transfer), '--root', str(self.root), '--paths',
-                        payload.relative_to(self.root).as_posix(), 'build/linux/tested.json',
-                        report + '/inventory.json', report + '/junit.xml', report + '/ctest.log'])
-        consumer = pathlib.Path(self.temporary.name) / 'package job'
-        for name in ['linux/scripts/package.sh', 'linux/ibus/Cargo.toml', 'scripts/release.py', 'scripts/release_linux.py']:
-            target = consumer / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.root / name, target)
-        artifacts.main(['unpack', str(transfer), '--root', str(consumer)])
-        result = subprocess.run([self.bash, 'linux/scripts/package.sh', '--tested',
-                                 str(consumer / payload.relative_to(self.root)), str(consumer / 'build/linux/tested.json')],
-                                cwd=consumer, env=self.environment, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-        self.assertEqual(self.events.read_text().splitlines(), ['build', 'configure', 'ctest'])
-        self.assertEqual(len(list((consumer / 'build/linux/dist').glob('*.tar.gz'))), 1)
-
-    def test_changed_payload_or_another_run_cannot_reuse_the_receipt(self):
-        first = self.run_package()
-        self.assertEqual(first.returncode, 0, first.stderr.decode(errors='replace'))
-        payload = next((self.root / 'build/linux/dist').glob('shanjie-linux-*/VERSION')).parent
-        receipt = self.root / 'build/linux/tested.json'
-        archive = next((self.root / 'build/linux/dist').glob('*.tar.gz'))
-        accepted_hash = r.filehash(archive)
-        result = self.run_package('--tested', payload, receipt, GITHUB_RUN_ID='another-run')
-        self.assertNotEqual(result.returncode, 0)
-        (payload / 'files/libexec/ibus-engine-shanjie').write_bytes(b'changed after CTest')
-        result = self.run_package('--tested', payload, receipt)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(r.filehash(archive), accepted_hash)
-
-    def test_skipped_linux_junit_cannot_authorize_packaging(self):
-        first = self.run_package()
-        self.assertEqual(first.returncode, 0, first.stderr.decode(errors='replace'))
-        payload = next((self.root / 'build/linux/dist').glob('shanjie-linux-*/VERSION')).parent
-        receipt = self.root / 'build/linux/tested.json'
-        record = json.loads(receipt.read_text(encoding='utf-8'))
-        junit = self.root / record['report'] / 'junit.xml'
-        junit.write_text('<testsuite><testcase name="synthetic.linux"><skipped/></testcase></testsuite>', encoding='utf-8')
-        record['reports']['junit.xml'] = r.filehash(junit)
-        receipt.write_text(json.dumps(record), encoding='utf-8')
-        result = self.run_package('--tested', payload, receipt)
-        self.assertNotEqual(result.returncode, 0)
-
-    def test_ctest_inventory_contains_all_unit_suites_and_ibus_scenarios(self):
-        cmake, ctest = shutil.which('cmake'), shutil.which('ctest')
-        if not cmake or not ctest:
-            self.skipTest('CMake and CTest are required for inventory validation')
-        binary = self.root / 'inventory'
-        payload = self.root / 'payload'
-        payload.mkdir()
-        result = subprocess.run([cmake, '-S', str(r.ROOT / 'linux/tests'), '-B', str(binary),
-                                 '-DSHANJIE_LINUX_PAYLOAD=' + str(payload)], capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
-        result = subprocess.run([ctest, '--test-dir', str(binary), '-C', 'Release', '--show-only=json-v1'],
-                                check=True, capture_output=True, timeout=30)
-        inventory = json.loads(result.stdout)
-        units = {'linux.rust.' + name for name in ['shared', 'common', 'ibus', 'settings']}
-        scenarios = {'linux.ibus.' + file.stem for file in (r.ROOT / 'linux/tests/scenarios').glob('*.json')}
-        names = [test['name'] for test in inventory['tests']]
-        self.assertEqual(set(names), units | scenarios)
-        self.assertEqual(len(names), len(units | scenarios))
-        for test in inventory['tests']:
-            if test['name'] in units:
-                self.assertIn('--locked', test['command'])
-                self.assertIn('--test-threads=1', test['command'])
-                self.assertNotIn('--ignored', test['command'])
-            else:
-                self.assertEqual(pathlib.Path(test['command'][-2]).parent.parent, payload / 'files')
-
-
 class ReleaseArtifactTests(unittest.TestCase):
     def test_round_trip_preserves_unicode_spaces_and_binary_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -578,7 +397,7 @@ class ReleaseTests(unittest.TestCase):
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8')
         self.assertRegex(parent, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
         self.assertRegex(windows, r'(?m)^      cargo_diagnostics:\n        description: [^\n]+\n        type: boolean\n        default: false$')
-        call = parent.split('\n  windows:\n', 1)[1].split('\n  z-linux:\n', 1)[0]
+        call = parent.split('\n  windows:\n', 1)[1].split('\n  publish:\n', 1)[0]
         forwarded = re.search(r"(?m)^      cargo_diagnostics: \$\{\{ github\.event_name == '([^']+)' && inputs\.cargo_diagnostics \}\}$", call)
         self.assertIsNotNone(forwarded)
         build_sections = re.split(r'^  ([a-zA-Z][\w-]*):\n', windows.split('\njobs:\n', 1)[1], flags=re.M)
@@ -668,7 +487,7 @@ class ReleaseTests(unittest.TestCase):
             r.main()
         parsed = dict(line.split('=', 1) for line in output_file.read_text(encoding='utf-8').splitlines() if '=' in line)
         return parsed, gh_cls
-    def _eval_parent_workflow(self, run_release, publish_requested, linux_enabled, windows_result=None, linux_result=None):
+    def _eval_parent_workflow(self, run_release, publish_requested, windows_result=None):
         parent = (r.ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', parent.split('\njobs:\n', 1)[1], flags=re.M)
         callers = dict(zip(sections[1::2], sections[2::2]))
@@ -680,65 +499,28 @@ class ReleaseTests(unittest.TestCase):
                 expr = expr.replace(key, token)
             return bool(eval(expr, {'__builtins__': {}}, {}))
         win_if = re.search(r'^    if: (.+)$', callers['windows'], re.M)[1].strip()
-        linux_if = re.search(r'^    if: (.+)$', callers['z-linux'], re.M)[1].strip()
         pub_if = callers['publish'].split('    if: >-\n', 1)[1].split('\n    runs-on:', 1)[0].strip()
         run_str = "'true'" if run_release else "'false'"
-        linux_str = "'true'" if linux_enabled else "'false'"
         win_runs = eval_expr(win_if, [("needs.release.outputs.run_release", run_str)])
-        linux_runs = eval_expr(linux_if, [
-            ("needs.release.outputs.run_release", run_str),
-            ("needs.release.outputs.build_linux", linux_str),
-        ])
         actual_win_result = windows_result if windows_result is not None else ('success' if win_runs else 'skipped')
-        actual_linux_result = linux_result if linux_result is not None else ('success' if linux_runs else 'skipped')
         # Skipped reusable workflows emit empty strings for all outputs in GitHub Actions.
         win_out_run = ("'true'" if run_release else "'false'") if actual_win_result == 'success' else "''"
         win_out_pub = ("'true'" if publish_requested else "'false'") if actual_win_result == 'success' else "''"
-        win_out_linux = ("'true'" if linux_enabled else "'false'") if actual_win_result == 'success' else "''"
         pub_runs = eval_expr(pub_if, [
             ("needs.windows.outputs.run_release", win_out_run),
             ("needs.windows.outputs.publish", win_out_pub),
-            ("needs.windows.outputs.build_linux", win_out_linux),
             ("needs.windows.result", repr(actual_win_result)),
-            ("needs.z-linux.result", repr(actual_linux_result)),
         ])
-        return {'windows': win_runs, 'z-linux': linux_runs, 'publish': pub_runs}
+        return {'windows': win_runs, 'publish': pub_runs}
     def test_check_assets_does_not_construct_a_github_client(self):
         with mock.patch.object(sys, 'argv', ['release.py', 'check', '--folder', str(self.folder)]), \
              mock.patch.object(r, 'configuration', return_value=self.config), \
              mock.patch.object(r, 'GitHub', side_effect=AssertionError('Asset readiness must not contact GitHub')):
             r.main()
         self.assertEqual(self.api.writes, [])
-    def test_check_assets_requires_enabled_linux_and_matching_source(self):
-        self.config['build_linux'] = True
-        with self.assertRaises(ValueError):
-            r.assets_for(self.config, self.folder)
-        linux = self.folder / 'linux'
-        linux.mkdir()
-        package = linux / 'shanjie-linux-fixture.tar.gz'
-        package.write_bytes(b'synthetic Linux package')
-        checksum = package.with_name(package.name + '.sha256')
-        checksum.write_text(f'{r.filehash(package)}  {package.name}\n', encoding='utf-8')
-        r.manifest(self.config, 'linux', linux)
-        self.assertEqual(len(r.assets_for(self.config, self.folder)), 4)
-        source = linux / 'release-source.json'
-        record = json.loads(source.read_text(encoding='utf-8'))
-        record['sha'] = 'b'*40
-        source.write_text(json.dumps(record), encoding='utf-8')
-        with self.assertRaises(ValueError):
-            r.assets_for(self.config, self.folder)
-    def test_check_assets_rejects_changed_packages_and_unexpected_linux(self):
+    def test_check_assets_rejects_changed_packages(self):
+        self.assertEqual(len(r.assets_for(self.config, self.folder)), 2)
         self.package.write_bytes(b'changed after packaging')
-        with self.assertRaises(ValueError):
-            r.assets_for(self.config, self.folder)
-        self.package.write_bytes(b'public installer fixture')
-        linux = self.folder / 'linux'
-        linux.mkdir()
-        package = linux / 'shanjie-linux-fixture.tar.gz'
-        package.write_bytes(b'synthetic Linux package')
-        checksum = package.with_name(package.name + '.sha256')
-        checksum.write_text(f'{r.filehash(package)}  {package.name}\n', encoding='utf-8')
-        r.manifest(self.config, 'linux', linux)
         with self.assertRaises(ValueError):
             r.assets_for(self.config, self.folder)
     def test_publication_output_requires_successful_required_platform_jobs(self):
@@ -750,45 +532,25 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('github.event.before', callers['release'])
         self.assertIn('pull-requests: read', callers['release'])
         self.assertIn('actions: read', callers['release'])
-        for name, file in [('windows', 'release-windows.yml'), ('z-linux', 'release-linux.yml')]:
-            self.assertIn('needs: release', callers[name])
-            self.assertIn('uses: ./.github/workflows/' + file, callers[name])
+        self.assertIn('needs: release', callers['windows'])
+        self.assertIn('uses: ./.github/workflows/release-windows.yml', callers['windows'])
+        self.assertNotIn('z-linux', callers)
         self.assertIn("if: needs.release.outputs.run_release == 'true'", callers['windows'])
         self.assertIn("run_release: ${{ needs.release.outputs.run_release == 'true' }}", callers['windows'])
-        self.assertIn("if: needs.release.outputs.run_release == 'true' && needs.release.outputs.build_linux == 'true'", callers['z-linux'])
         publish = callers['publish']
-        self.assertIn('needs: [windows, z-linux]', publish)
+        self.assertIn('needs: [windows]', publish)
         self.assertIn('needs.windows.outputs.artifact_name', publish)
-        self.assertIn('needs.z-linux.outputs.artifact_name', publish)
-        raw = publish.split('    if: >-\n', 1)[1].split('\n    runs-on:', 1)[0].strip()
-        expression = ' '.join(raw.removeprefix('${{').removesuffix('}}').split())
-        expression = expression.replace('always()', 'True')
-        expression = expression.replace("needs.windows.outputs.run_release == 'true'", 'run_release_requested')
-        expression = expression.replace("needs.windows.outputs.publish == 'true'", 'publish_requested')
-        expression = expression.replace("needs.windows.outputs.build_linux == 'true'", 'linux_enabled')
-        expression = expression.replace("needs.windows.outputs.build_linux == 'false'", '(not linux_enabled)')
-        expression = expression.replace('needs.windows.result', 'windows_result').replace('needs.z-linux.result', 'linux_result')
-        expression = expression.replace('&&', ' and ').replace('||', ' or ').replace('!', ' not ')
-        for run_release_requested in [False, True]:
+        for run_release in [False, True]:
             for publish_requested in [False, True]:
-                for linux_enabled in [False, True]:
-                    for windows_result in ['success', 'failure', 'cancelled', 'skipped']:
-                        for linux_result in ['success', 'failure', 'cancelled', 'skipped']:
-                            expected = (run_release_requested and publish_requested and windows_result == 'success'
-                                        and linux_result == ('success' if linux_enabled else 'skipped'))
-                            with self.subTest(run_release=run_release_requested, publish=publish_requested,
-                                              linux=linux_enabled, windows=windows_result, result=linux_result):
-                                self.assertEqual(eval(expression, {'__builtins__': {}}, {
-                                    'run_release_requested': run_release_requested,
-                                    'publish_requested': publish_requested, 'linux_enabled': linux_enabled,
-                                    'windows_result': windows_result, 'linux_result': linux_result}), expected)
+                for windows_result in ['success', 'failure', 'cancelled', 'skipped']:
+                    with self.subTest(run_release=run_release, publish=publish_requested, windows=windows_result):
+                        flow = self._eval_parent_workflow(run_release, publish_requested, windows_result=windows_result)
+                        self.assertEqual(flow['publish'], run_release and publish_requested and windows_result == 'success')
         windows = (r.ROOT / '.github/workflows/release-windows.yml').read_text(encoding='utf-8').split('\njobs:\n', 1)[0]
-        linux = (r.ROOT / '.github/workflows/release-linux.yml').read_text(encoding='utf-8').split('\njobs:\n', 1)[0]
         self.assertIn('jobs.package.outputs.artifact_name', windows)
         self.assertIn('jobs.package.outputs.run_release', windows)
         self.assertIn('jobs.package.outputs.publish', windows)
-        self.assertIn('jobs.package.outputs.build_linux', windows)
-        self.assertIn('jobs.z-linux-package.outputs.artifact_name', linux)
+        self.assertNotIn('build_linux', windows)
     def test_pr138_same_version_cargo_feature_push_requires_full_release(self):
         repo = self.folder / 'pr138'
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
@@ -801,20 +563,17 @@ class ReleaseTests(unittest.TestCase):
         outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.1',
-            'build_linux': 'false',
             'run_release': 'true',
             'run_full_tests': 'true',
             'reuse_source_commit': '',
             'publish': 'false',
             'reason': 'product_changes_require_full_release',
         })
-        for linux_enabled in [False, True]:
-            flow = self._eval_parent_workflow(
-                run_release=(outputs['run_release'] == 'true'),
-                publish_requested=(outputs['publish'] == 'true'),
-                linux_enabled=linux_enabled,
-            )
-            self.assertEqual(flow, {'windows': True, 'z-linux': linux_enabled, 'publish': False})
+        flow = self._eval_parent_workflow(
+            run_release=(outputs['run_release'] == 'true'),
+            publish_requested=(outputs['publish'] == 'true'),
+        )
+        self.assertEqual(flow, {'windows': True, 'publish': False})
     def test_release_channel_prerelease_change_on_published_tag_fails_closed(self):
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
         self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=140)
@@ -854,17 +613,11 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*recommended_stable.*bump to a new version'):
             self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(self.api.writes, [])
-    def test_release_channel_build_linux_change_on_published_tag_fails_closed(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=143)
-        for label, before_linux, head_linux in [('enable_linux', False, True), ('disable_linux', True, False)]:
-            with self.subTest(case=label):
-                repo = self.folder / f'channel-build-linux-{label}'
-                self._write_repo_version_tree(repo, '0.16.1-beta.1', build_linux=head_linux)
-                self.api.release = dict(draft=False, id=143, tag_name='v0.16.1-beta.1', body='published beta.1')
-                self.api.set_commit_files(before_sha, '0.16.1-beta.1', build_linux=before_linux)
-                with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*build_linux.*bump to a new version'):
-                    self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
+    def test_release_channel_refuses_enabling_linux(self):
+        repo = self.folder / 'channel-build-linux'
+        self._write_repo_version_tree(repo, '0.16.1-beta.1', build_linux=True)
+        with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*build_linux must be false'):
+            self._run_plan_cli(repo, 'e' * 40, ['--event-name', 'workflow_dispatch', '--verify'])
         self.assertEqual(self.api.writes, [])
     def test_release_channel_unknown_field_on_published_tag_fails_closed(self):
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
@@ -893,9 +646,10 @@ class ReleaseTests(unittest.TestCase):
         self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=145)
         # Multiple non-version settings changed together.
         repo_multi = self.folder / 'channel-multi-change'
-        self._write_repo_version_tree(repo_multi, '0.16.1-beta.1', recommended_stable='0.16.1', build_linux=True)
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1', recommended_stable='0.16.0', build_linux=False)
-        with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*build_linux, recommended_stable'):
+        self._write_repo_version_tree(repo_multi, '0.16.1', prerelease=False, recommended_stable='0.16.1')
+        self.api.release = dict(draft=False, id=145, tag_name='v0.16.1', body='published')
+        self.api.set_commit_files(before_sha, '0.16.1', prerelease=True, recommended_stable='0.16.0')
+        with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict'):
             self._run_plan_cli(repo_multi, head_sha, ['--event-name', 'push', '--before', before_sha])
         # Missing required non-version field or invalid value fails closed.
         repo_missing = self.folder / 'channel-missing-field'
@@ -947,7 +701,6 @@ class ReleaseTests(unittest.TestCase):
                 outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
                 self.assertEqual(outputs, {
                     'tag': 'v0.16.1-beta.1',
-                    'build_linux': 'false',
                     'run_release': 'true',
                     'run_full_tests': 'true',
                     'reuse_source_commit': '',
@@ -955,12 +708,8 @@ class ReleaseTests(unittest.TestCase):
                     'reason': 'pr_ci_unverified_release_required',
                 })
                 self.assertEqual(
-                    self._eval_parent_workflow(True, False, linux_enabled=False),
-                    {'windows': True, 'z-linux': False, 'publish': False},
-                )
-                self.assertEqual(
-                    self._eval_parent_workflow(True, False, linux_enabled=True),
-                    {'windows': True, 'z-linux': True, 'publish': False},
+                    self._eval_parent_workflow(True, False),
+                    {'windows': True, 'publish': False},
                 )
     def test_main_push_requires_successful_pr_ci_before_skipping_release(self):
         repo = self.folder / 'pr-ci-trust'
@@ -1222,7 +971,6 @@ class ReleaseTests(unittest.TestCase):
         outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.1',
-            'build_linux': 'false',
             'run_release': 'true',
             'run_full_tests': 'true',
             'reuse_source_commit': '',
@@ -1509,7 +1257,6 @@ class ReleaseTests(unittest.TestCase):
         outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.1',
-            'build_linux': 'false',
             'run_release': 'true',
             'run_full_tests': 'true',
             'reuse_source_commit': '',
@@ -1517,8 +1264,8 @@ class ReleaseTests(unittest.TestCase):
             'reason': 'product_changes_require_full_release',
         })
         self.assertEqual(
-            self._eval_parent_workflow(True, False, linux_enabled=False),
-            {'windows': True, 'z-linux': False, 'publish': False},
+            self._eval_parent_workflow(True, False),
+            {'windows': True, 'publish': False},
         )
     def test_pr139_version_bump_to_new_tag_runs_full_release_and_publishes(self):
         repo = self.folder / 'pr139'
@@ -1530,7 +1277,6 @@ class ReleaseTests(unittest.TestCase):
             outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.2',
-            'build_linux': 'false',
             'run_release': 'true',
             'run_full_tests': 'true',
             'reuse_source_commit': before_sha,
@@ -1538,16 +1284,8 @@ class ReleaseTests(unittest.TestCase):
             'reason': 'new_release_required',
         })
         self.assertEqual(
-            self._eval_parent_workflow(True, True, linux_enabled=False),
-            {'windows': True, 'z-linux': False, 'publish': True},
-        )
-        self.assertEqual(
-            self._eval_parent_workflow(True, True, linux_enabled=True),
-            {'windows': True, 'z-linux': True, 'publish': True},
-        )
-        self.assertEqual(
-            self._eval_parent_workflow(True, True, linux_enabled=True, linux_result='failure'),
-            {'windows': True, 'z-linux': True, 'publish': False},
+            self._eval_parent_workflow(True, True),
+            {'windows': True, 'publish': True},
         )
     def test_non_product_notes_can_skip_but_unknown_input_tree_requires_full(self):
         before,head=self.config['sha'], '6'*40
@@ -1595,7 +1333,6 @@ class ReleaseTests(unittest.TestCase):
         gh_cls.assert_not_called()
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.2',
-            'build_linux': 'false',
             'run_release': 'true',
             'run_full_tests': 'true',
             'reuse_source_commit': '',
@@ -1603,12 +1340,8 @@ class ReleaseTests(unittest.TestCase):
             'reason': 'verify_requested',
         })
         self.assertEqual(
-            self._eval_parent_workflow(True, False, linux_enabled=False),
-            {'windows': True, 'z-linux': False, 'publish': False},
-        )
-        self.assertEqual(
-            self._eval_parent_workflow(True, False, linux_enabled=True),
-            {'windows': True, 'z-linux': True, 'publish': False},
+            self._eval_parent_workflow(True, False),
+            {'windows': True, 'publish': False},
         )
     def test_manual_publish_on_published_tag_does_not_rerun_release(self):
         repo = self.folder / 'manual-publish-existing'
@@ -1617,17 +1350,12 @@ class ReleaseTests(unittest.TestCase):
         outputs, _ = self._run_plan_cli(repo, 'a' * 40, ['--event-name', 'workflow_dispatch'])
         self.assertEqual(outputs, {
             'tag': 'v0.16.1-beta.2',
-            'build_linux': 'false',
             'run_release': 'false',
             'run_full_tests': 'false',
             'reuse_source_commit': '',
             'publish': 'false',
             'reason': 'existing_published_tag_no_release_needed',
         })
-        self.assertEqual(
-            self._eval_parent_workflow(False, False, linux_enabled=True),
-            {'windows': False, 'z-linux': False, 'publish': False},
-        )
     def test_version_change_pointing_to_existing_published_tag_is_refused(self):
         before_sha = 'b' * 40
         self.api.release = dict(draft=False, id=99, tag_name=self.config['tag'], body='already published')
@@ -1680,9 +1408,9 @@ class ReleaseTests(unittest.TestCase):
             r.plan_release(self.api, self.config, verify=False, event_name='push', before=bad_sha)
         with self.assertRaisesRegex(ValueError, 'Unsupported release plan event'):
             r.plan_release(self.api, self.config, verify=False, event_name='pull_request', before='b' * 40)
-    def test_platform_branches_remain_independent_and_keep_their_gates(self):
+    def test_windows_release_jobs_keep_their_gates(self):
         jobs = {}
-        for name in ['release-windows.yml', 'release-linux.yml']:
+        for name in ['release-windows.yml']:
             workflow = (r.ROOT / '.github/workflows' / name).read_text(encoding='utf-8')
             sections = re.split(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
             platform = dict(zip(sections[1::2], sections[2::2]))
@@ -1701,7 +1429,6 @@ class ReleaseTests(unittest.TestCase):
             levels.update(ready)
         self.assertEqual(levels['package'], 5)
         self.assertNotIn('release-ready', jobs)
-        self.assertNotIn('z-linux-manifest', jobs)
         self.assertIn('name: CTest', jobs['seal'])
         self.assertIn('name: ${{ matrix.name }}', jobs['CTest'])
         self.assertIn('fromJSON(needs.seal.outputs.matrix)', jobs['CTest'])
@@ -1710,67 +1437,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('fail-fast: true', jobs['CTest'])
         self.assertIn("matrix.phase == 'Core' && 'Shard' || 'Verify'", jobs['CTest'])
         self.assertEqual(dependencies['aggregate'], ['CTest'])
-        linux = {name for name in jobs if name.startswith('z-linux')}
-        windows = set(jobs) - linux
-        for platform, other_platform in [(linux, windows), (windows, linux)]:
-            for name in platform:
-                with self.subTest(job=name):
-                    self.assertFalse(set(dependencies[name]) & other_platform)
-        package = jobs['z-linux-package']
-        self.assertIn('scripts/release.py manifest --platform linux', package)
-        self.assertIn('build/linux/dist/release-source.json', package)
-        self.assertNotIn('z-linux-artifact-gate', jobs)
-        self.assertIn('scripts/release.py check --platform linux --folder build/linux-gate', package)
-        self.assertLess(package.index('name: Upload Linux release assets'), package.index('path: build/linux-gate'))
-        self.assertLess(package.index('path: build/linux-gate'), package.index('scripts/release.py check --platform linux'))
-    def test_linux_artifact_gate_checks_only_linux_without_github(self):
-        self.config['build_linux'] = True
-        linux = self.folder / 'linux'
-        linux.mkdir()
-        package = linux / 'shanjie-linux-fixture.tar.gz'
-        package.write_bytes(b'synthetic Linux package')
-        checksum = package.with_name(package.name + '.sha256')
-        checksum.write_text(f'{r.filehash(package)}  {package.name}\n', encoding='utf-8')
-        r.manifest(self.config, 'linux', linux)
-        with mock.patch.object(sys, 'argv', ['release.py', 'check', '--platform', 'linux', '--folder', str(linux)]), \
-             mock.patch.object(r, 'configuration', return_value=self.config), \
-             mock.patch.object(r, 'GitHub', side_effect=AssertionError('Linux gate must not contact GitHub')):
-            r.main()
-        for folder in [self.folder, self.package.parent]:
-            with self.subTest(folder=folder), self.assertRaises(ValueError):
-                r.assets_for(self.config, folder, 'linux')
-        self.assertEqual(self.api.writes, [])
-    def test_linux_artifact_gate_rejects_invalid_manifest_and_hashes(self):
-        linux = self.folder / 'linux'
-        linux.mkdir()
-        package = linux / 'shanjie-linux-fixture.tar.gz'
-        package.write_bytes(b'synthetic Linux package')
-        checksum = package.with_name(package.name + '.sha256')
-        checksum.write_text(f'{r.filehash(package)}  {package.name}\n', encoding='utf-8')
-        r.manifest(self.config, 'linux', linux)
-        source = linux / 'release-source.json'
-        original = {path: path.read_bytes() for path in [package, checksum, source]}
-        record = json.loads(original[source])
-        cases = [(package, b'changed Linux package!!'), (checksum, b'0'*len(original[checksum]))]
-        for field, value in [('sha', 'b'*40), ('tag', 'v0.0.0'), ('platform', 'windows')]:
-            cases.append((source, json.dumps(record | {field: value}).encode()))
-        for path, content in cases + [(path, None) for path in original]:
-            with self.subTest(path=path.name, content=content):
-                for target, data in original.items():
-                    target.write_bytes(data)
-                if content is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(content)
-                with self.assertRaises(ValueError):
-                    r.assets_for(self.config, linux, 'linux')
-        for path, data in original.items():
-            path.write_bytes(data)
-        checksum.write_text(f'{"0"*64}  {package.name}\n', encoding='utf-8')
-        record['assets'][1]['sha256'] = r.filehash(checksum)
-        source.write_text(json.dumps(record), encoding='utf-8')
-        with self.assertRaisesRegex(ValueError, 'checksum does not match'):
-            r.assets_for(self.config, linux, 'linux')
+        self.assertFalse(any(name.startswith('z-linux') for name in jobs))
     def test_first_publication_is_draft_until_both_assets_verify(self):
         r.publish(self.api, self.config, self.folder)
         self.assertEqual(self.api.writes[0][2]['draft'], True)
@@ -1811,7 +1478,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError): r.plan(self.api, self.config, False)
         self.assertEqual(self.api.writes, [])
     def test_incomplete_platforms_do_not_create_a_draft(self):
-        self.config['build_linux'] = True
+        (self.package.parent / 'release-source.json').unlink()
         with self.assertRaises(ValueError): r.publish(self.api, self.config, self.folder)
         self.assertEqual(self.api.writes, [])
     def test_changed_artifacts_do_not_create_a_draft(self):
@@ -2143,7 +1810,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):ev.fetch_source(self.api,self.old_commit)
         (self.root/'RELEASE-CHANNEL.json').write_text('{"build_linux":true}')
         with mock.patch.dict(os.environ,dict(GITHUB_EVENT_NAME='push',GITHUB_REF='refs/heads/main')):
-            with self.assertRaisesRegex(ValueError,'Linux reuse is unproven'):ev.prepare(self.api,self.root,self.old_commit,self.root,self.root/'output')
+            with self.assertRaisesRegex(ValueError,'Linux is no longer released'):ev.prepare(self.api,self.root,self.old_commit,self.root,self.root/'output')
 
 class PartitionedReleaseTests(unittest.TestCase):
     """Exercise the schema 6 producer and consumer against isolated CTest-shaped data."""

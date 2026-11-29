@@ -19,10 +19,6 @@ on:
         description: Optional previous main commit for pure-version evidence evaluation
         type: string
         default: ''
-      build_linux:
-        description: Include the optional Linux package
-        type: boolean
-        required: true
       publish:
         description: Publication decision from the release plan
         type: boolean
@@ -40,9 +36,6 @@ on:
       publish:
         description: Publication decision from Plan
         value: ${{ jobs.package.outputs.publish }}
-      build_linux:
-        description: Whether Linux assets are required
-        value: ${{ jobs.package.outputs.build_linux }}
 
 permissions:
   contents: read
@@ -321,7 +314,6 @@ jobs:
       run_release: ${{ inputs.run_release }}
       run_full_tests: ${{ needs.aggregate.outputs.run_full_tests }}
       publish: ${{ inputs.publish }}
-      build_linux: ${{ inputs.build_linux }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

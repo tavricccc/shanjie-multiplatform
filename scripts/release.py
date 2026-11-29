@@ -26,8 +26,6 @@ CI_TEST_CONTRACT_PATHS = (
     '.github/workflows/ci.yml',
     'CMakeLists.txt',
     'CMakePresets.json',
-    'linux/scripts/package.sh',
-    'linux/scripts/test.sh',
     'scripts/cargo-cache-key.ps1',
     'scripts/cargo-input-cache.ps1',
     'scripts/core-shards.psm1',
@@ -54,7 +52,6 @@ CI_TEST_CONTRACT_PATHS = (
     'scripts/release_artifacts.py',
     'scripts/release_ci.py',
     'scripts/release_evidence.py',
-    'scripts/release_linux.py',
     'scripts/runner-diagnostics.ps1',
     'scripts/sync-upstream.ps1',
     'scripts/test-plan.psm1',
@@ -204,6 +201,9 @@ def validate_release_channel(channel, context='current commit'):
         raise ValueError('Invalid release version')
     if type(channel.get('prerelease')) is not bool or type(channel.get('build_linux')) is not bool:
         raise ValueError('Release channel does not match the source version')
+    if channel['build_linux']:
+        # Kept as a fixed field so channel policy still compares across commits.
+        raise ValueError(f'release_channel_policy_conflict: Linux is no longer released; build_linux must be false ({context})')
     recommended_stable = channel.get('recommended_stable')
     if type(recommended_stable) is not str or not STABLE_VERSION_RE.fullmatch(recommended_stable):
         raise ValueError(
@@ -939,7 +939,7 @@ def plan(api, config, verify, event_name='workflow_dispatch', before=None, targe
     )['publish']
 
 def manifest(config, platform, folder):
-    pattern = 'Shanjie-Windows-Setup.exe' if platform == 'windows' else 'shanjie-linux-*.tar.gz'
+    pattern = 'Shanjie-Windows-Setup.exe'
     packages = list(folder.glob(pattern))
     if len(packages) != 1:
         raise ValueError('Expected one installer/package')
@@ -970,14 +970,14 @@ def assets_for(config, folder, platform=None):
                 raise ValueError('Artifact content differs from its manifest')
             files[name] = (source, asset)
         # Recheck the relationship, not just two independently valid hashes.
-        pattern = 'Shanjie-Windows-Setup.exe' if data['platform'] == 'windows' else 'shanjie-linux-*.tar.gz'
+        pattern = 'Shanjie-Windows-Setup.exe'
         packages = list(path.parent.glob(pattern))
         if len(packages) != 1 or set(a['name'] for a in data['assets']) != {packages[0].name, packages[0].name + '.sha256'}:
             raise ValueError('Unexpected release asset names')
         checksum = packages[0].with_name(packages[0].name + '.sha256')
         if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(packages[0])}  {packages[0].name}':
             raise ValueError('Artifact checksum does not match its package')
-    expected = {platform} if platform else ({'windows', 'linux'} if config['build_linux'] else {'windows'})
+    expected = {platform} if platform else {'windows'}
     if platforms != expected:
         raise ValueError('Missing or unexpected platform artifacts')
     return files
@@ -1029,7 +1029,7 @@ def main():
     parser.add_argument('--folder', type=pathlib.Path)
     parser.add_argument('--output', type=pathlib.Path)
     parser.add_argument('--report', type=pathlib.Path)
-    parser.add_argument('--platform', choices=['windows', 'linux'])
+    parser.add_argument('--platform', choices=['windows'])
     parser.add_argument('--verify', action='store_true')
     parser.add_argument('--event-name', default=os.environ.get('GITHUB_EVENT_NAME', ''))
     parser.add_argument('--before', default='')
@@ -1057,7 +1057,6 @@ def main():
         )
         outputs = {
             'tag': config['tag'],
-            'build_linux': config['build_linux'],
             'run_release': decision['run_release'],
             'run_full_tests': decision['run_full_tests'],
             'reuse_source_commit': decision.get('reuse_source_commit', ''),

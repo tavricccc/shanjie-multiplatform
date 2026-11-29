@@ -308,7 +308,7 @@ def prepare(api, root, commit, bundle_root, output):
         raise ValueError('Reuse source must be exactly github.event.before')
     channel = json.loads((root/'RELEASE-CHANNEL.json').read_bytes())
     if channel['build_linux']:
-        raise ValueError('Linux reuse is unproven; both platforms require Full')
+        raise ValueError('Linux is no longer released')
     raw, att, old, _, provenance = fetch_source(api, commit)
     if channel['version'] == att['version']:
         raise ValueError('Only a version bump can evaluate historical test reuse')
