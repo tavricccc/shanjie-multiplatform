@@ -20,7 +20,8 @@ Windows 範本採微軟公開的常用鍵位，候選中 Tab 與 → 預設展�
 | 候選中 → | 展開三欄候選；`right_action` 可改無（下一項）或下一頁 | 預設下一項；`right_action` 同樣可調 |
 | 候選中 Tab | 與 → 同一個動作（`right_action`），預設展開三欄；已展開時下一候選 | 與上游相同：不跟 `right_action`，關閉候選，提交組字並把 Tab 交給 App；兩者的預測列都保留 Tab 進入／Shift＋Tab 退出 |
 | 未開候選、組字中的 Tab | 提交組字並把 Tab 交給 App | 相同 |
-| PageUp／PageDown | 不翻譯，交給 App | 相同 |
+| 候選中 PageUp／PageDown | 整頁翻（九項），收合選該頁第一項、展開保留頁內位置；`wrap_pages` 開時兩端循環（第一頁 PageUp 到最後一頁）。聯想與符號表同樣翻頁 | 相同 |
+| 未開候選、預測列或帶修飾鍵的 PageUp／PageDown | 交給 App | 相同 |
 | 數字鍵盤 | 輸入字面字元；候選開啟時 1–9 仍選字 | 相同 |
 | 雙按 Ctrl | 反白字詞後加詞（`add_word`） | 相同 |
 | 候選中空白 | 下一頁，末頁回第一頁 | `space_pages`、`wrap_pages` 分別控制換頁／循環 |
