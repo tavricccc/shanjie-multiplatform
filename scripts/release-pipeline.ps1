@@ -18,6 +18,13 @@ $parallel=Join-Path $root 'build/parallel'
 $null=New-Item -ItemType Directory -Path $parallel -Force
 $identity=Get-ReleaseIdentity $root
 if(!$identity.clean){throw 'Parallel RELEASE requires a clean source checkout.'}
+# "Re-run failed jobs" keeps the run id but raises the attempt only for the jobs
+# it repeats. Evidence from an earlier attempt of the same run stays valid.
+function Test-SameRunEvidence($runId,$runAttempt){
+    $sealed=0;$current=0
+    return $runId -ceq $env:GITHUB_RUN_ID -and [int]::TryParse([string]$runAttempt,[ref]$sealed) -and
+        [int]::TryParse([string]$env:GITHUB_RUN_ATTEMPT,[ref]$current) -and $sealed -ge 1 -and $sealed -le $current
+}
 
 if($Phase -eq 'Build'){
     & "$PSScriptRoot/build.ps1" -Architecture $Architecture -PackageTargetsOnly -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose:$CargoVerbose
@@ -43,7 +50,7 @@ if($Phase -eq 'Seal'){
     foreach($arch in 'x64','x86'){
         $receipt=Get-Content "$parallel/build-$arch.json" -Raw | ConvertFrom-Json -AsHashtable
         if($receipt.schema -ne 1 -or $receipt.architecture -cne $arch -or $receipt.source.commit -cne $identity.commit -or
-            $receipt.source.version -cne $identity.version -or !$receipt.source.clean -or $receipt.run_id -cne $env:GITHUB_RUN_ID -or $receipt.run_attempt -cne $env:GITHUB_RUN_ATTEMPT){throw 'Build artifacts belong to another commit/version/run.'}
+            $receipt.source.version -cne $identity.version -or !$receipt.source.clean -or !(Test-SameRunEvidence $receipt.run_id $receipt.run_attempt)){throw 'Build artifacts belong to another commit/version/run.'}
         $files=Get-RelativeFileEntries -Root $root -Paths @($receipt.files.Keys) -RequirePaths
         Assert-ReleaseFileMap $receipt.files $files "Build $arch artifact"
     }
@@ -72,7 +79,7 @@ if($Phase -eq 'Seal'){
 $snapshot=Get-ReleaseSnapshot $root $SnapshotId $SnapshotHash -VerifyFiles
 if($snapshot.source.commit -cne $identity.commit -or $snapshot.source.version -cne $identity.version){throw 'Downloaded snapshot does not match the checked out source.'}
 $plan=Get-Content "$($snapshot.root)/ci-plan.json" -Raw|ConvertFrom-Json -AsHashtable
-if($plan.source.run_id -cne $env:GITHUB_RUN_ID -or $plan.source.run_attempt -cne $env:GITHUB_RUN_ATTEMPT){throw 'The sealed plan belongs to a different run or attempt.'}
+if(!(Test-SameRunEvidence $plan.source.run_id $plan.source.run_attempt)){throw 'The sealed plan belongs to a different run or attempt.'}
 $evidence=Join-Path $root "build/reports/release-parallel-$SnapshotId"
 if($Phase -eq 'Verify'){
     & "$PSScriptRoot/test.ps1" -Level RELEASE -BaseRef HEAD -CiSafe -ReleaseVerify -Architecture $Architecture -SnapshotId $SnapshotId -SnapshotHash $SnapshotHash -ReportDirectory "$evidence/verify-$Shard" -CiPartition $Shard
