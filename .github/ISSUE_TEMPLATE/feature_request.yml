@@ -21,4 +21,4 @@ body:
   - type: markdown
     attributes:
       value: |
-        善解的輸入核心、詞庫與模型來自[上游](https://github.com/Nanako0129/shanjie)。若建議涉及核心行為，可能需要先和上游討論。
+        善解的輸入核心、詞庫與模型來自[上游](https://github.com/Nanako0129/BopoMola)。若建議涉及核心行為，可能需要先和上游討論。
