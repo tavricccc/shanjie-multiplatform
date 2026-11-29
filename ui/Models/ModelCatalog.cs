@@ -31,8 +31,11 @@ public static partial class ModelCatalog
         .Select(a => a.Release[..a.Release.LastIndexOf('-')].ToUpperInvariant())) + "（內建）";
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive=true };
     public static string Folder => Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, "Models");
-    internal static readonly string[] UpstreamRepositories = ["Nanako0129/shanjie", "tavricccc/shanjie-upstream-backup"];
-    private static bool IsUpstreamAssetUrl(string url,string tag,string name)=>UpstreamRepositories.Any(repository=>url==$"https://github.com/{repository}/releases/download/{tag}/{name}");
+    /// The author's repository was renamed; receipts and bundle IDs keep the original name as its identity.
+    internal const string UpstreamIdentity = "Nanako0129/shanjie";
+    /// Where releases are read and downloaded, author first.
+    internal static readonly string[] UpstreamRepositories = ["Nanako0129/BopoMola", "tavricccc/shanjie-upstream-backup"];
+    internal static bool IsUpstreamAssetUrl(string url,string tag,string name)=>UpstreamRepositories.Append(UpstreamIdentity).Any(repository=>url==$"https://github.com/{repository}/releases/download/{tag}/{name}");
     private static readonly HttpClient LiveClient = CreateClient();
     private static HttpClient? verificationClient;
     private static HttpClient Client => verificationClient??LiveClient;

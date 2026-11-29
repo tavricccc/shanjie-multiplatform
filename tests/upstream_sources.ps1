@@ -15,8 +15,8 @@ foreach($scenario in 'official','mirror','unavailable') {
     $fixture=Join-Path $ResultRoot $scenario
     $null=New-Item -ItemType Directory -Path "$fixture/scripts" -Force
     Copy-Item "$root/scripts/sync-upstream.ps1" "$fixture/scripts/sync-upstream.ps1"
-    @{repository='https://github.com/Nanako0129/shanjie';commit=$commit}|ConvertTo-Json|Set-Content "$fixture/UPSTREAM.json"
-    "[submodule `"upstream/shanjie`"]`n`tpath = upstream/shanjie`n`turl = https://github.com/Nanako0129/shanjie.git"|Set-Content "$fixture/.gitmodules"
+    @{repository='https://github.com/Nanako0129/BopoMola';commit=$commit}|ConvertTo-Json|Set-Content "$fixture/UPSTREAM.json"
+    "[submodule `"upstream/shanjie`"]`n`tpath = upstream/shanjie`n`turl = https://github.com/Nanako0129/BopoMola.git"|Set-Content "$fixture/.gitmodules"
     git -C $fixture init --quiet
     git -C $fixture -c core.autocrlf=false add .gitmodules UPSTREAM.json
     git -C $fixture update-index --add --cacheinfo "160000,$commit,upstream/shanjie"
@@ -30,7 +30,7 @@ foreach($scenario in 'official','mirror','unavailable') {
     # The fixture uses local URLs and can be nested inside a long CTest report path.
     $start.Environment['GIT_CONFIG_COUNT']='4'
     $start.Environment['GIT_CONFIG_KEY_0']='protocol.file.allow';$start.Environment['GIT_CONFIG_VALUE_0']='always'
-    $start.Environment['GIT_CONFIG_KEY_1']="url.$official.insteadOf";$start.Environment['GIT_CONFIG_VALUE_1']='https://github.com/Nanako0129/shanjie'
+    $start.Environment['GIT_CONFIG_KEY_1']="url.$official.insteadOf";$start.Environment['GIT_CONFIG_VALUE_1']='https://github.com/Nanako0129/BopoMola'
     $start.Environment['GIT_CONFIG_KEY_2']="url.$mirror.insteadOf";$start.Environment['GIT_CONFIG_VALUE_2']='https://github.com/tavricccc/shanjie-upstream-backup'
     $start.Environment['GIT_CONFIG_KEY_3']='core.longpaths';$start.Environment['GIT_CONFIG_VALUE_3']='true'
     $process=[Diagnostics.Process]::Start($start)
