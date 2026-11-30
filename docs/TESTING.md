@@ -52,11 +52,11 @@ Release Actions 由 `Plan` 呼叫 `Windows Release`，再交給 `Publish`；Wind
 
 已公開 Tag 的 main push 只有在產品／測試輸入指紋完全相同、四處版本及完整 Channel 政策不變，且既有 CI Context 的同 Repository／PR／Run／Attempt／Merge Tree 與受管的 CI 執行契約檔驗證通過後，才能為 `false / false / false`。CI Context 僅支持「沒有產品影響變更」的判斷，不能替代功能第一次的完整 RELEASE。API、完整 Git Tree 或來源無法核實時保守執行 Full；版本改指已公開 Tag、未知 Channel 欄位、同版本的 `prerelease`／`recommended_stable` 或其他政策改變，仍明確失敗關閉。
 
-純升版的 Plan 先保持 `run_full_tests=true`，只傳遞 `github.event.before` 的來源候選；它尚未看到新編譯產物及實際 Windows Runner，不能提前宣稱已符合重用條件。Seal 在完成當次 x64／x86、WinUI、資料與 Core 建置後才評估候選。來源必須是同 Repository 的 main push、最新 Run／Attempt 整體成功，必要 Build、FAST、CTest、實際排定的 Core 分片、Merge、Package 全數實跑成功，且具有新的 `release-test-attestation-<run>-<attempt>` artifact（90 天）。來源 Run、Attempt、Commit、Tree、Snapshot、原始收據、JUnit、子案例、38 支逐斷言日誌與 SHA-256、Artifact Digest 均須核實；不接受 PR／Fork 或舊格式 artifact，也不以 reused Run 建立下一輪完整基準。PR #138／#139 的既有歷史 Run 沒有這種 Attestation，不能認列為新格式證據。
+純升版的 Plan 先保持 `run_full_tests=true`，只傳遞 `github.event.before` 的來源候選；它尚未看到新編譯產物及實際 Windows Runner，不能提前宣稱已符合重用條件。Seal 在完成當次 x64／x86、WinUI、資料與 Core 建置後才評估候選。來源必須是同 Repository 的 main push、最新 Run／Attempt 整體成功，必要 Build、FAST、CTest、實際排定的 Core 分片、Merge、Package 全數實跑成功，且具有新的 `release-test-attestation-<run>-<attempt>` artifact（90 天）。來源 Run、Attempt、Commit、Tree、Snapshot、原始收據、JUnit、子案例、39 支逐斷言日誌與 SHA-256、Artifact Digest 均須核實；不接受 PR／Fork 或舊格式 artifact，也不以 reused Run 建立下一輪完整基準。PR #138／#139 的既有歷史 Run 沒有這種 Attestation，不能認列為新格式證據。
 
 `scripts/release_evidence.py` 對完整 tracked Git Tree 的路徑、mode、blob／gitlink 內容身分計算 SHA-256 指紋，包含產品、測試、Workflow／Local Action、依賴、pin、模型與資料。只在四處版本檔正規化核准的版本值；保留所有其他原始內容，包括 Cargo features／dependencies 與 Channel 政策。文件排除僅限 `Changelog.md` 與 `docs/releases/RELEASE-NOTES-<合法版本>.md`。Core 編譯收據另核對 Rust／MSVC／SDK／Cargo 設定身分；實際 shard 逐項核對 ImageVersion、OS、CPU、程序環境與 workspace，缺少或不同就實跑。
 
-全部 38 支 Core 都是重用候選。Seal 依測試輸入指紋、各 executable SHA-256、整份 Core 共用來源與相依 DLL／模型／fixture 清冊、參數與執行緒、Rust／MSVC／SDK、Runner 映像、OS 與執行環境篩選。八支含時間檢查或量測的測試另需可比較的 CPU、負載、記憶體及專用效能 Runner 證據。GitHub 共用 Runner 無法從一次負載取樣提供這種證明，因此八支仍實跑；其他項目也只在完整證據相符時重用。
+全部 39 支 Core 都是重用候選。Seal 依測試輸入指紋、各 executable SHA-256、整份 Core 共用來源與相依 DLL／模型／fixture 清冊、參數與執行緒、Rust／MSVC／SDK、Runner 映像、OS 與執行環境篩選。八支含時間檢查或量測的測試另需可比較的 CPU、負載、記憶體及專用效能 Runner 證據。GitHub 共用 Runner 無法從一次負載取樣提供這種證明，因此八支仍實跑；其他項目也只在完整證據相符時重用。
 
 Seal 以實際 CMake 清冊封存每項指令、參數、分片歸屬、模型鎖、處理器、fixture 與參數化子案例。CTest 中只有 `full.dist-data` 接入跨 Run 重用，須核對完整新舊出貨資料、Profiles、固定上游與腳本指紋、PowerShell／Git 和執行環境。FAST、Smoke、Windows Rust 單元測試及新版產物相關項目均實跑。其他原生案例記錄執行檔及依賴指紋；完整依賴尚無法證明等價時按 C 類實跑。出貨資料及安裝包的完整 SHA-256、候選包與新 Snapshot 一致性核對每輪照常執行。
 
@@ -180,7 +180,7 @@ ctest --test-dir build/cmake/windows-x64 -C Release -R '^full[.]core[.]rowstats$
 | `verify-profile-coexistence.ps1`；確有 profile 格式／遷移相容需求 | `tests/profile_coexistence.cpp` 同時讀新舊 DLL；目前版本 UI 保存不能取代舊 DLL 共存 | 必須提供 `-OldPackage`、正確 `-OldSchema`；用 `-Architecture` 限縮。沒有舊套件就是未驗，不能算 PASS；證據留在工作區 |
 | `verify-update.ps1`；Caps Lock／焦點／resident core 相關 | `tests/caps_lock.cpp` 與 `shanjie-core-check` 的 Caps Lock 矩陣、midword／fields／immediate／resident 模型；不是安裝升級測試。與 CTest English／smoke 只有部分行為相似，不能僅按名稱抵銷 | 先比對實際案例配置；需要兩架構 DLL、core-check、資料／模型、MSVC。只有 `-ExplicitCore` 等環境參數，沒有 scenario／架構篩選；若仍必要須明列無法拆分限制，不能自動跑整套 |
 | `verify-no-admin.ps1`；一般權限環境的組合工具 | 組合 core／TSF 雙架構、interaction、mode、UI、單元測試與候選封裝，沒有新增獨立斷言；RELEASE 具備對應案例 | 同普通權限／來源／參數環境中已成功的對應案例直接認列，勿再跑整個 wrapper；不同權限／環境須另核對，只以 CTest 補必要缺項。不驗 UAC 安裝 |
-| `measure-engine.ps1`；**改按鍵路徑或核心請求時必要** | `tests/engine_perf.cpp` 與 `tests/support/engine.cpp` 量 IPC／每鍵及核心資源；一般 TSF 功能與 upstream core 延遲斷言不等價，未納入 CTest | `pwsh -File scripts/measure-engine.ps1`；需 x64 release 靜態庫、dist core／data、MSVC；`-Learning` 是選用的 8000 筆合成資料條件。有效同條件測量可認列 |
+| `measure-engine.ps1`；**改按鍵路徑或核心請求時必要** | `tests/engine_perf.cpp` 與 `tests/support/engine.cpp` 量 IPC／每鍵及核心資源；一般 TSF 功能與 upstream core 延遲斷言不等價，未納入 CTest | `pwsh -File scripts/measure-engine.ps1`；預設使用 x64 release 靜態庫與 dist core／data；`-Architecture x86` 使用 x86 用戶端，`-RuntimeRoot` 指定配套完整的測試 runtime，兩者均需對應 MSVC；`-Learning` 是選用的 8000 筆合成資料條件。有效同條件測量可認列 |
 | `verify-ui.ps1 -Benchmark`；PERFORMANCE 的舊重跑範例 | 上游與目前都只有該參數宣告，沒有額外使用分支；實際仍是已映射的 UI 案例，不是另一份效能量測 | 相同成功 UI 結果不用重跑；若要新視覺目的才依 scenario 加 `-Visual`，不同目的需另外記錄 |
 
 ### 計畫提示的能力與界線

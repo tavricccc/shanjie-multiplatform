@@ -4,6 +4,8 @@
 
 固定點仍為 de7d69c5。經審查的核心功能在 platform/upstream/ 以來源 patch 回補，先套上游改動，再套 Windows 覆蓋。原作者新增的單元、整合及評測測試會一起匯出。已接入 #134 的高信心片段跳過語意模型、#136 的緊密數字／英文表、#149 的串流詞庫及 #152 的 24-byte 預測索引。Windows 的 .winmap、個人詞典、詞包共用、TSF 與重排排程由原有模組處理。
 
+已接入 #162 的 install_lm 串流／詞包位元索引與 #168 的共用唯讀 Core／個別 Pack Layer。不同詞包 Engine 共用主詞庫、主預測索引及相同模型，個人詞典保留覆寫分數、手動保護與獨立 Core；聯想、口語、混合詞及數字表依相符詞庫建立或共用。快取以 Weak 持有資源，最後一個 Engine 關閉後可釋放，再開啟時重建。使用者模型依實際來源獨立載入，傳入共享模型時另核對 .winmap 標頭的來源 SHA-256。上游來源提交為 `0acae605`、`5f323896`、`bb32c5fb`。 [原作者 #162](https://github.com/Nanako0129/BopoMola/pull/162) · [原作者 #168](https://github.com/Nanako0129/BopoMola/pull/168)
+
 新增第六個模糊輸入選項「單一注音打錯」（[engine] fuzzy_one_sym=0），預設關閉，標準與倚天均可使用。原鍵混打也接受相同替代讀音，學習只記錄已確認的合法讀音。 [原作者 #142](https://github.com/Nanako0129/BopoMola/pull/142)
 
 原鍵混打以小數點確認前面的原始數字鍵，`3.14` 不再被單獨聲調或單一注音容錯解成 `ˇ.14`、`3後`。空組字單按聲調鍵仍遵循原開關；接續數字或小數點時恢復實際數字，完成中文後接數字同樣保留。標準／倚天的聲調鍵、數字選字、游標編輯與提交各自保留。
@@ -47,7 +49,7 @@ Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）�
 
 Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，補齊「唯音」「唯音輸入法」、口語新詞、創作者／店家與迷因詞包，連同來源、授權及評測資料回補。既有罕詞裁剪保留，「善解」「善解輸入法」使用原作者單一詞條。 [原作者 #139](https://github.com/Nanako0129/BopoMola/pull/139) · [原作者 #148](https://github.com/Nanako0129/BopoMola/pull/148)
 
-原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 及 install_lm／Pack bitmaps #162 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。Prefix KV Cache #161 及 macOS 設定介面 #133 亦不移植。
+原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 與 macOS 設定介面 #133 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。
 
 [上游 PR #102](https://github.com/Nanako0129/BopoMola/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
 
