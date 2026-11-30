@@ -1,0 +1,29 @@
+{
+  "asset_hashes": [
+    "5c7d5a94f762e7c5d87e14e47b03c1138222df4ea194e70e503bdd9a71ab5a48",
+    "80dbaa0898fff16f90d290fbc6ebf29edb30d917c95dbef1b72649183dd49a8a"
+  ],
+  "checked_at": "2026-11-30T10:02:53.025361+00:00",
+  "dataset_sha256": "4046be89090839045cd31061ea7880f3ac02b6e02c23b7d87d5b17777cfdf523",
+  "evaluation": {
+    "chat": 17,
+    "formal": 17,
+    "sample_count": 20,
+    "state": "evaluated"
+  },
+  "id": "bundle-1ec1d9d9acdc16dc9e5d56a1102aed98de28c4b77b55c002b22bebc854a41795",
+  "plan_sha256": "49ed4d2332bd5df1116f12073abcdaddcb9f601a80e14f22af938fc47de9c84c",
+  "profile_id": "windows-bundle-v1",
+  "source_commit": "c11e34e854090445caa0a5e2367e4549e1795cf7",
+  "state": "usable",
+  "target": "windows-x64",
+  "technical": {
+    "background_reranks_applied": 0,
+    "mapped_equivalent": true,
+    "native_input_and_commit": true,
+    "ranking": 0,
+    "semantic_jobs_run": 0,
+    "source_and_side_pairs_checked": true,
+    "usable": true
+  }
+}
