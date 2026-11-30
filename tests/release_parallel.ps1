@@ -56,7 +56,7 @@ $binaries=@(foreach($name in $names){
 })
 New-CoreTestBundle $FixtureRoot $bundle $binaries $resources $models ('a'*64) @()
 $prepared=Assert-CoreTestBundle $FixtureRoot $bundle
-if($prepared.binaries.Count -ne 38 -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
+if($prepared.binaries.Count -ne 39 -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
     (Get-FileHash "$bundle/test/core/target/release/deps/core-test-fixture.dll").Hash -cne (Get-FileHash "$compiled/core-test-fixture.dll").Hash){throw 'Prepared bundle lost Cargo-discovered executables or runtime dependencies.'}
 foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){
     [IO.File]::WriteAllText("$FixtureRoot/windows/target/$triple/release/shanjie-reliability-check.exe",'synthetic probe')
@@ -216,4 +216,4 @@ $rejected=$false
 try{$null=Assert-ReleasePackagingPermit $FixtureRoot $permit.path ('0'*32) $snapshot.sha256}catch{$rejected=$true}
 if(!$rejected){throw 'Package using another snapshot was accepted.'}
 $null=Assert-ReleasePackagingPermit $FixtureRoot $permit.path $snapshot.id $snapshot.sha256
-'PASS parallel release guards: 38 executed synthetic binaries, four exact shards, latency isolation, real CTest aggregation, fingerprint/log/snapshot checks and packaging failure gates; no product acceptance executed'
+'PASS parallel release guards: 39 executed synthetic binaries, four exact shards, latency isolation, real CTest aggregation, fingerprint/log/snapshot checks and packaging failure gates; no product acceptance executed'

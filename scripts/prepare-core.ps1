@@ -70,6 +70,8 @@ $lib = Join-Path $output 'src/lib.rs'
 $content = Get-Content $lib -Raw
 if (!$content.Contains('pub mod learn_store;')) { throw 'Upstream module contract changed.' }
 $content = $content.Replace('pub mod learn_store;', "#[cfg(not(windows))]`npub mod learn_store;`n#[cfg(windows)]`n#[path = `"learn_store_windows.rs`"]`npub mod learn_store;")
+Copy-Item (Join-Path $root 'platform/lexicon_windows.rs') (Join-Path $output 'src/lexicon_windows.rs') -Force
+$content += "`ninclude!(`"lexicon_windows.rs`");`n"
 Set-Content $lib $content -Encoding utf8NoBOM
 & "$PSScriptRoot/prepare-lm.ps1" -CorePath $output
 & "$PSScriptRoot/prepare-candidates.ps1" -CorePath $output
