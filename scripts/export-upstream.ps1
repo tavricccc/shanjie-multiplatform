@@ -13,6 +13,7 @@ $upstreamCoreBackports = @(
     'platform/upstream/lexicon-stream.patch'
     'platform/upstream/predict-index.patch'
     'platform/upstream/pack-layer.patch'
+    'platform/upstream/prefix-kv.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {
