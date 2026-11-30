@@ -147,7 +147,7 @@ FULL 的 x64 清冊可用 `ctest --preset windows-x64 -L full --show-only` 查�
 
 #### G05：CLI／rowstats 特殊測試
 
-`full.core.rowstats` 保留既有手動入口，分類為 `special;rowstats`；名稱的 `full` 前綴不代表屬於 FULL。用途是固定上游 raw 與 prepared Windows overlay 的 CLI 差分：兩側各 25 個 golden＋7 個 Judge2 斷言，chat／formal × 三資料集 × 兩種詞包配置共 12 組 byte 比對，以及輸出副本的一 byte 負向控制。英文按鍵、TSF、其他 OS／CPU 不由此案例證明。
+`full.core.rowstats` 保留既有手動入口，分類為 `special;rowstats`；名稱的 `full` 前綴不代表屬於 FULL。用途是固定上游 raw 與 prepared Windows overlay 的 CLI 差分：兩側各 26 個 golden＋7 個 Judge2 斷言，chat／formal × 三資料集 × 兩種詞包配置共 12 組 byte 比對，以及輸出副本的一 byte 負向控制。英文按鍵、TSF、其他 OS／CPU 不由此案例證明。
 
 上游核心、CLI、rowstats、模型／詞包或相關 overlay 改動時，先評估並明確指定才執行。CI、FAST、AFFECTED（含未知影響擴 FULL）、FULL、Beta、正式 RELEASE 與 release workflow 手動 verify 均不自動選入；預設 CTest presets 也排除 `special`。Release 收據依 full／release labels 核對，不要求這個特殊案例，其他必要清冊及快照防護不變。
 
