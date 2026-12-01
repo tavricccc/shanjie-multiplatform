@@ -1,0 +1,2263 @@
+diff --git a/platform/upstream/slowkey.patch b/platform/upstream/slowkey.patch
+new file mode 100644
+--- /dev/null
++++ b/platform/upstream/slowkey.patch
+@@ -0,0 +1,2211 @@
++diff --git a/core/Cargo.toml b/core/Cargo.toml
++index 3187e58..da4426f 100644
++--- a/core/Cargo.toml
+++++ b/core/Cargo.toml
++@@ -8,3 +8,6 @@ crate-type = ["rlib", "staticlib"]
++ 
++ [target."cfg(windows)".dependencies]
++ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_IO", "Win32_Security"] }
+++
+++[features]
+++pred-probe = []
++diff --git a/core/src/digits.rs b/core/src/digits.rs
++index 28c55e7..685ce57 100644
++--- a/core/src/digits.rs
+++++ b/core/src/digits.rs
++@@ -1,13 +1,16 @@
++ //! Digits in the Zhuyin composition (docs/spec/english-mixed.md §7.2, §7.8, §7.3): the count table `digits.tsv`, the legal tails of a
++ //! buffer of keys, and the scoring that picks, for every key, how many of the buffered keys are digits and how many are the
++ //! unfinished syllable behind them. A port of reference/proto/digits_score.py (`Table`, `Legal`, `Scorer.decide`); Python is the
++-//! baseline and `cli/tests/golden.rs` compares the scores bit for bit. Every sum is a plain left-to-right float sum in candidate order.
+++//! baseline and `core/tests/engine_digits.rs` compares the scores bit for bit. Every sum is a plain left-to-right float sum in candidate order,
+++//! except `lp_z` of one unfinished unit, which follows `Scorer::split_total` and the matching Python baseline.
++ 
++ use crate::engine::Layout;
++ use crate::learn::is_han;
++-use crate::lm::{Lm, Scoring};
++-use crate::predict::{compat_words, units_of, Index, Unit};
+++use crate::lm::{Lm, PlainCtx, Profile, Scoring};
+++use crate::predict::{compat_words, units_of, DigitWords, Index, PSums, Unit};
++ use std::collections::HashSet;
+++#[cfg(feature = "pred-probe")]
+++use std::time::Instant;
++ 
++ /// The alphabet A: the keys that are digits and also Zhuyin keys or tone keys of the standard layout.
++ pub const ALPHABET: &str = "0123456789./-";
++@@ -168,6 +171,19 @@ impl DigitTable {
++         }
++     }
++ 
+++    /// N(v,D->.) of the `Q` row of `v`.
+++    fn q_count(&self, v: &str) -> Option<u64> {
+++        self.find(&self.q, |r| r.0, v).map(|r| r.1)
+++    }
+++
+++    /// The `P` run of `v`: where it starts in `p_inner` and the rows.
+++    fn p_run_at(&self, v: &str) -> (usize, &[(Span, u64)]) {
+++        match self.find(&self.p_outer, |r| r.0, v) {
+++            Some(&(_, start, len)) => (start as usize, &self.p_inner[start as usize..(start + len) as usize]),
+++            None => (0, &[]),
+++        }
+++    }
+++
++     fn p_count(&self, v: &str, w: &str) -> Option<u64> {
++         self.find(self.p_run(v), |r| r.0, w).map(|r| r.1)
++     }
++@@ -227,6 +243,46 @@ impl DigitTable {
++     }
++ }
++ 
+++/// A row of the count table whose word the lexicon has no entry of.
+++const NO_WORD: u32 = u32::MAX;
+++
+++/// What the digit-context `lp_z` reads of the count table over the index, built once per index and table (`DigitCache`): for the `W` rows, per
+++/// prefix, Σ N(D->w) over the words compatible with the prefix (an integer, so its order does not matter); and the `wix` of each `W` and `P`
+++/// row's word (contract slowkey-1 §1.2).
+++pub struct DigitSums {
+++    /// By prefix number (`Index::pid`).
+++    sum_nd: Box<[u64]>,
+++    w_wix: Box<[u32]>,
+++    p_wix: Box<[u32]>,
+++}
+++
+++impl DigitSums {
+++    pub fn build(table: &DigitTable, idx: &Index, words: &DigitWords) -> DigitSums {
+++        let wix = |sp: Span| words.wix(table.s(sp)).unwrap_or(NO_WORD);
+++        let w_wix: Box<[u32]> = table.w.iter().map(|r| wix(r.0)).collect();
+++        let p_wix: Box<[u32]> = table.p_inner.iter().map(|r| wix(r.0)).collect();
+++        let mut sum_nd = vec![0u64; idx.n_pids()];
+++        let mut pids = Vec::new();
+++        for (r, &x) in table.w.iter().zip(&w_wix) {
+++            if x == NO_WORD {
+++                continue;
+++            }
+++            pids.clear();
+++            idx.word_pids(x, &mut pids);
+++            for &pid in &pids {
+++                sum_nd[pid as usize] += r.1;
+++            }
+++        }
+++        DigitSums { sum_nd: sum_nd.into(), w_wix, p_wix }
+++    }
+++
+++    /// The resident bytes, by item (the memory test of contract slowkey-1 §3.5).
+++    #[doc(hidden)]
+++    pub fn bytes(&self) -> Vec<(&'static str, usize)> {
+++        vec![("digits: Σ N(D->w) by prefix", self.sum_nd.len() * 8), ("digits: wix of the W rows", self.w_wix.len() * 4), ("digits: wix of the P rows", self.p_wix.len() * 4)]
+++    }
+++}
+++
++ fn symbol_of_key(k: char) -> Option<char> {
++     Layout::Standard.symbol_of(k).map(|(_, s)| s)
++ }
++@@ -364,12 +420,44 @@ pub struct Decision {
++     pub pick: Option<usize>,
++ }
++ 
+++#[cfg(feature = "pred-probe")]
+++#[derive(Clone, Debug, Default)]
+++pub struct SplitProbe {
+++    pub m: usize,
+++    /// Symbols in the tail, the closing tone key or Space not counted.
+++    pub tail_syms: usize,
+++    /// The tail ends in a tone key or Space.
+++    pub closed: bool,
+++    pub lpd_ns: u64,
+++    /// `lp_z` ran (a tail with units); false for the all-digit split.
+++    pub lpz_run: bool,
+++    pub lpz_ns: u64,
+++    /// `lp_z` took the digits-in-front branch (`unigram_back` + `p_w_given_vd`); false: the plain branch (`prob_back`).
+++    pub digit_branch: bool,
+++    /// Entries in the first unit's `by_prefix` bucket (what `compat_words` scans).
+++    pub bucket: usize,
+++    /// Words scored one by one: for a tail that is one unfinished unit the seen words that are compatible (digit context: the rows of the context's `P` run
+++    /// that are), always fewer than `bucket`; any other tail the words `compat_words` returned.
+++    pub compat: usize,
+++    /// `lp_z` of a tail that is one unfinished unit: finding the words the context has seen and reading the prefix tables (`Scorer::split_find`);
+++    /// any other tail: the `compat_words` call.
+++    pub scan_ns: u64,
+++    /// `lp_z` of a tail that is one unfinished unit: scoring the seen words and adding (`Scorer::split_total`); any other tail: the loop over the
+++    /// compatible words.
+++    pub score_ns: u64,
+++    /// The tail as symbols (a closing Space as `_`).
+++    pub tail: String,
+++}
+++
+++
++ /// The scorer over a table, a model, the prediction index and the legal tails.
++ pub struct Scorer<'a> {
++     pub table: &'a DigitTable,
++     pub lm: &'a Lm,
++     pub idx: &'a Index,
++     pub legal: &'a Legal,
+++    /// What the digit-context `lp_z` reads of `table` over `idx`.
+++    pub sums: &'a DigitSums,
++     /// The profile's scoring: its Kneser-Ney beta is the one `lp_z` blends with (`Lm::unigram_back`).
++     pub cfg: Scoring,
++ }
++@@ -401,7 +489,59 @@ pub fn lp_z_words<'i>(lm: &Lm, idx: &'i Index, cfg: Scoring, c: &str, units: &[U
++     (if tot > 0.0 { tot.log10() } else { f64::NEG_INFINITY }, best.map(|(w, _)| w))
++ }
++ 
+++/// What `Scorer::split_find` found for one `lp_z`.
+++#[cfg_attr(not(feature = "pred-probe"), allow(dead_code))]
+++enum Found<'a> {
+++    Digit { sums: PSums<'a>, sum_nd: u64, sum_nv: u64, q: Option<u64>, seen: usize },
+++    Plain { sums: PSums<'a>, ctx: PlainCtx<'a>, seen: Vec<(u32, u32, f64)> },
+++}
+++
+++impl Found<'_> {
+++    /// The words of the context that were found compatible (what is scored one by one).
+++    #[cfg(feature = "pred-probe")]
+++    fn scored(&self) -> usize {
+++        match self {
+++            Found::Digit { seen, .. } => *seen,
+++            Found::Plain { seen, .. } => seen.len(),
+++        }
+++    }
+++}
+++
++ impl Scorer<'_> {
+++    /// `lp_z` with its time written into `rec` (feature `pred-probe`). It takes the path of `lp_z` and gives its value bit for bit. A tail that is one
+++    /// unfinished unit (`lp_z_split`): `scan_ns` finds the words the context has seen and reads the prefix tables, `score_ns` scores the seen words and
+++    /// adds, `compat` is the number of seen words scored (not the words of the bucket, which `bucket` counts). Any other tail sums the whole bucket:
+++    /// `scan_ns` is `compat_words`, `score_ns` the loop over its words, `compat` their number.
+++    #[cfg(feature = "pred-probe")]
+++    fn lp_z_probe(&self, c: &str, digit_ctx: bool, units: &[Unit], rec: &mut SplitProbe) -> f64 {
+++        rec.digit_branch = digit_ctx;
+++        rec.bucket = self.idx.probe_first_bucket_len(units);
+++        if let Some(p) = self.split_unit(units) {
+++            let t0 = Instant::now();
+++            let found = self.split_find(c, digit_ctx, p);
+++            rec.scan_ns = t0.elapsed().as_nanos() as u64;
+++            rec.compat = found.as_ref().map_or(0, Found::scored);
+++            let t1 = Instant::now();
+++            let z = self.split_total(found);
+++            rec.score_ns = t1.elapsed().as_nanos() as u64;
+++            return z;
+++        }
+++        let ctx = self.lm.context_of(c);
+++        let t0 = Instant::now();
+++        let words = compat_words(self.idx, units);
+++        rec.scan_ns = t0.elapsed().as_nanos() as u64;
+++        rec.compat = words.len();
+++        let t1 = Instant::now();
+++        let mut tot = 0.0;
+++        for (w, lp, wid) in words {
+++            let pb = self.lm.unigram_back(self.cfg, wid, lp);
+++            tot += if digit_ctx { self.table.p_w_given_vd(w, c, pb) } else { self.lm.prob_back(ctx, wid, pb) };
+++        }
+++        rec.score_ns = t1.elapsed().as_nanos() as u64;
+++        if tot > 0.0 { tot.log10() } else { f64::NEG_INFINITY }
+++    }
+++
+++
++     /// lpD (docs/spec/english-mixed.md §7.3): 0 with no digit key; else log P(D | C) + log P_len(d | ended) + the log P_ch of the first d keys, in key order.
++     pub(crate) fn lp_d(&self, c: &str, dkeys: &[char], ended: bool) -> f64 {
++         if dkeys.is_empty() {
++@@ -413,19 +553,104 @@ impl Scorer<'_> {
++ 
++     /// lpZ: log of the sum, over the words compatible with the tail (candidate order), of P(w | C') with C' the word context `c` (no digit
++     /// before: the model's probability, not `word_by_id`'s blend) or the digit context (c, D).
+++    ///
+++    /// A tail that is one unfinished unit goes through `lp_z_split` (the words the context has seen, plus a per-prefix total); the value is the sum of
+++    /// `lp_z_whole` up to the order of the float additions. Any other tail sums its words one by one (`lp_z_whole`).
++     pub(crate) fn lp_z(&self, c: &str, digit_ctx: bool, units: &[Unit]) -> f64 {
+++        match self.split_unit(units) {
+++            Some(p) => self.split_total(self.split_find(c, digit_ctx, p)),
+++            None => self.lp_z_whole(c, digit_ctx, units),
+++        }
+++    }
+++
+++    /// `lp_z` summed over the words of the bucket one by one, in candidate order: what `lp_z` was before the split, kept for tails that are not one
+++    /// unfinished unit and as the reference the tests compare `lp_z` to.
+++    pub(crate) fn lp_z_whole(&self, c: &str, digit_ctx: bool, units: &[Unit]) -> f64 {
++         if !digit_ctx {
++             return lp_z_words(self.lm, self.idx, self.cfg, c, units).0;
++         }
++-        let ctx = self.lm.context_of(c);
++         let mut tot = 0.0;
++         for (w, lp, wid) in compat_words(self.idx, units) {
++-            let pb = self.lm.unigram_back(self.cfg, wid, lp);
++-            tot += if digit_ctx { self.table.p_w_given_vd(w, c, pb) } else { self.lm.prob_back(ctx, wid, pb) };
+++            tot += self.table.p_w_given_vd(w, c, self.lm.unigram_back(self.cfg, wid, lp));
++         }
++         if tot > 0.0 { tot.log10() } else { f64::NEG_INFINITY }
++     }
++ 
+++    /// The characters of the unit when `units` is one unfinished unit and the index has its tables.
+++    fn split_unit<'u>(&self, units: &'u [Unit]) -> Option<&'u [char]> {
+++        match units {
+++            [u] if !u.done && !u.chars.is_empty() && self.idx.lpz_fast() => Some(&u.chars),
+++            _ => None,
+++        }
+++    }
+++
+++    /// First half of `lp_z` for the unfinished unit `p` (docs/spec/english-mixed.md §7.3 "lpZ 的拆法"): the prefix's sums and the words of the
+++    /// context that are compatible with `p`. `None`: no word is compatible.
+++    ///
+++    /// Digit context: P(w) = (N(v,D->w) + g base(w)) / (q + g) with base(w) = (N(D->w) + g pb(w)) / (nd + g) (no `Q` row for `v`: P = base), so the
+++    /// sum needs Σ pb over the prefix's words (table), Σ N(D->w) over them (`DigitSums`) and Σ N(v,D->w) over the `P` run of `v` (the words found here).
+++    /// Plain context: the successors of the context with a count get (k - d) / tot + back pb, every other word back B(w) (`PlainCtx`), so the sum
+++    /// needs the successors found here and Σ B(w) over the prefix's words (table).
+++    fn split_find(&self, c: &str, digit_ctx: bool, p: &[char]) -> Option<Found<'_>> {
+++        let prof = (self.cfg.profile == Some(Profile::Formal)) as usize;
+++        let sums = self.idx.prefix_sums(p, prof)?;
+++        let pid = self.idx.pid(p)?;
+++        if digit_ctx {
+++            let sum_nd = self.sums.sum_nd[pid as usize];
+++            let q = self.table.q_count(c);
+++            let (mut sum_nv, mut seen) = (0u64, 0usize);
+++            if q.is_some() {
+++                let (start, run) = self.table.p_run_at(c);
+++                for (i, r) in run.iter().enumerate() {
+++                    let wix = self.sums.p_wix[start + i];
+++                    if wix != NO_WORD && self.idx.word_compat(wix, p) {
+++                        sum_nv += r.1;
+++                        seen += 1;
+++                    }
+++                }
+++            }
+++            return Some(Found::Digit { sums, sum_nd, sum_nv, q, seen });
+++        }
+++        let ctx = self.lm.plain_ctx(self.lm.context_of(c));
+++        let seen: Vec<(u32, u32, f64)> = ctx.seen().filter_map(|(wid, k)| self.idx.seen_lp(wid, p, pid).map(|lp| (wid, k, lp))).collect();
+++        Some(Found::Plain { sums, ctx, seen })
+++    }
+++
+++    /// Second half of `lp_z`: the value from what `split_find` found. The order of the additions (the Python baseline adds the same way):
+++    /// digit context: `sum_base` from Σ N(D->w) and Σ pb, then the `Q` row's formula; plain context: the seen words' terms in ascending model id,
+++    /// `all_b` (Σ B(w) over the prefix: Σ pb when the context has no class, else the words with no class, then `1 - mu` times the words with a class,
+++    /// then `mu` times the classes' Σ Pc emit in ascending class), then `seen + back * all_b`.
+++    fn split_total(&self, found: Option<Found<'_>>) -> f64 {
+++        let tot = match found {
+++            None => 0.0,
+++            Some(Found::Digit { sums, sum_nd, sum_nv, q, .. }) => {
+++                let nd = self.table.nd as f64;
+++                let sum_base = (sum_nd as f64 + GAMMA * sums.all) / (nd + GAMMA);
+++                match q {
+++                    None => sum_base,
+++                    Some(q) => (sum_nv as f64 + GAMMA * sum_base) / (q as f64 + GAMMA),
+++                }
+++            }
+++            Some(Found::Plain { sums, ctx, seen }) => {
+++                let mut tot_seen = 0.0;
+++                for (wid, k, lp) in seen {
+++                    let pb = self.lm.unigram_back(self.cfg, Some(wid), lp);
+++                    tot_seen += ctx.kept(k) + ctx.back * (pb - ctx.base(Some(wid), pb));
+++                }
+++                let all_b = if ctx.cv.is_some() {
+++                    let (m1, mu) = ctx.mix();
+++                    let mut part = 0.0;
+++                    sums.classes(|cw, e| part += ctx.pc(cw).unwrap_or(0.0) * e);
+++                    sums.nocls + m1 * sums.cls + mu * part
+++                } else {
+++                    sums.all
+++                };
+++                tot_seen + ctx.back * all_b
+++            }
+++        };
+++        if tot > 0.0 { tot.log10() } else { f64::NEG_INFINITY }
+++    }
+++
++     /// The splits of `buf` (the keys in the buffer, the key just pressed included when it is an alphabet key) and the pick.
++     /// `extra`: `None`, `Some(' ')`, or a non-alphabet symbol key (it always belongs to the tail). `emitted`: keys already flushed (digits).
++     /// `prev_d`: digits displayed before this key (`None` at a run's first key). `closing`: the key just pressed is a tone key or Space,
++@@ -829,3 +1054,236 @@ mod flat_tests {
++         assert!(DigitTable::parse(&format!("T\t1\nN\t1\nC\ta\t{}\nC\tb\t1\n", u64::MAX)).is_none(), "sum_c overflow is a None, not a panic");
++     }
++ }
+++
+++/// Contract slowkey-1 §3: `lp_z` of a tail that is one unfinished unit (the words the context has seen plus the per-prefix totals) against
+++/// `lp_z_whole` (the sum over the bucket word by word), on the shipped lexicon, model and count table.
+++#[cfg(test)]
+++mod lpz_tests {
+++    use super::*;
+++    use crate::engine::{capping_overlay, load_lexicon_packs, read_packs_detailed, PACK_OOV};
+++    use crate::lm::{CappedLexicon, Demote};
+++    use std::path::{Path, PathBuf};
+++    use std::sync::OnceLock;
+++
+++    fn root() -> PathBuf {
+++        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+++    }
+++
+++    pub(super) struct Env {
+++        pub lm: Lm,
+++        pub table: DigitTable,
+++        /// Contexts: every 7th row of `Q`, the 64 words with most `P` rows, common words, and a word the model does not have.
+++        pub ctxs: Vec<String>,
+++    }
+++
+++    pub(super) fn env() -> &'static Env {
+++        static E: OnceLock<Env> = OnceLock::new();
+++        E.get_or_init(|| {
+++            let lm = Lm::load(&root().join("data/lm/bigram.sjlm")).unwrap();
+++            let table = DigitTable::parse(&std::fs::read_to_string(root().join("data/lexicon/digits.tsv")).unwrap()).unwrap();
+++            let mut ctxs: Vec<String> = table.q.iter().step_by(7).map(|r| table.s(r.0).to_string()).collect();
+++            let mut by_rows: Vec<(&(Span, u32, u32), String)> = table.p_outer.iter().map(|r| (r, table.s(r.0).to_string())).collect();
+++            by_rows.sort_by(|a, b| b.0 .2.cmp(&a.0 .2).then(a.1.cmp(&b.1)));
+++            ctxs.extend(by_rows.into_iter().take(64).map(|x| x.1));
+++            // 8 contexts of each kind of the plain branch the model has (a row without a class is rare).
+++            ctxs.extend(lm.test_contexts_by_kind(8).into_iter().flatten());
+++            ctxs.extend(["<s>", "的", "我", "你", "是", "了", "在", "有", "不", "下午", "價格", "比賽用嗎", "\u{1}no-such-word"].map(String::from));
+++            ctxs.sort();
+++            ctxs.dedup();
+++            Env { lm, table, ctxs }
+++        })
+++    }
+++
+++    pub(super) fn capped(mask: u32) -> CappedLexicon {
+++        let e = env();
+++        let (dir, packs) = (root().join("data/lexicon"), root().join("data/packs"));
+++        let (lex, pack_text) = load_lexicon_packs(&dir, (mask != 0).then_some((packs.as_path(), mask))).unwrap();
+++        let overlay = capping_overlay(&dir, &pack_text).unwrap();
+++        let demote = Demote::parse(&std::fs::read_to_string(dir.join("demote.tsv")).unwrap()).unwrap();
+++        let oov = read_packs_detailed(&packs, mask & PACK_OOV).unwrap();
+++        CappedLexicon::with_packs(lex, &overlay, &oov, &e.lm, Some(&demote)).unwrap()
+++    }
+++
+++    /// The scorer over `capped` for `profile`, handed to `f` with the index.
+++    pub(super) fn with_scorer<R>(capped: &CappedLexicon, profile: Profile, f: impl FnOnce(&Scorer, &Index) -> R) -> R {
+++        let e = env();
+++        let idx = capped.predict_index(&e.lm);
+++        let (legal, words) = (capped.legal(&e.lm), idx.digit_words_shared(&e.table.all_words()));
+++        let sums = DigitSums::build(&e.table, idx, &words);
+++        f(&Scorer { table: &e.table, lm: &e.lm, idx, legal: &legal, sums: &sums, cfg: e.lm.scoring(profile) }, idx)
+++    }
+++
+++    pub(super) fn unit(p: &[char]) -> [Unit; 1] {
+++        [Unit { chars: p.to_vec(), done: false, tone: None }]
+++    }
+++
+++    struct Rng(u64);
+++    impl Rng {
+++        fn next(&mut self, n: usize) -> usize {
+++            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+++            (self.0 >> 33) as usize % n
+++        }
+++    }
+++
+++    #[derive(Default)]
+++    struct Stats {
+++        pairs: usize,
+++        max_diff: f64,
+++        neg_inf: usize,
+++        /// Contexts by kind, plain branch: no row, a row without a class, a row with a class; digit branch: no `Q` row, `Q` row without `P` rows, with.
+++        kinds: [usize; 6],
+++    }
+++
+++    fn check(sc: &Scorer, c: &str, digit: bool, p: &[char], st: &mut Stats) {
+++        let u = unit(p);
+++        let (a, b) = (sc.lp_z(c, digit, &u), sc.lp_z_whole(c, digit, &u));
+++        st.pairs += 1;
+++        if a == f64::NEG_INFINITY || b == f64::NEG_INFINITY {
+++            assert_eq!(a.to_bits(), b.to_bits(), "{c:?} {p:?} digit {digit}: {a} vs {b}");
+++            st.neg_inf += 1;
+++            return;
+++        }
+++        let d = (a - b).abs();
+++        assert!(d <= 1e-9, "{c:?} {p:?} digit {digit}: {a} vs {b}, differ by {d}");
+++        st.max_diff = st.max_diff.max(d);
+++        let k = if digit {
+++            let (q, run) = (sc.table.q_count(c), sc.table.p_run_at(c).1.len());
+++            3 + match (q, run) {
+++                (None, _) => 0,
+++                (Some(_), 0) => 1,
+++                _ => 2,
+++            }
+++        } else {
+++            let pc = sc.lm.plain_ctx(sc.lm.context_of(c));
+++            if pc.tot == 0.0 { 0 } else if pc.cv.is_none() { 1 } else { 2 }
+++        };
+++        st.kinds[k] += 1;
+++    }
+++
+++    /// The 1-character prefixes (all), the slow ones, and every 5th prefix of two and three characters.
+++    fn panel(idx: &Index) -> Vec<Vec<char>> {
+++        let all = idx.prefixes();
+++        let mut out: Vec<Vec<char>> = all.iter().filter(|p| p.len() == 1).cloned().collect();
+++        out.extend(all.iter().filter(|p| p.len() > 1).step_by(5).cloned());
+++        out
+++    }
+++
+++    fn run(mask: u32, profile: Profile) -> Stats {
+++        let (e, cap) = (env(), capped(mask));
+++        with_scorer(&cap, profile, |sc, idx| {
+++            let (panel, all) = (panel(idx), idx.prefixes());
+++            let mut st = Stats::default();
+++            for digit in [false, true] {
+++                // The slow prefixes against every 4th context of the pool (a whole-bucket sum of one of them takes milliseconds).
+++                for c in e.ctxs.iter().step_by(4) {
+++                    for p in ["ㄧ", "ㄅ", "ㄉ"] {
+++                        check(sc, c, digit, &p.chars().collect::<Vec<_>>(), &mut st);
+++                    }
+++                }
+++                // Every panel prefix against a few contexts, among them one of each kind.
+++                for p in &panel {
+++                    for c in ["<s>", "的", "下午", "\u{1}no-such-word", &e.ctxs[e.ctxs.len() / 2]] {
+++                        check(sc, c, digit, p, &mut st);
+++                    }
+++                }
+++                // 2,000 random (context, prefix) pairs, fixed seed.
+++                let mut rng = Rng(0x5eed_0001 + digit as u64);
+++                for _ in 0..2000 {
+++                    check(sc, &e.ctxs[rng.next(e.ctxs.len())], digit, &all[rng.next(all.len())], &mut st);
+++                }
+++            }
+++            println!("lp_z split vs whole: mask {mask} {profile:?}: {} pairs, max |diff| {:.3e}, -inf {}, context kinds (plain none/no class/class, digits no Q/Q no P/Q with P) {:?}", st.pairs, st.max_diff, st.neg_inf, st.kinds);
+++            st
+++        })
+++    }
+++
+++    #[test]
+++    fn lp_z_split_equals_the_whole_bucket_sum() {
+++        // 0: no layer; 29: the four default packs (the shipping layer); 31: every pack (the layer that replaces the most core readings).
+++        for (mask, profile) in [(0, Profile::Chat), (0, Profile::Formal), (29, Profile::Chat), (29, Profile::Formal), (31, Profile::Chat)] {
+++            let st = run(mask, profile);
+++            assert!(st.kinds.iter().all(|&n| n > 0), "every kind of context is covered: {:?}", st.kinds);
+++        }
+++    }
+++
+++    /// A prefix with no word (the bucket is not there): minus infinity from both, and the tables say there is nothing.
+++    #[test]
+++    fn a_prefix_without_words_is_minus_infinity() {
+++        let cap = capped(29);
+++        with_scorer(&cap, Profile::Chat, |sc, idx| {
+++            let p: Vec<char> = "ㄦㄦㄦ".chars().collect();
+++            assert!(idx.prefix_sums(&p, 0).is_none());
+++            for digit in [false, true] {
+++                assert_eq!(sc.lp_z("下午", digit, &unit(&p)), f64::NEG_INFINITY);
+++                assert_eq!(sc.lp_z_whole("下午", digit, &unit(&p)), f64::NEG_INFINITY);
+++            }
+++        });
+++    }
+++
+++    /// Contract slowkey-1 §3 item 2: with `pred-probe` on, `lp_z_probe` is `lp_z` bit for bit on the same path, and `compat` counts the seen words.
+++    #[cfg(feature = "pred-probe")]
+++    #[test]
+++    fn the_probe_takes_the_path_of_lp_z_and_gives_its_bits() {
+++        let (e, cap) = (env(), capped(29));
+++        for profile in [Profile::Chat, Profile::Formal] {
+++            with_scorer(&cap, profile, |sc, idx| {
+++                for p in ["ㄧ", "ㄅ", "ㄉ", "ㄅㄧ", "ㄉㄧ"] {
+++                    let u = unit(&p.chars().collect::<Vec<_>>());
+++                    for c in ["<s>", "的", "下午", "價格", "\u{1}no-such-word"].into_iter().chain(e.ctxs.iter().step_by(40).map(String::as_str)) {
+++                        for digit in [false, true] {
+++                            let mut rec = SplitProbe::default();
+++                            let z = sc.lp_z_probe(c, digit, &u, &mut rec);
+++                            assert_eq!(z.to_bits(), sc.lp_z(c, digit, &u).to_bits(), "{c:?} {p} digit {digit}");
+++                            assert_eq!(rec.bucket, idx.probe_first_bucket_len(&u));
+++                            assert!(rec.compat < rec.bucket, "{c:?} {p} digit {digit}: {} seen words scored of a bucket of {}", rec.compat, rec.bucket);
+++                            assert_eq!(rec.digit_branch, digit);
+++                        }
+++                    }
+++                }
+++                // A tail that is not one unfinished unit sums the whole bucket: the same bits, `compat` the words of the bucket.
+++                let u = units_of("ㄋㄧㄢˊㄉ");
+++                for digit in [false, true] {
+++                    let mut rec = SplitProbe::default();
+++                    let z = sc.lp_z_probe("下午", digit, &u, &mut rec);
+++                    assert_eq!(z.to_bits(), sc.lp_z("下午", digit, &u).to_bits());
+++                    assert_eq!(rec.compat, compat_words(idx, &u).len());
+++                }
+++            });
+++        }
+++    }
+++
+++    /// Contract slowkey-1 §3 item 5: every resident structure this slice adds, itemised and summed, at most 8 MiB.
+++    #[test]
+++    fn what_the_tables_keep_resident_is_under_8_mib() {
+++        const LIMIT: usize = 8 << 20;
+++        let e = env();
+++        let (mut core_total, mut digits_core) = (0, 0);
+++        let mut layers = Vec::new();
+++        for mask in [0u32, 29, 1, 4, 8, 16] {
+++            let cap = capped(mask);
+++            let idx = cap.predict_index(&e.lm);
+++            let (core, layer) = idx.lpz_bytes();
+++            let words = idx.digit_words_shared(&e.table.all_words());
+++            let digits = DigitSums::build(&e.table, idx, &words).bytes();
+++            let (c, l, d): (usize, usize, usize) = (core.iter().map(|x| x.1).sum(), layer.iter().map(|x| x.1).sum(), digits.iter().map(|x| x.1).sum());
+++            if mask == 0 {
+++                (core_total, digits_core) = (c, d);
+++                for (n, b) in core.iter().chain(&digits) {
+++                    println!("lpz memory: {n}: {b} bytes");
+++                }
+++            } else {
+++                assert_eq!(c, core_total, "the core part is shared by every index over the same core");
+++                for (n, b) in layer.iter().chain(&digits) {
+++                    println!("lpz memory: mask {mask}: {n}: {b} bytes");
+++                }
+++                layers.push((mask, l, d));
+++            }
+++        }
+++        let (_, l29, d29) = layers[0];
+++        let shipping = core_total + l29 + d29;
+++        // An engine holds the core part once, one layer and one count-table part; the sum over the four packs' layers alone is the most any reading adds up to.
+++        let four: usize = core_total + layers[1..].iter().map(|x| x.1).sum::<usize>() + layers[1..].iter().map(|x| x.2).max().unwrap_or(0);
+++        println!("lpz memory: core {core_total} + layer(29) {l29} + digits {d29} = {shipping} bytes ({:.2} MiB); core + the four packs' layers {four} bytes ({:.2} MiB); digits without a layer {digits_core}", shipping as f64 / 1048576.0, four as f64 / 1048576.0);
+++        assert!(shipping <= LIMIT && four <= LIMIT, "the tables are over 8 MiB");
+++    }
+++}
++diff --git a/core/src/lm.rs b/core/src/lm.rs
++index 6cc70ca..511a354 100644
++--- a/core/src/lm.rs
+++++ b/core/src/lm.rs
++@@ -231,6 +231,54 @@ pub struct Ctx {
++     idx: Option<usize>,
++ }
++ 
+++/// `Lm::plain_ctx`: a context row of the model, split the way `prob_c_kn` reads it with no Kneser-Ney term (`prob_back`):
+++/// P(w) = (k - d) / tot + back * pb for a successor with count k != 0, else back * B(w), B(w) = `base`.
+++pub(crate) struct PlainCtx<'a> {
+++    lm: &'a Lm,
+++    idx: Option<usize>,
+++    /// The context's back-off weight (1 for a context without a row).
+++    pub back: f64,
+++    /// The row's total count (0 for a context without a row).
+++    pub tot: f64,
+++    /// The class of the context word when the model has classes and the word has one.
+++    pub cv: Option<usize>,
+++}
+++
+++impl PlainCtx<'_> {
+++    /// The successors with a non-zero count, `(model id, count)`, ascending by id.
+++    pub fn seen(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+++        let lm = self.lm;
+++        let (lo, hi) = self.idx.map_or((0, 0), |i| (lm.off[i] as usize, lm.off[i + 1] as usize));
+++        (lo..hi).map(|j| (lm.nxt[j], lm.cnt[j])).filter(|&(_, k)| k != 0)
+++    }
+++
+++    /// The kept-bigram part (k - d) / tot of a successor with count `k`.
+++    pub fn kept(&self, k: u32) -> f64 {
+++        (k as f64 - self.lm.d) / self.tot
+++    }
+++
+++    /// B(w): the back-off distribution for the word `w` with single-word term `pb` and no class mixing when either word has no class.
+++    pub fn base(&self, w: Option<u32>, pb: f64) -> f64 {
+++        if let (Some(c), Some(cv), Some(w)) = (&self.lm.classes, self.cv, w) {
+++            let cw = c.cls[w as usize];
+++            if cw != NO_CLASS {
+++                return (1.0 - c.mu) * pb + c.mu * c.pc[cv * c.k3 + cw as usize] * c.emit[w as usize];
+++            }
+++        }
+++        pb
+++    }
+++
+++    /// `(1 - mu, mu)` of the class mixing.
+++    pub fn mix(&self) -> (f64, f64) {
+++        self.lm.classes.as_ref().map_or((1.0, 0.0), |c| (1.0 - c.mu, c.mu))
+++    }
+++
+++    /// Pc[cv][cw] of the context's class against the class `cw`, `None` when the context has no class.
+++    pub fn pc(&self, cw: usize) -> Option<f64> {
+++        { let c = self.lm.classes.as_ref()?; Some(c.pc[self.cv? * c.k3 + cw]) }
+++    }
+++}
+++
++ struct Rd<'a>(&'a [u8]);
++ 
++ impl<'a> Rd<'a> {
++@@ -638,13 +686,49 @@ impl Lm {
++     /// (docs/spec/english-mixed.md §7.2, §7.8: the digit scores sum probabilities over many words, in an order Python fixes).
++     /// `cfg` picks the Kneser-Ney beta (`kn_beta`: formal `FORMAL_KN_BETA`; chat and a bare lambda the side file's), as in decoding.
++     pub fn unigram_back(&self, cfg: impl Into<Scoring>, w: Option<u32>, lp: f64) -> f64 {
++-        let pb = pow10(lp);
++-        match (&self.kn, self.kn_beta_of(cfg.into()), w) {
+++        self.kn_blend(self.kn_beta_of(cfg.into()), w, pow10(lp))
+++    }
+++
+++    /// The Kneser-Ney substitution of `unigram_back` and `prob_c_kn` at `beta`, for the single-word term `pb` (`None`: skipped).
+++    fn kn_blend(&self, beta: Option<f64>, w: Option<u32>, pb: f64) -> f64 {
+++        match (&self.kn, beta, w) {
++             (Some(kn), Some(beta), Some(w)) if w >= 2 => beta * kn.np1(w as usize) as f64 / kn.total as f64 + (1.0 - beta) * pb,
++             _ => pb,
++         }
++     }
++ 
+++    /// `unigram_back` for the two betas a profile can take, `[chat or no profile, formal]`, with one `pow` (each value is the bit pattern
+++    /// `unigram_back` gives for that scoring). What the per-prefix tables of `lp_z` are summed from (contract slowkey-1 §1.2).
+++    pub(crate) fn unigram_back_both(&self, w: Option<u32>, lp: f64) -> [f64; 2] {
+++        let pb = pow10(lp);
+++        [Profile::Chat, Profile::Formal].map(|p| self.kn_blend(self.kn_beta_of(Scoring { lam: p.lambda(), profile: Some(p) }), w, pb))
+++    }
+++
+++    /// The class term of `prob_c_kn` for the word `w`: its class and `emit`, `None` without a class table, without a model id or without a class.
+++    pub(crate) fn class_emit(&self, w: Option<u32>) -> Option<(usize, f64)> {
+++        let (c, w) = (self.classes.as_ref()?, w? as usize);
+++        let cw = c.cls[w];
+++        (cw != NO_CLASS).then(|| (cw as usize, c.emit[w]))
+++    }
+++
+++    /// The number of word classes the class table has (0 without one): `class_emit` gives classes below it.
+++    pub(crate) fn class_slots(&self) -> usize {
+++        self.classes.as_ref().map_or(0, |c| c.k3)
+++    }
+++
+++    /// What `prob_back` reads of a context, for a caller that adds its value over a word set in pieces (contract slowkey-1 §1.1).
+++    pub(crate) fn plain_ctx(&self, ctx: Ctx) -> PlainCtx<'_> {
+++        let (back, tot) = match ctx.idx {
+++            None => (1.0, 0.0),
+++            Some(i) => (self.ctx_back[i], self.ctx_total[i]),
+++        };
+++        let cv = match (&self.classes, ctx.id) {
+++            (Some(c), Some(v)) => Some(c.cls[v as usize]).filter(|&cv| cv != NO_CLASS).map(|cv| cv as usize),
+++            _ => None,
+++        };
+++        PlainCtx { lm: self, idx: ctx.idx, back, tot, cv }
+++    }
+++
++     /// lm.py `prob`: P(w | context) for a `pb` that is already `unigram_back`'s value (the side file is not applied again, unlike `prob`).
++     pub fn prob_back(&self, ctx: Ctx, w: Option<u32>, pb: f64) -> f64 {
++         self.prob_c_kn(ctx, w, pb, None)
++@@ -743,6 +827,24 @@ impl Lm {
++     pub fn context_of(&self, v: &str) -> Ctx {
++         self.ctx_of(self.word_id(v))
++     }
+++
+++    /// Tests: up to `per` vocabulary words of each kind of context `prob_back` meets (ids from 2 up, so the same words every time): a word with
+++    /// no row and no class, a word with no row and a class, a row and no class, a row and a class.
+++    #[cfg(test)]
+++    pub(crate) fn test_contexts_by_kind(&self, per: usize) -> [Vec<String>; 4] {
+++        let mut out: [Vec<String>; 4] = Default::default();
+++        for id in 2..self.uni.len() {
+++            let pc = self.plain_ctx(self.ctx_of(Some(id as u32)));
+++            let k = usize::from(pc.tot != 0.0) * 2 + usize::from(pc.cv.is_some());
+++            if out[k].len() < per {
+++                out[k].push(String::from_utf8_lossy(self.vocab_word(id)).into_owned());
+++            }
+++            if out.iter().all(|v| v.len() == per) {
+++                break;
+++            }
+++        }
+++        out
+++    }
++ }
++ 
++ /// Python `10 ** lp` is libm `pow`. With a constant base LLVM rewrites `powf` to `exp10`, which rounds
++diff --git a/core/src/predict.rs b/core/src/predict.rs
++index 248f37d..a899c7c 100644
++--- a/core/src/predict.rs
+++++ b/core/src/predict.rs
++@@ -177,6 +177,9 @@ pub struct IndexCore {
++     toneless: HashSet<Vec<char>>,
++     /// `digit_words` of this part alone, per word set (`Index::digit_words_shared`'s key).
++     words: std::sync::Mutex<Vec<((usize, u64, u64), Arc<HashMap<String, DigitWord>>)>>,
+++    /// What the sums of `lp_z` over a prefix's words are read from (contract slowkey-1 §1.2).
+++    // Keep lookup headers outside the prediction fields used for every key.
+++    lpz: Box<LpzCore>,
++ }
++ 
++ impl IndexCore {
++@@ -216,7 +219,9 @@ impl IndexCore {
++         ents.sort_by(|a, b| b.lp.partial_cmp(&a.lp).unwrap_or(Ordering::Equal).then(a.wlen.cmp(&b.wlen)).then(a.rd.cmp(&b.rd)).then(a.wix.cmp(&b.wix)));
++         let by_prefix = buckets(&ents, |e| &syls[base.reading_syl_ids(rd_to_lex[e.rd as usize] as usize)[0] as usize].as_ref().expect("a listed reading has only zhuyin syllables").chars[..]);
++         let toneless: HashSet<Vec<char>> = syls.iter().flatten().map(|s| s.chars.clone()).collect();
++-        IndexCore { base, ents, syls, rd_to_lex, by_prefix, toneless, words: Default::default() }
+++        let mut core = IndexCore { base, ents, syls, rd_to_lex, by_prefix, toneless, words: Default::default(), lpz: Box::default() };
+++        core.lpz = Box::new(LpzCore::build(&core, lm));
+++        core
++     }
++ 
++     fn word(&self, e: &Ent) -> &str {
++@@ -245,6 +250,8 @@ struct IndexLayer {
++     dead_ents: Vec<u64>,
++     by_prefix: HashMap<Vec<char>, Vec<u32>>,
++     toneless: HashSet<Vec<char>>,
+++    /// The layer's part of the `lp_z` tables and by-word lookups.
+++    lpz: Box<LayerLpz>,
++ }
++ 
++ impl IndexLayer {
++@@ -284,7 +291,8 @@ impl IndexLayer {
++             dead_ents[i / 64] |= (dead[e.rd as usize / 64] >> (e.rd % 64) & 1) << (i % 64);
++         }
++         let toneless = syls.iter().flatten().map(|s| s.chars.clone()).collect();
++-        IndexLayer { ents, syls, rd_to_lex, ins, dead, dead_ents, by_prefix, toneless }
+++        let lpz = Box::new(LayerLpz::build(core, lex, &ents, &syls, &rd_to_lex, &dead_ents, lm));
+++        IndexLayer { ents, syls, rd_to_lex, ins, dead, dead_ents, by_prefix, toneless, lpz }
++     }
++ }
++ 
++@@ -460,6 +468,518 @@ impl Index {
++     }
++ }
++ 
+++// ---------- the per-prefix tables and by-word lookups of `lp_z` (contract slowkey-1) ----------
+++//
+++// For a tail that is one unfinished unit, the words `compat_words` returns are the distinct words of the bucket of the unit's characters `p`, each
+++// with the score of its first (highest-scored) entry in the bucket. A word's entries are sorted by score, so that is the best score of any live entry
+++// of the word whose first syllable starts with `p`. `lp_z` is a sum over those words; `Scorer::lp_z` reads it as the words the context has seen
+++// (found one by one from the model's row of the context, or the count table's rows) plus a total over the whole set that is read from the tables
+++// below (digits.rs `lp_z_split`). The tables hold, per prefix, the pieces of that total that do not depend on the context.
+++
+++/// `LpzCore::first_by_wix`, `pos_by_wid`: the word has no entry.
+++const NO_ENT: u32 = u32::MAX;
+++/// `LpzCore::leaf_by_wid`: the word has no entry in the core part / has more than one (the entry of the lookup is its best, the others are on the chain).
+++const LEAF_NONE: u16 = 0xFFFF;
+++const LEAF_MULTI: u16 = 0x8000;
+++
+++/// The sums over the words of one prefix, for the two profiles `[chat or none, formal]` (the Kneser-Ney beta `Lm::unigram_back` blends with differs).
+++/// The layer's part (`LayerLpz::delta`) is the same record as a difference: `n` and the sums are signed changes the layer makes to the core's.
+++#[derive(Default)]
+++struct PrefixTab {
+++    /// Compatible words.
+++    n: i64,
+++    /// Σ pb of all the words, added in bucket order.
+++    all: [f64; 2],
+++    /// The same over the words with no class / with a class, each in bucket order.
+++    nocls: [f64; 2],
+++    cls: [f64; 2],
+++    /// Σ emit(w) per class over the words with that class, in bucket order: the classes with a non-zero sum, ascending.
+++    ecw: Vec<u16>,
+++    ev: Vec<f64>,
+++}
+++
+++impl PrefixTab {
+++    /// One word joins (`plus`) or leaves the prefix: its `pb` for both profiles and its class term. `e` is the per-class `emit` sum the caller keeps.
+++    fn put(&mut self, plus: bool, pb: [f64; 2], class: Option<(usize, f64)>, e: &mut impl FnMut(usize, f64)) {
+++        let s = if plus { 1.0 } else { -1.0 };
+++        self.n += s as i64;
+++        for i in 0..2 {
+++            self.all[i] += s * pb[i];
+++            match class {
+++                Some(_) => self.cls[i] += s * pb[i],
+++                None => self.nocls[i] += s * pb[i],
+++            }
+++        }
+++        if let Some((cw, em)) = class {
+++            e(cw, s * em);
+++        }
+++    }
+++
+++    fn set_classes(&mut self, dense: impl Iterator<Item = (usize, f64)>) {
+++        for (cw, v) in dense.filter(|x| x.1 != 0.0) {
+++            self.ecw.push(cw as u16);
+++            self.ev.push(v);
+++        }
+++    }
+++
+++    fn bytes(&self) -> usize {
+++        std::mem::size_of::<PrefixTab>() + self.ecw.capacity() * 2 + self.ev.capacity() * 8
+++    }
+++}
+++
+++/// What the core part of the index keeps for `lp_z`: the prefix tables and the lookups of a word's entries by model id and by `wix`.
+++#[derive(Default)]
+++struct LpzCore {
+++    /// Prefix (the characters, as `by_prefix` keys them) -> its number.
+++    ids: HashMap<Vec<char>, u32>,
+++    /// The number of the prefix one character shorter (`NO_ENT` for one character), and the length.
+++    parent: Vec<u32>,
+++    depth: Vec<u16>,
+++    tabs: Vec<PrefixTab>,
+++    /// By model id (the successor ids of the model's rows are ascending, so a scan reads these in address order): the number of the full first
+++    /// syllable of the word's best entry (`LEAF_NONE`: no entry), `LEAF_MULTI` set when the word has more entries, and that entry's position.
+++    leaf_by_wid: Vec<u16>,
+++    pos_by_wid: Vec<u32>,
+++    /// By `wix`: the position of the word's best entry (`NO_ENT`: none); `chain` links the entries of a word with several, `(position, the next
+++    /// position)` sorted by position (the next entry has the same or a lower score).
+++    first_by_wix: Vec<u32>,
+++    chain: Vec<(u32, u32)>,
+++    /// False when the prefixes do not fit the lookups' numbers; `Scorer::lp_z` then sums the whole bucket.
+++    fast: bool,
+++}
+++
+++impl LpzCore {
+++    fn is_prefix(&self, p: u32, leaf: u32) -> bool {
+++        let (dp, mut dl) = (self.depth[p as usize], self.depth[leaf as usize]);
+++        if dl < dp {
+++            return false;
+++        }
+++        let mut x = leaf;
+++        while dl > dp {
+++            x = self.parent[x as usize];
+++            dl -= 1;
+++        }
+++        x == p
+++    }
+++
+++    fn next(&self, pos: u32) -> Option<u32> {
+++        self.chain.binary_search_by_key(&pos, |c| c.0).ok().map(|i| self.chain[i].1)
+++    }
+++
+++    fn build(core: &IndexCore, lm: &Lm) -> LpzCore {
+++        let ents = &core.ents;
+++        let mut keys: Vec<&Vec<char>> = core.by_prefix.keys().collect();
+++        keys.sort();
+++        if keys.len() >= 0x7FFF || ents.len() >= NO_ENT as usize || keys.iter().any(|k| k.len() > 255) {
+++            return LpzCore::default();
+++        }
+++        let np = keys.len();
+++        let ids: HashMap<Vec<char>, u32> = keys.iter().enumerate().map(|(i, k)| ((*k).clone(), i as u32)).collect();
+++        let parent: Vec<u32> = keys.iter().map(|k| if k.len() > 1 { ids.get(&k[..k.len() - 1]).copied().unwrap_or(NO_ENT) } else { NO_ENT }).collect();
+++        let depth: Vec<u16> = keys.iter().map(|k| k.len() as u16).collect();
+++        // The number of an entry's full first syllable (without tone): every prefix of it is a key of `by_prefix`.
+++        let syl_leaf: Vec<u32> = core.syls.iter().map(|y| y.as_ref().and_then(|y| ids.get(&y.chars)).copied().unwrap_or(NO_ENT)).collect();
+++        let leaf_of: Vec<u32> = ents.iter().map(|e| syl_leaf[core.syl_ids(e)[0] as usize]).collect();
+++        if leaf_of.contains(&NO_ENT) {
+++            return LpzCore::default();
+++        }
+++        // By word.
+++        let nw = ents.iter().map(|e| e.wix as usize + 1).max().unwrap_or(0);
+++        let (mut first_by_wix, mut last) = (vec![NO_ENT; nw], vec![NO_ENT; nw]);
+++        let mut chain: Vec<(u32, u32)> = Vec::new();
+++        for (pos, e) in ents.iter().enumerate() {
+++            let w = e.wix as usize;
+++            if first_by_wix[w] == NO_ENT {
+++                first_by_wix[w] = pos as u32;
+++            } else {
+++                chain.push((last[w], pos as u32));
+++            }
+++            last[w] = pos as u32;
+++        }
+++        drop(last);
+++        chain.sort_unstable_by_key(|c| c.0);
+++        chain.shrink_to_fit();
+++        let nid = ents.iter().filter(|e| e.wid != u32::MAX).map(|e| e.wid as usize + 1).max().unwrap_or(0);
+++        let (mut leaf_by_wid, mut pos_by_wid) = (vec![LEAF_NONE; nid], vec![NO_ENT; nid]);
+++        for (pos, e) in ents.iter().enumerate().filter(|(_, e)| e.wid != u32::MAX) {
+++            let w = e.wid as usize;
+++            if leaf_by_wid[w] == LEAF_NONE {
+++                (leaf_by_wid[w], pos_by_wid[w]) = (leaf_of[pos] as u16, pos as u32);
+++            } else {
+++                leaf_by_wid[w] |= LEAF_MULTI;
+++            }
+++        }
+++        let mut me = LpzCore { ids, parent, depth, tabs: Vec::new(), leaf_by_wid, pos_by_wid, first_by_wix, chain, fast: true };
+++        // The tables: every entry, in index order, is the first of its word in the bucket of each of its prefixes that no earlier entry of the word
+++        // has, so each prefix's sums come out in bucket order.
+++        let slots = lm.class_slots();
+++        let mut tabs: Vec<PrefixTab> = (0..np).map(|_| PrefixTab::default()).collect();
+++        let mut dense: Vec<Vec<f64>> = (0..np).map(|_| vec![0.0; slots]).collect();
+++        let (mut anc, mut earlier) = (Vec::new(), Vec::new());
+++        for (pos, e) in ents.iter().enumerate() {
+++            let leaf = leaf_of[pos];
+++            earlier.clear();
+++            let mut q = me.first_by_wix[e.wix as usize];
+++            while q != pos as u32 {
+++                earlier.push(leaf_of[q as usize]);
+++                q = me.next(q).expect("an entry after the first of its word is on the chain");
+++            }
+++            anc.clear();
+++            let mut x = leaf;
+++            while x != NO_ENT {
+++                anc.push(x);
+++                x = me.parent[x as usize];
+++            }
+++            let wid = (e.wid != u32::MAX).then_some(e.wid);
+++            let mut word: Option<([f64; 2], Option<(usize, f64)>)> = None;
+++            for &pid in anc.iter().rev() {
+++                if earlier.iter().any(|&l| me.is_prefix(pid, l)) {
+++                    continue;
+++                }
+++                let (pb, class) = *word.get_or_insert_with(|| (lm.unigram_back_both(wid, e.lp), lm.class_emit(wid)));
+++                let d = &mut dense[pid as usize];
+++                tabs[pid as usize].put(true, pb, class, &mut |cw, v| d[cw] += v);
+++            }
+++        }
+++        for (t, d) in tabs.iter_mut().zip(&dense) {
+++            t.set_classes(d.iter().copied().enumerate());
+++        }
+++        me.tabs = tabs;
+++        me
+++    }
+++}
+++
+++/// The layer's part of the tables: how it changes the core's sums (the words it brings and the words whose core entries it replaces, for every
+++/// prefix of their entries) and the lookups of its own entries by `wix` and by model id.
+++#[derive(Default)]
+++struct LayerLpz {
+++    /// `(wix, position)` of every entry of the layer, sorted.
+++    by_wix: Vec<(u32, u32)>,
+++    /// `(model id, position)` of the layer's entries that have one, sorted; `wid_bits` has a bit per model id up to the largest.
+++    by_wid: Vec<(u32, u32)>,
+++    wid_bits: Vec<u64>,
+++    /// The prefixes of the layer's syllables the core has no bucket of, numbered after the core's.
+++    extra: HashMap<Vec<char>, u32>,
+++    /// Indexed by prefix number (the core's, then `extra`'s).
+++    delta: Vec<PrefixTab>,
+++}
+++
+++impl LayerLpz {
+++    fn has_wid(&self, wid: u32) -> bool {
+++        self.wid_bits.get(wid as usize / 64).is_some_and(|b| b >> (wid % 64) & 1 == 1)
+++    }
+++
+++    /// The layer's entries (positions) of the word.
+++    fn of_wix(&self, wix: u32) -> impl Iterator<Item = u32> + '_ {
+++        let lo = self.by_wix.partition_point(|x| x.0 < wix);
+++        self.by_wix[lo..].iter().take_while(move |x| x.0 == wix).map(|x| x.1)
+++    }
+++
+++    fn of_wid(&self, wid: u32) -> impl Iterator<Item = u32> + '_ {
+++        let lo = self.by_wid.partition_point(|x| x.0 < wid);
+++        self.by_wid[lo..].iter().take_while(move |x| x.0 == wid).map(|x| x.1)
+++    }
+++
+++    fn build(core: &IndexCore, lex: &Lexicon, ents: &[Ent], syls: &[Option<Syl>], rd_to_lex: &[u32], dead_ents: &[u64], lm: &Lm) -> LayerLpz {
+++        let c = &core.lpz;
+++        if !c.fast {
+++            return LayerLpz::default();
+++        }
+++        let n0 = c.tabs.len() as u32;
+++        let syl = |s: u32| syl_in(&core.syls, syls, s);
+++        let chars_of = |e: &Ent| -> &[char] { &syl(lex.key_of(rd_to_lex[e.rd as usize] as usize)[0]).expect("a listed reading has only zhuyin syllables").chars[..] };
+++        let mut by_wix: Vec<(u32, u32)> = ents.iter().enumerate().map(|(i, e)| (e.wix, i as u32)).collect();
+++        by_wix.sort_unstable();
+++        let mut by_wid: Vec<(u32, u32)> = ents.iter().enumerate().filter(|(_, e)| e.wid != u32::MAX).map(|(i, e)| (e.wid, i as u32)).collect();
+++        by_wid.sort_unstable();
+++        let mut wid_bits = vec![0u64; by_wid.last().map_or(0, |x| x.0 as usize / 64 + 1)];
+++        for &(w, _) in &by_wid {
+++            wid_bits[w as usize / 64] |= 1 << (w % 64);
+++        }
+++        // The words whose contribution changes: the layer's words and the words of the core entries the layer replaces.
+++        let mut affected: Vec<u32> = ents.iter().map(|e| e.wix).collect();
+++        for (k, &word) in dead_ents.iter().enumerate() {
+++            let mut bits = word;
+++            while bits != 0 {
+++                affected.push(core.ents[k * 64 + bits.trailing_zeros() as usize].wix);
+++                bits &= bits - 1;
+++            }
+++        }
+++        affected.sort_unstable();
+++        affected.dedup();
+++        let mut extra: HashMap<Vec<char>, u32> = HashMap::new();
+++        let mut pid_of = |chars: &[char]| -> u32 {
+++            match c.ids.get(chars) {
+++                Some(&p) => p,
+++                None => {
+++                    let k = extra.len() as u32;
+++                    *extra.entry(chars.to_vec()).or_insert(n0 + k)
+++                }
+++            }
+++        };
+++        let slots = lm.class_slots();
+++        let mut acc: HashMap<u32, (PrefixTab, Vec<f64>)> = HashMap::new();
+++        let (mut old, mut new): (Vec<(u32, f64)>, Vec<(u32, f64)>) = (Vec::new(), Vec::new());
+++        let best = |v: &mut Vec<(u32, f64)>, pid: u32, lp: f64| match v.iter_mut().find(|x| x.0 == pid) {
+++            Some(x) => x.1 = x.1.max(lp),
+++            None => v.push((pid, lp)),
+++        };
+++        for &w in &affected {
+++            (old.clear(), new.clear());
+++            let mut wid = None;
+++            if let Some(&f) = c.first_by_wix.get(w as usize).filter(|&&f| f != NO_ENT) {
+++                let mut pos = f;
+++                loop {
+++                    let e = &core.ents[pos as usize];
+++                    wid = wid.or((e.wid != u32::MAX).then_some(e.wid));
+++                    let dead = dead_ents[pos as usize / 64] >> (pos % 64) & 1 == 1;
+++                    let chars = &core.syls[core.syl_ids(e)[0] as usize].as_ref().expect("a listed reading has only zhuyin syllables").chars;
+++                    for j in 1..=chars.len() {
+++                        let pid = *c.ids.get(&chars[..j]).expect("every prefix of a core entry's first syllable is a bucket");
+++                        best(&mut old, pid, e.lp);
+++                        if !dead {
+++                            best(&mut new, pid, e.lp);
+++                        }
+++                    }
+++                    match c.next(pos) {
+++                        Some(n) => pos = n,
+++                        None => break,
+++                    }
+++                }
+++            }
+++            for i in by_wix.partition_point(|x| x.0 < w)..by_wix.len() {
+++                if by_wix[i].0 != w {
+++                    break;
+++                }
+++                let e = &ents[by_wix[i].1 as usize];
+++                wid = wid.or((e.wid != u32::MAX).then_some(e.wid));
+++                let chars = chars_of(e);
+++                for j in 1..=chars.len() {
+++                    let pid = pid_of(&chars[..j]);
+++                    best(&mut new, pid, e.lp);
+++                }
+++            }
+++            let mut pids: Vec<u32> = old.iter().chain(&new).map(|x| x.0).collect();
+++            pids.sort_unstable();
+++            pids.dedup();
+++            for pid in pids {
+++                let (o, n) = (old.iter().find(|x| x.0 == pid).map(|x| x.1), new.iter().find(|x| x.0 == pid).map(|x| x.1));
+++                if o.map(f64::to_bits) == n.map(f64::to_bits) {
+++                    continue;
+++                }
+++                let (tab, dense) = acc.entry(pid).or_insert_with(|| (PrefixTab::default(), vec![0.0; slots]));
+++                let class = lm.class_emit(wid);
+++                for (lp, plus) in [o.map(|l| (l, false)), n.map(|l| (l, true))].into_iter().flatten() {
+++                    tab.put(plus, lm.unigram_back_both(wid, lp), class, &mut |cw, v| dense[cw] += v);
+++                }
+++            }
+++        }
+++        let mut delta: Vec<PrefixTab> = (0..n0 as usize + extra.len()).map(|_| PrefixTab::default()).collect();
+++        for (pid, (mut tab, dense)) in acc {
+++            tab.set_classes(dense.iter().copied().enumerate());
+++            delta[pid as usize] = tab;
+++        }
+++        LayerLpz { by_wix, by_wid, wid_bits, extra, delta }
+++    }
+++}
+++
+++/// What `Index::prefix_sums` hands out: one prefix's sums for one profile, the layer's part already added.
+++pub(crate) struct PSums<'a> {
+++    pub all: f64,
+++    pub nocls: f64,
+++    pub cls: f64,
+++    core_e: (&'a [u16], &'a [f64]),
+++    layer_e: (&'a [u16], &'a [f64]),
+++}
+++
+++impl PSums<'_> {
+++    /// `f(class, Σ emit)` for every class with a non-zero sum, ascending by class.
+++    pub fn classes(&self, mut f: impl FnMut(usize, f64)) {
+++        let (mut i, mut j) = (0, 0);
+++        loop {
+++            let (a, b) = (self.core_e.0.get(i), self.layer_e.0.get(j));
+++            let (cw, v) = match (a, b) {
+++                (None, None) => return,
+++                (Some(&c), Some(&d)) if c == d => {
+++                    (i, j) = (i + 1, j + 1);
+++                    (c, self.core_e.1[i - 1] + self.layer_e.1[j - 1])
+++                }
+++                (Some(&c), Some(&d)) if d < c => {
+++                    j += 1;
+++                    (d, self.layer_e.1[j - 1])
+++                }
+++                (Some(&c), _) => {
+++                    i += 1;
+++                    (c, self.core_e.1[i - 1])
+++                }
+++                (None, Some(&d)) => {
+++                    j += 1;
+++                    (d, self.layer_e.1[j - 1])
+++                }
+++            };
+++            if v != 0.0 {
+++                f(cw as usize, v);
+++            }
+++        }
+++    }
+++}
+++
+++impl Index {
+++    /// Whether the `lp_z` tables could be built (see `LpzCore::fast`).
+++    pub(crate) fn lpz_fast(&self) -> bool {
+++        self.core.lpz.fast
+++    }
+++
+++    /// Every prefix that has a bucket (tests).
+++    #[cfg(test)]
+++    pub(crate) fn prefixes(&self) -> Vec<Vec<char>> {
+++        let mut v: Vec<Vec<char>> = self.core.by_prefix.keys().chain(self.layer.iter().flat_map(|l| l.by_prefix.keys())).cloned().collect();
+++        v.sort();
+++        v.dedup();
+++        v
+++    }
+++
+++    /// How many prefixes have a number (the core's and the layer's own).
+++    pub(crate) fn n_pids(&self) -> usize {
+++        self.core.lpz.tabs.len() + self.layer.as_ref().map_or(0, |l| l.lpz.extra.len())
+++    }
+++
+++    pub(crate) fn pid(&self, p: &[char]) -> Option<u32> {
+++        self.core.lpz.ids.get(p).copied().or_else(|| self.layer.as_ref().and_then(|l| l.lpz.extra.get(p).copied()))
+++    }
+++
+++    /// The sums over the words compatible with the unit `p` for profile slot `prof` (0 chat or none, 1 formal); `None` when there is no such word.
+++    pub(crate) fn prefix_sums(&self, p: &[char], prof: usize) -> Option<PSums<'_>> {
+++        let pid = self.pid(p)? as usize;
+++        let t0 = self.core.lpz.tabs.get(pid);
+++        let d = self.layer.as_ref().and_then(|l| l.lpz.delta.get(pid));
+++        if t0.map_or(0, |t| t.n) + d.map_or(0, |t| t.n) <= 0 {
+++            return None;
+++        }
+++        let sum = |f: fn(&PrefixTab) -> f64| match (t0, d) {
+++            (Some(a), Some(b)) => f(a) + f(b),
+++            (Some(a), None) => f(a),
+++            (None, Some(b)) => f(b),
+++            (None, None) => 0.0,
+++        };
+++        fn e(t: Option<&PrefixTab>) -> (&[u16], &[f64]) {
+++            t.map_or((&[][..], &[][..]), |t| (&t.ecw[..], &t.ev[..]))
+++        }
+++        Some(PSums {
+++            all: if prof == 0 { sum(|t| t.all[0]) } else { sum(|t| t.all[1]) },
+++            nocls: if prof == 0 { sum(|t| t.nocls[0]) } else { sum(|t| t.nocls[1]) },
+++            cls: if prof == 0 { sum(|t| t.cls[0]) } else { sum(|t| t.cls[1]) },
+++            core_e: e(t0),
+++            layer_e: e(d),
+++        })
+++    }
+++
+++    /// Whether the entry's first syllable starts with `p`, and then its score.
+++    fn first_syllable_lp(&self, h: Hit, p: &[char]) -> Option<f64> {
+++        self.syl(self.hsyl_ids(h)[0]).is_some_and(|y| y.chars.starts_with(p)).then_some(h.0.lp)
+++    }
+++
+++    /// The best score of the live core entries of the word whose best entry is at `first`, among those whose first syllable starts with `p`.
+++    fn core_lp(&self, first: u32, p: &[char]) -> Option<f64> {
+++        let mut pos = first;
+++        loop {
+++            let dead = self.layer.as_ref().is_some_and(|l| l.dead_ents[pos as usize / 64] >> (pos % 64) & 1 == 1);
+++            if !dead {
+++                if let Some(lp) = self.first_syllable_lp(Hit(&self.core.ents[pos as usize], false), p) {
+++                    return Some(lp);
+++                }
+++            }
+++            pos = self.core.lpz.next(pos)?;
+++        }
+++    }
+++
+++    fn layer_lp(&self, l: &IndexLayer, poss: impl Iterator<Item = u32>, p: &[char]) -> Option<f64> {
+++        // The layer's entries are in index order: the first match is the best.
+++        poss.filter_map(|i| self.first_syllable_lp(Hit(&l.ents[i as usize], true), p)).next()
+++    }
+++
+++    /// The score `compat_words` gives the word with model id `wid` for the unit `p` (number `pid`): the best of its live entries whose first
+++    /// syllable starts with `p`; `None` when it has none.
+++    pub(crate) fn seen_lp(&self, wid: u32, p: &[char], pid: u32) -> Option<f64> {
+++        let c = &self.core.lpz;
+++        let mut best = None;
+++        if let Some(&v) = c.leaf_by_wid.get(wid as usize).filter(|&&v| v != LEAF_NONE) {
+++            // Without further entries only the best can match, and its leaf says so.
+++            if pid < c.tabs.len() as u32 && (v & LEAF_MULTI != 0 || c.is_prefix(pid, (v & !LEAF_MULTI) as u32)) {
+++                best = self.core_lp(c.pos_by_wid[wid as usize], p);
+++            }
+++        }
+++        if let Some(l) = self.layer.as_ref().filter(|l| l.lpz.has_wid(wid)) {
+++            if let Some(x) = self.layer_lp(l, l.lpz.of_wid(wid), p) {
+++                best = Some(best.map_or(x, |b: f64| b.max(x)));
+++            }
+++        }
+++        best
+++    }
+++
+++    /// Whether the word `wix` has a live entry whose first syllable starts with `p`.
+++    pub(crate) fn word_compat(&self, wix: u32, p: &[char]) -> bool {
+++        let core = self.core.lpz.first_by_wix.get(wix as usize).filter(|&&f| f != NO_ENT).and_then(|&f| self.core_lp(f, p));
+++        core.is_some() || self.layer.as_ref().is_some_and(|l| self.layer_lp(l, l.lpz.of_wix(wix), p).is_some())
+++    }
+++
+++    /// The numbers of the prefixes the live entries of the word `wix` have (every prefix of the first syllable's characters), each once, pushed to `out`.
+++    pub(crate) fn word_pids(&self, wix: u32, out: &mut Vec<u32>) {
+++        let mut push = |this: &Index, h: Hit| {
+++            if let Some(y) = this.syl(this.hsyl_ids(h)[0]) {
+++                for j in 1..=y.chars.len() {
+++                    if let Some(pid) = this.pid(&y.chars[..j]) {
+++                        if !out.contains(&pid) {
+++                            out.push(pid);
+++                        }
+++                    }
+++                }
+++            }
+++        };
+++        if let Some(&f) = self.core.lpz.first_by_wix.get(wix as usize).filter(|&&f| f != NO_ENT) {
+++            let mut pos = f;
+++            loop {
+++                let dead = self.layer.as_ref().is_some_and(|l| l.dead_ents[pos as usize / 64] >> (pos % 64) & 1 == 1);
+++                if !dead {
+++                    push(self, Hit(&self.core.ents[pos as usize], false));
+++                }
+++                match self.core.lpz.next(pos) {
+++                    Some(n) => pos = n,
+++                    None => break,
+++                }
+++            }
+++        }
+++        if let Some(l) = &self.layer {
+++            for i in l.lpz.of_wix(wix) {
+++                push(self, Hit(&l.ents[i as usize], true));
+++            }
+++        }
+++    }
+++
+++    /// The resident bytes of what this slice adds, item by item (the memory test of contract slowkey-1 §3.5): the core's part and the layer's.
+++    #[doc(hidden)]
+++    pub fn lpz_bytes(&self) -> (Vec<(&'static str, usize)>, Vec<(&'static str, usize)>) {
+++        let c = &self.core.lpz;
+++        let keys: usize = c.ids.keys().map(|k| k.capacity() * 4 + 24 + 8).sum();
+++        let core = vec![
+++            ("core: prefix tables (sums, class sums)", c.tabs.iter().map(PrefixTab::bytes).sum::<usize>() + keys + c.parent.capacity() * 4 + c.depth.capacity() * 2),
+++            ("core: by model id, leaf of the best entry (u16)", c.leaf_by_wid.capacity() * 2),
+++            ("core: by model id, position of the best entry (u32)", c.pos_by_wid.capacity() * 4),
+++            ("core: by word, position of the best entry (u32)", c.first_by_wix.capacity() * 4),
+++            ("core: by word, chain of further entries", c.chain.capacity() * 8),
+++        ];
+++        let layer = self.layer.as_ref().map_or_else(Vec::new, |l| {
+++            let l = &l.lpz;
+++            vec![
+++                ("layer: prefix tables (differences)", l.delta.iter().map(PrefixTab::bytes).sum::<usize>() + l.extra.keys().map(|k| k.capacity() * 4 + 24 + 8).sum::<usize>()),
+++                ("layer: by word", l.by_wix.capacity() * 8),
+++                ("layer: by model id", l.by_wid.capacity() * 8 + l.wid_bits.capacity() * 8),
+++            ]
+++        });
+++        (core, layer)
+++    }
+++}
+++
++ /// At most this many cuts of the unfinished symbols are queried (docs/spec/prediction.md §6).
++ pub const ABBR_MAX_CUTS: usize = 64;
++ 
++@@ -638,6 +1158,8 @@ pub struct DigitWord {
++     wlen: u32,
++     wid: Option<u32>,
++     reading: Vec<String>,
+++    /// The word's dense id (`Ent::wix`).
+++    wix: u32,
++ }
++ 
++ /// The best entry of each word of a set (docs/spec/english-mixed.md §7.6), built once per index and table: the core part's (shared by every
++@@ -652,6 +1174,11 @@ impl DigitWords {
++         self.layer.get(w).or_else(|| self.core.get(w))
++     }
++ 
+++    /// The dense id (`Ent::wix`) of a word of the set that the lexicon has.
+++    pub(crate) fn wix(&self, w: &str) -> Option<u32> {
+++        self.get(w).map(|d| d.wix)
+++    }
+++
++     /// Every word with its best entry (score bits, word length, model id, reading), sorted by word: what a check compares two builds by.
++     #[doc(hidden)]
++     pub fn rows(&self) -> Vec<(String, u64, u32, Option<u32>, Vec<String>)> {
++@@ -666,7 +1193,7 @@ impl DigitWords {
++ 
++ impl Index {
++     fn digit_word(&self, h: Hit) -> DigitWord {
++-        DigitWord { lp: h.0.lp, rk: self.rk(h), wlen: h.0.wlen, wid: (h.0.wid != u32::MAX).then_some(h.0.wid), reading: self.reading_names(h) }
+++        DigitWord { lp: h.0.lp, rk: self.rk(h), wlen: h.0.wlen, wid: (h.0.wid != u32::MAX).then_some(h.0.wid), reading: self.reading_names(h), wix: h.0.wix }
++     }
++ 
++     /// The first entry in the index order (highest score, then word length, reading, word) of every word in `words` that has one.
++@@ -703,7 +1230,7 @@ impl Index {
++                         if words.contains(w) && !m.contains_key(w) {
++                             // The core part's own key and reading (no layer in sight).
++                             let reading = cpart.syl_ids(e).iter().map(|&s| cpart.base.syllables()[s as usize].clone()).collect();
++-                            m.insert(w.to_string(), DigitWord { lp: e.lp, rk: (e.rd as u64) << 32 | u32::MAX as u64, wlen: e.wlen, wid: (e.wid != u32::MAX).then_some(e.wid), reading });
+++                            m.insert(w.to_string(), DigitWord { lp: e.lp, rk: (e.rd as u64) << 32 | u32::MAX as u64, wlen: e.wlen, wid: (e.wid != u32::MAX).then_some(e.wid), reading, wix: e.wix });
++                         }
++                     }
++                     let m = Arc::new(m);
++@@ -932,3 +1459,12 @@ mod tests {
++         assert_eq!(left_out, 4, "the four bare-tone readings");
++     }
++ }
+++
+++#[cfg(feature = "pred-probe")]
+++impl Index {
+++    /// Probe (contract slowkey-0 §1.1): how many entries `compat_words` scans for `units`: the entries `bucket` walks for the first unit, that is the
+++    /// core's part without the readings a pack layer replaced plus the layer's part (0 with no bucket).
+++    pub(crate) fn probe_first_bucket_len(&self, units: &[Unit]) -> usize {
+++        units.first().and_then(|u| self.bucket(u.chars.as_slice())).map_or(0, |b| b.count())
+++    }
+++}
++diff --git a/core/src/engine/digit_layer.rs b/core/src/engine/digit_layer.rs
++index cb7d4e8..85f186f 100644
++--- a/core/src/engine/digit_layer.rs
+++++ b/core/src/engine/digit_layer.rs
++@@ -8,7 +8,7 @@
++ //! `DRun::buf` and in the preedit until they are flushed to tokens.
++ 
++ use super::*;
++-use crate::digits::{is_alphabet, Decision, Legal, Scorer, MAX_BUF};
+++use crate::digits::{is_alphabet, Decision, DigitSums, Legal, Scorer, MAX_BUF};
++ use crate::predict::DigitWords;
++ 
++ /// A run of digit-alphabet keys (docs/spec/english-mixed.md §7.1 "串").
++@@ -52,6 +52,8 @@ pub(super) struct DigitCache {
++     key: (usize, (u64, usize, usize)),
++     pub legal: Legal,
++     pub words: DigitWords,
+++    /// What the digit-context `lp_z` reads of the table over this index (contract slowkey-1 §1.2).
+++    pub sums: DigitSums,
++ }
++ 
++ /// The other reading of the digit keys that a window can end with (docs/spec/english-mixed.md §7.7).
++@@ -94,7 +96,7 @@ pub(super) struct DigitEnv {
++ 
++ impl DigitEnv {
++     pub fn scorer(&self) -> Scorer<'_> {
++-        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, cfg: self.st.lm.scoring(self.profile) }
+++        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, sums: &self.cache.sums, cfg: self.st.lm.scoring(self.profile) }
++     }
++ }
++ 
++@@ -204,7 +206,10 @@ impl Engine {
++             return Some(DigitEnv { st, table, cache: c, profile: self.profile, reorder });
++         }
++         let idx = st.capped.predict_index(&st.lm);
++-        let cache = Arc::new(DigitCache { key, legal: st.capped.legal(&st.lm), words: idx.digit_words_shared(&table.all_words()) });
+++        let legal = st.capped.legal(&st.lm);
+++        let words = idx.digit_words_shared(&table.all_words());
+++        let sums = DigitSums::build(&table, idx, &words);
+++        let cache = Arc::new(DigitCache { key, legal, words, sums });
++         self.digit_cache = Some(cache.clone());
++         Some(DigitEnv { st, table, cache, profile: self.profile, reorder })
++     }
++diff --git a/reference/proto/compare_digits_golden.py b/reference/proto/compare_digits_golden.py
++new file mode 100644
++--- /dev/null
+++++ b/reference/proto/compare_digits_golden.py
++@@ -0,0 +1,88 @@
+++"""Compares two digits goldens (eval/golden/digits-score.txt, digits-reorder.txt, digits-pred.txt) written by golden_digits.py: the old one and the one
+++remade after a change of how `lp_z` is added (contract slowkey-1 §3 item 2). Every field that is not a score must be the same text; every score
+++(`splits=m,t,score;...` and `s_z=`, `s_d=` of the `L` rows) may differ by at most `--tol` (log10, default 1e-9). Prints one line of counts and the
+++largest difference; exits 1 on the first row that breaks the rule.
+++
+++  python3 reference/proto/compare_digits_golden.py OLD NEW [--tol 1e-9]
+++"""
+++import argparse
+++import math
+++import sys
+++
+++NEG_INF = {"-inf", "inf", "nan"}
+++
+++
+++def num(x):
+++    return float(x)
+++
+++
+++def same_score(a, b, tol):
+++    """(ok, difference): both infinite alike, or finite and within tol."""
+++    if a in NEG_INF or b in NEG_INF:
+++        return a == b, 0.0
+++    d = abs(num(a) - num(b))
+++    return d <= tol, d
+++
+++
+++def compare_line(old, new, tol):
+++    """-> (ok, largest score difference, number of scores) for one line."""
+++    if old == new:
+++        return True, 0.0, 0
+++    fo, fn = old.split("\t"), new.split("\t")
+++    if len(fo) != len(fn):
+++        return False, 0.0, 0
+++    worst, n = 0.0, 0
+++    for a, b in zip(fo, fn):
+++        if a == b:
+++            continue
+++        if a.startswith("splits=") and b.startswith("splits="):
+++            so, sn = a[7:].split(";"), b[7:].split(";")
+++            if len(so) != len(sn):
+++                return False, worst, n
+++            for x, y in zip(so, sn):
+++                (mo, to, vo), (mn, tn, vn) = x.split(",", 2), y.split(",", 2)
+++                if (mo, to) != (mn, tn):
+++                    return False, worst, n
+++                ok, d = same_score(vo, vn, tol)
+++                n += 1
+++                worst = max(worst, d)
+++                if not ok:
+++                    return False, worst, n
+++        elif a[:4] in ("s_z=", "s_d=") and b[:4] == a[:4]:
+++            ok, d = same_score(a[4:], b[4:], tol) if "∅" not in (a[4:], b[4:]) else (a == b, 0.0)
+++            n += 1
+++            worst = max(worst, d)
+++            if not ok:
+++                return False, worst, n
+++        else:
+++            return False, worst, n
+++    return True, worst, n
+++
+++
+++def compare(old_text, new_text, tol=1e-9):
+++    """-> (rows, changed rows, scores compared, largest difference); raises ValueError naming the first line that differs beyond the rule."""
+++    lo, ln = old_text.split("\n"), new_text.split("\n")
+++    if len(lo) != len(ln):
+++        raise ValueError(f"{len(lo)} lines against {len(ln)}")
+++    changed, scores, worst = 0, 0, 0.0
+++    for i, (a, b) in enumerate(zip(lo, ln), 1):
+++        ok, d, n = compare_line(a, b, tol)
+++        if not ok:
+++            raise ValueError(f"line {i} differs beyond a score within {tol}: {a[:120]!r} against {b[:120]!r}")
+++        changed += a != b
+++        scores += n
+++        worst = max(worst, d)
+++    return len(lo), changed, scores, worst
+++
+++
+++if __name__ == "__main__":
+++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+++    ap.add_argument("old")
+++    ap.add_argument("new")
+++    ap.add_argument("--tol", type=float, default=1e-9)
+++    a = ap.parse_args()
+++    try:
+++        rows, changed, scores, worst = compare(open(a.old, encoding="utf-8").read(), open(a.new, encoding="utf-8").read(), a.tol)
+++    except ValueError as e:
+++        sys.exit(f"{a.old} vs {a.new}: {e}")
+++    print(f"{a.new}: {rows} lines, {changed} with a different score, {scores} scores differ, all other fields identical, largest score difference {worst:.3e} (limit {a.tol})")
++diff --git a/reference/proto/digits_score.py b/reference/proto/digits_score.py
++index f3c450b..7aa9931 100644
++--- a/reference/proto/digits_score.py
+++++ b/reference/proto/digits_score.py
++@@ -20,6 +20,9 @@ Scores (log10): S = lpD + lpZ.
++         candidate order of predict3.reference) of P(w | C'); C' = the word context C when d = 0, else the digit context (C, D).
++   P(w | C) = lm.prob(C, w, pb(w)); P(w | C, D) = Table.p_w_given_vD(w, C, pb(w), gamma); pb(w) = lm.word's backoff term (`base_pb`).
++   The sum is a plain left-to-right float sum in candidate order: the Rust port must add in the same order to match bit for bit.
+++  Exception (docs/spec/english-mixed.md §7.3 "lpZ 的拆法", contract slowkey-1): when the tail is one unfinished unit (`units` has one unit, not done) the same
+++  sum is added in pieces, in the order `Scorer.lp_z_split` writes down: the words the context has seen, then a total per prefix. `lp_z_whole` is the
+++  sum word by word (the reference the tests compare to, and the sum of every other tail).
++ """
++ import math
++ import os
++@@ -120,7 +123,7 @@ class Cache:
++     """Candidate lists per tail and word-probability sums per (context, tail); independent of theta, so a theta sweep shares one."""
++ 
++     def __init__(self):
++-        self.cands, self.sums = {}, {}
+++        self.cands, self.sums, self.tabs = {}, {}, {}
++ 
++ 
++ class Scorer:
++@@ -140,18 +143,119 @@ class Scorer:
++         key = (digit_ctx, C, tuple(units))
++         got = self.cache.sums.get(key)
++         if got is None:
++-            tot = 0.0
++-            if digit_ctx:
++-                f, tb, g = self.tb.p_w_given_vD, self.tb, self.gamma
++-                for w, _, pb in self.candidates(units):
++-                    tot += f(w, C, pb, g)
+++            if len(units) == 1 and not units[0][1]:
+++                tot = self.lp_z_split(C, digit_ctx, units)
++             else:
++-                prob = self.lm.prob
++-                for w, _, pb in self.candidates(units):
++-                    tot += prob(C, w, pb)
+++                tot = self.lp_z_sum_whole(C, digit_ctx, units)
++             got = self.cache.sums[key] = math.log10(tot) if tot > 0 else NEG
++         return got
++ 
+++    def lp_z_whole(self, C, digit_ctx, units):
+++        """log10 of the sum word by word, in candidate order (the sum of `lp_z` before the split); the reference for tests."""
+++        tot = self.lp_z_sum_whole(C, digit_ctx, units)
+++        return math.log10(tot) if tot > 0 else NEG
+++
+++    def lp_z_sum_whole(self, C, digit_ctx, units):
+++        tot = 0.0
+++        if digit_ctx:
+++            f, tb, g = self.tb.p_w_given_vD, self.tb, self.gamma
+++            for w, _, pb in self.candidates(units):
+++                tot += f(w, C, pb, g)
+++        else:
+++            prob = self.lm.prob
+++            for w, _, pb in self.candidates(units):
+++                tot += prob(C, w, pb)
+++        return tot
+++
+++    def _class_of(self, w):
+++        """The word's class, None without a class table, without a model id or without a class (core Lm::class_emit)."""
+++        lm = self.lm
+++        if lm.cls is None:
+++            return None
+++        wi = lm.ids.get(w, -1)
+++        if wi < 0 or lm.cls[wi] == L.NO_CLASS:
+++            return None
+++        return lm.cls[wi]
+++
+++    def prefix_tab(self, units):
+++        """The sums over the words of the unit's bucket (each word once, candidate order), no context needed: (all, nocls, cls, E, words) with
+++        all = sum of pb, nocls / cls = the same over the words with no class / with a class, E = {class: sum of emit} over the words with it, words = the set
+++        of the words. None when no word is compatible. Core `PrefixTab`, summed in the same order."""
+++        key = tuple(units)
+++        if key not in self.cache.tabs:
+++            cands = self.candidates(units)
+++            if not cands:
+++                self.cache.tabs[key] = None
+++            else:
+++                all_ = nocls = cls = 0.0
+++                e = {}
+++                for w, _, pb in cands:
+++                    all_ += pb
+++                    cw = self._class_of(w)
+++                    if cw is None:
+++                        nocls += pb
+++                    else:
+++                        cls += pb
+++                        e[cw] = e.get(cw, 0.0) + self.lm.emit[self.lm.ids[w]]
+++                self.cache.tabs[key] = (all_, nocls, cls, e, frozenset(c[0] for c in cands))
+++        return self.cache.tabs[key]
+++
+++    def _lp_of(self, w, units):
+++        """The score `candidates` gives the word: that of its first compatible entry in index order; None when it has none."""
+++        for ps, lp in self.idx.readings.get(w, ()):
+++            if P1.compat_prefix(units, ps):
+++                return lp
+++        return None
+++
+++    def lp_z_split(self, C, digit_ctx, units):
+++        """The sum of `lp_z` for one unfinished unit, added in pieces (not its log). Core `Scorer::split_find` and `split_total`.
+++        Digit context: sum_base = (sum N(D->w) + g sum pb) / (nd + g) over the unit's words; no Q row for C: that is the sum; else
+++        (sum N(C,D->w) + g sum_base) / (q + g) with the second sum over C's P row.
+++        Plain context (row (t, back, entries) of the model, class cv of C): the words C has a count for (ascending model id) add
+++        (k - d) / t + back (pb - B(w)), B(w) = (1 - mu) pb + mu Pc[cv][cw] emit(w) when C and w have a class, else pb; the sum is
+++        seen + back all_b, all_b = sum of pb over the unit's words when C has no class, else nocls + (1 - mu) cls + mu (sum of Pc[cv][cw] E[cw] in ascending class)."""
+++        tab = self.prefix_tab(units)
+++        if tab is None:
+++            return 0.0
+++        all_, nocls, cls, e, words = tab
+++        if digit_ctx:
+++            tb, g = self.tb, self.gamma
+++            sum_nd = sum(tb.w[w] for w in words if w in tb.w)
+++            sum_base = (sum_nd + g * all_) / (tb.nd + g)
+++            if C not in tb.q:
+++                return sum_base
+++            sum_nv = sum(n for w, n in tb.p.get(C, {}).items() if w in words)
+++            return (sum_nv + g * sum_base) / (tb.q[C] + g)
+++        lm = self.lm
+++        vi = lm.ids.get(C, -1)
+++        row = lm.ctx.get(vi)
+++        t, back, entries = row if row is not None else (None, 1.0, {})
+++        cv = lm.cls[vi] if lm.cls is not None and vi >= 0 and lm.cls[vi] != L.NO_CLASS else None
+++        seen = 0.0
+++        for wi, k in sorted(entries.items()):
+++            if k == 0:
+++                continue
+++            w = lm.vocab[wi]
+++            lp = self._lp_of(w, units) if w in words else None
+++            if lp is None:
+++                continue
+++            pb = base_pb(lm, w, lp)
+++            b = pb
+++            if cv is not None:
+++                cw = lm.cls[wi]
+++                if cw != L.NO_CLASS:
+++                    b = (1 - lm.mu) * pb + lm.mu * lm.Pc[cv * lm.K3 + cw] * lm.emit[wi]
+++            seen += (k - lm.D) / t + back * (pb - b)
+++        if cv is None:
+++            all_b = all_
+++        else:
+++            part = 0.0
+++            for cw in sorted(e):
+++                if e[cw] != 0.0:
+++                    part += lm.Pc[cv * lm.K3 + cw] * e[cw]
+++            all_b = nocls + (1 - lm.mu) * cls + lm.mu * part
+++        return seen + back * all_b
+++
++     def lp_d(self, C, dkeys, ended):
++         if not dkeys:
++             return 0.0
++diff --git a/reference/proto/english_score.py b/reference/proto/english_score.py
++index ef89689..028f5d8 100644
++--- a/reference/proto/english_score.py
+++++ b/reference/proto/english_score.py
++@@ -11,7 +11,8 @@ are scored as an English word against the syllable s. All log10.
++                   P_L(n) = (L(n) + 1) / (sum of L + 28);  P(z | xy) = (G(xyz) + 0.5) / (G(xy.) + 13.5) over ^^e$ (|e| + 1 of them).
++               anything else: minus infinity (no comparison; Zhuyin).
++   lpZ = S + t - kappa n_ow - kappa_dup n_dup - kappa_rev n_rev (subtracted in this order)
++-    S = log10 of the sum over the words w compatible with s of P(w | C): digits_score.Scorer.lp_z(C, False, units), the same plain sum;
+++    S = log10 of the sum over the words w compatible with s of P(w | C), added word by word in candidate order (`sum_and_best`; digits_score.Scorer.lp_z_whole is
+++    the same sum, and lp_z of one unfinished unit adds the same terms in pieces, so it agrees up to the order of the additions);
++     t = the reading term of the w with the highest P(w | C) (the first of equals; 0 with the reading term off).
++   English when lpE > lpZ + theta (a tie is Zhuyin).
++ 
++@@ -134,7 +135,7 @@ def takes_english(lp_e, lpz, theta=THETA):
++ 
++ 
++ def sum_and_best(scorer, ctx, units):
++-    """S and the word the reading term is read of, over a digits_score.Scorer's candidates (its `lp_z(ctx, False, units)` is the same sum)."""
+++    """S and the word the reading term is read of, over a digits_score.Scorer's candidates (its `lp_z_whole(ctx, False, units)` is the same sum)."""
++     tot, best = 0.0, None
++     for w, _, pb in scorer.candidates(units):
++         p = scorer.lm.prob(ctx, w, pb)
++diff --git a/reference/proto/test_digits.py b/reference/proto/test_digits.py
++index f03db7f..a6280e5 100644
++--- a/reference/proto/test_digits.py
+++++ b/reference/proto/test_digits.py
++@@ -46,17 +46,50 @@ def mklex(rows=LEX_ROWS):
++ 
++ 
++ class StubLM:
++-    """prob(v, w, pb) = pb unless `over` has (v, w); word() = lp (predict.py's StubLM); a vocabulary for succ_words."""
++-
++-    def __init__(self, over=None, succ=()):
++-        self.over = over or {}
++-        self.vocab = ["<s>", "</s>"] + list(succ)
+++    """A small bigram model with the fields of lm.BigramLM that `prob` and the split `lp_z` read, and `prob` written as BigramLM.prob writes it
+++    (so the whole-bucket sum and the split sum read one model). `rows` = {context word: {next word: count}}, `succ` = the words that follow `<s>` once,
+++    `classes` = {word: class id} (None: no class table), `kn` = (beta, N' of each word in vocabulary order, total) or None. The vocabulary is `<s>`,
+++    `</s>`, then every word the arguments name in order, then `words`; word() = lp (predict.py's StubLM)."""
+++
+++    D, mu, K3 = 0.5, 0.25, 4
+++
+++    def __init__(self, succ=(), rows=None, classes=None, kn=None, words=()):
+++        rows = dict(rows or {})
+++        if succ:
+++            rows["<s>"] = {w: 1 for w in succ}
+++        names = []
+++        for v, nxt in rows.items():
+++            names += [v, *nxt]
+++        names += list(words) + list(classes or ())
+++        self.vocab = ["<s>", "</s>"] + [w for i, w in enumerate(names) if w not in ("<s>", "</s>") and w not in names[:i]]
++         self.ids = {w: i for i, w in enumerate(self.vocab)}
++-        self.ctx = {0: (1, 0.5, {self.ids[w]: 1 for w in succ})} if succ else {}
++-        self.kn = None
+++        self.ctx = {}
+++        for v, nxt in rows.items():
+++            entries = {self.ids[w]: k for w, k in sorted(nxt.items(), key=lambda x: self.ids[x[0]])}
+++            t = sum(entries.values()) + 2          # a row's total is more than the kept counts, so `back` is positive
+++            self.ctx[self.ids[v]] = (t, 1.0 - sum(k - self.D for k in entries.values()) / t, entries)
+++        self.kn = None if kn is None else (kn[0], list(kn[1]), kn[2])
+++        self.cls = None
+++        if classes is not None:
+++            self.cls = [classes.get(w, 0xFFFF) for w in self.vocab]
+++            self.emit = [0.01 * (i + 1) for i in range(len(self.vocab))]
+++            self.Pc = [0.05 * (1 + (i * 7) % 5) for i in range(self.K3 * self.K3)]
++ 
++     def prob(self, v, w, pb):
++-        return self.over.get((v, w), pb)
+++        vi, wi = self.ids.get(v, -1), self.ids.get(w, -1)
+++        c = self.ctx.get(vi)
+++        if c is None:
+++            back = 1.0
+++        else:
+++            t, back, entries = c
+++            k = entries.get(wi, 0)
+++            if k:
+++                return (k - self.D) / t + back * pb
+++        if self.cls is not None and vi >= 0 and wi >= 0:
+++            cv, cw = self.cls[vi], self.cls[wi]
+++            if cv != 0xFFFF and cw != 0xFFFF:
+++                return back * ((1 - self.mu) * pb + self.mu * self.Pc[cv * self.K3 + cw] * self.emit[wi])
+++        return back * pb
++ 
++     def word(self, lam, v, w, lp):
++         return lp
++@@ -176,20 +209,105 @@ class Scoring(unittest.TestCase):
++         self.assertEqual(sc.lp_d("<s>", ["/"], True), DS.NEG)     # the table never saw `/`
++ 
++     def test_lp_z_is_a_plain_sum_in_candidate_order(self):
+++        """A tail that is not one unfinished unit: the sum word by word, in candidate order, bit for bit."""
++         lex, lm, sc = world()
+++        units = P1.units_of(list("ㄋㄧㄢˊㄉ"))                      # a done unit and an open one: `lp_z` is `lp_z_whole`
+++        self.assertEqual([c[0] for c in sc.candidates(units)], ["年代"])
+++        self.assertEqual(sc.lp_z("<s>", False, units), sc.lp_z_whole("<s>", False, units))
+++        self.assertEqual(sc.lp_z("<s>", True, units), sc.lp_z_whole("<s>", True, units))
++         units = P1.units_of(["ㄚ"])
++         self.assertEqual([c[0] for c in sc.candidates(units)], ["啊", "阿"])
++         self.assertAlmostEqual(sc.lp_z("<s>", False, units), math.log10(10 ** -2.0 + 10 ** -2.5))
++-        sc.cache.sums.clear()
++-        tot = 0.0
++-        for w, _, pb in sc.candidates(units):
++-            tot += sc.tb.p_w_given_vD(w, "下午", pb, 1.0)
++-        self.assertEqual(sc.lp_z("下午", True, units), math.log10(tot))      # digit context: bit equal to the sum written out
+++
+++    SPLIT_ROWS = {"下午": {"點": 3, "的": 1, "年": 2}, "<s>": {"蛋": 1}}
+++    SPLIT_CLASSES = {"點": 0, "蛋": 0, "搭": 1, "下午": 1, "年": 2}   # 的 and 啊 have no class
+++
+++    def split_world(self):
+++        lex = mklex()
+++        lm = StubLM(rows=self.SPLIT_ROWS, classes=self.SPLIT_CLASSES, words=[w for _, w, _ in LEX_ROWS], kn=None)
+++        lm.kn = (0.7, [3 + i for i in range(len(lm.vocab))], 5000)
+++        return lex, lm, DS.Scorer(bd.Table(TABLE_TEXT), lm, P1.Index(lex), DS.Legal(lex))
+++
+++    def test_lp_z_split_adds_in_the_written_order_and_equals_the_whole_sum(self):
+++        lex, lm, sc = self.split_world()
+++        for prefix in ["ㄉ", "ㄚ", "ㄅ", "ㄋ", "ㄉㄧ", "ㄓ", "ㄐ"]:      # the last has no word: minus infinity both ways
+++            units = P1.units_of([prefix])
+++            for ctx in ["下午", "<s>", "沒有這個詞", "點"]:           # a context with seen words, one row without seen words in some buckets, no row, a row-less word
+++                for digit in (False, True):
+++                    got, whole = sc.lp_z(ctx, digit, units), sc.lp_z_whole(ctx, digit, units)
+++                    if whole == DS.NEG:
+++                        self.assertEqual(got, DS.NEG)
+++                    else:
+++                        self.assertLessEqual(abs(got - whole), 1e-9, (prefix, ctx, digit))
+++
+++    def test_lp_z_split_digit_context_formula(self):
+++        lex, lm, sc = self.split_world()
+++        units = P1.units_of(["ㄉ"])
+++        words = [c[0] for c in sc.candidates(units)]
+++        self.assertEqual(sorted(words), ["搭", "的", "蛋", "點", "點心"])
+++        pb = {w: pb for w, _, pb in sc.candidates(units)}
+++        sum_pb = 0.0
+++        for w in words:                                             # candidate order
+++            sum_pb += pb[w]
+++        sum_nd = 20 + 0 + 0 + 0                                     # W rows: 點 20 (年 is not in the bucket)
+++        base = (sum_nd + 1.0 * sum_pb) / (100 + 1.0)
+++        self.assertEqual(sc.lp_z_split("下午", True, units), (15 + 1.0 * base) / (30 + 1.0))   # Q row of 下午 (30), P row 點 15
+++        self.assertEqual(sc.lp_z_split("沒有這個詞", True, units), base)                           # no Q row: the base sum
+++        self.assertEqual(sc.lp_z_split("<s>", True, units), (0 + 1.0 * base) / (3 + 1.0))         # a Q row and no P row
+++
+++    def test_lp_z_split_plain_context_formula(self):
+++        lex, lm, sc = self.split_world()
+++        units = P1.units_of(["ㄉ"])
+++        cands = sc.candidates(units)
+++        pb = {w: p for w, _, p in cands}
+++        cv = lm.cls[lm.ids["下午"]]
+++        self.assertEqual(cv, 1)
+++        t, back, entries = lm.ctx[lm.ids["下午"]]
+++        # seen and compatible: 點 (count 3, class 0: mixed), 的 (count 1, no class); 年 is seen but not in the bucket
+++        def b_of(w):
+++            wi = lm.ids[w]
+++            cw = lm.cls[wi]
+++            return pb[w] if cw == 0xFFFF else (1 - lm.mu) * pb[w] + lm.mu * lm.Pc[cv * lm.K3 + cw] * lm.emit[wi]
+++        seen = 0.0
+++        for w, k in sorted(((w, k) for w, k in self.SPLIT_ROWS["下午"].items() if w in pb), key=lambda x: lm.ids[x[0]]):
+++            seen += (k - lm.D) / t + back * (pb[w] - b_of(w))
+++        nocls = cls = 0.0
+++        e = {}
+++        for w, _, p in cands:
+++            if lm.cls[lm.ids[w]] == 0xFFFF:
+++                nocls += p
+++            else:
+++                cls += p
+++                e[lm.cls[lm.ids[w]]] = e.get(lm.cls[lm.ids[w]], 0.0) + lm.emit[lm.ids[w]]
+++        part = 0.0
+++        for cw in sorted(e):
+++            part += lm.Pc[cv * lm.K3 + cw] * e[cw]
+++        want = seen + back * (nocls + (1 - lm.mu) * cls + lm.mu * part)
+++        self.assertEqual(sc.lp_z_split("下午", False, units), want)
+++        self.assertGreater(len(e), 1)                                # the bucket has words of two classes, so the class sum has two terms
+++        # a context with no row and no class: the sum of pb stands in for the sum of B, and nothing is seen
+++        sum_pb = 0.0
+++        for _, _, p in cands:
+++            sum_pb += p
+++        self.assertEqual(sc.lp_z_split("沒有這個詞", False, units), 0.0 + 1.0 * sum_pb)
+++        self.assertLessEqual(abs(math.log10(sc.lp_z_split("沒有這個詞", False, units)) - sc.lp_z_whole("沒有這個詞", False, units)), 1e-9)
+++
+++    def test_lp_z_split_agrees_with_the_model_without_classes_or_kn(self):
+++        lex = mklex()
+++        lm = StubLM(rows=self.SPLIT_ROWS, words=[w for _, w, _ in LEX_ROWS])
+++        sc = DS.Scorer(bd.Table(TABLE_TEXT), lm, P1.Index(lex), DS.Legal(lex))
+++        for prefix in ["ㄉ", "ㄚ", "ㄅ", "ㄋ"]:
+++            units = P1.units_of([prefix])
+++            for ctx in ["下午", "<s>", "沒有這個詞"]:
+++                for digit in (False, True):
+++                    self.assertLessEqual(abs(sc.lp_z(ctx, digit, units) - sc.lp_z_whole(ctx, digit, units)), 1e-9)
++ 
++     def test_context_changes_the_sums_and_digits_select_the_digit_context(self):
++-        lex, lm, sc = world(lm=StubLM(over={("下午", "啊"): 0.5}))
+++        lex, lm, sc = world(lm=StubLM(rows={"下午": {"啊": 2}}))
++         units = P1.units_of(["ㄚ"])
++-        self.assertAlmostEqual(sc.lp_z("下午", False, units), math.log10(0.5 + 10 ** -2.5))      # the word context's own probability for 啊
+++        pa, pb_ = 10 ** -2.0, 10 ** -2.5
+++        self.assertAlmostEqual(sc.lp_z("下午", False, units), math.log10(lm.prob("下午", "啊", pa) + lm.prob("下午", "阿", pb_)))   # the word context's own probability for 啊
+++        self.assertGreater(lm.prob("下午", "啊", pa), pa)
++         self.assertAlmostEqual(sc.lp_z("<s>", False, units), math.log10(10 ** -2.0 + 10 ** -2.5))
++         c, _ = sc.decide("下午", [], ["8"], None, None)                                           # no digits before the tail: word context
++         self.assertAlmostEqual(c[1][2], sc.lp_d("下午", [], False) + sc.lp_z("下午", False, units))
++@@ -539,6 +657,27 @@ class Prediction(unittest.TestCase):
++         self.assertEqual(lm.kn[0], 1.0)                                       # the shared model is not changed
++ 
++ 
+++class GoldenCompare(unittest.TestCase):
+++    """compare_digits_golden.py (contract slowkey-1 §3 item 2): scores may differ in the low bits, nothing else may differ."""
+++
+++    LINE = "0\t8\tflush=0\tctx=-\tbuf=8\tsplits=1,0,-2.5;0,1,-1.0\tchoice=0,1\tcls=Z"
+++
+++    def test_low_bits_pass(self):
+++        import compare_digits_golden as CG
+++        new = self.LINE.replace("-1.0", "-1.0000000000001")
+++        self.assertEqual(CG.compare(self.LINE + "\n", new + "\n"), (2, 1, 2, CG.compare_line(self.LINE, new, 1e-9)[1]))
+++        late = "L\tctx=<s>\tkeys=8\ts_z=-3.5\ts_d=∅"
+++        self.assertTrue(CG.compare_line(late, late.replace("-3.5", "-3.5000000000002"), 1e-9)[0])
+++
+++    def test_everything_else_fails(self):
+++        import compare_digits_golden as CG
+++        for bad in (self.LINE.replace("-1.0", "-1.1"), self.LINE.replace("choice=0,1", "choice=1,0"), self.LINE.replace("splits=1,0", "splits=2,0"),
+++                    self.LINE.replace(";0,1,-1.0", ""), self.LINE.replace("buf=8", "buf=9")):
+++            self.assertFalse(CG.compare_line(self.LINE, bad, 1e-9)[0], bad)
+++        with self.assertRaises(ValueError):
+++            CG.compare(self.LINE + "\n", self.LINE + "\n" + self.LINE + "\n")
+++
+++
++ class Verdicts(unittest.TestCase):
++     def test_choose_theta(self):
++         self.assertEqual(M.choose_theta({0.0: 3, 0.5: 0, 1.0: 0, 2.0: 0}), 0.5)
++diff --git a/eval/golden/digits-score.txt b/eval/golden/digits-score.txt
++index e45c8ea..b090cb6 100644
++--- a/eval/golden/digits-score.txt
+++++ b/eval/golden/digits-score.txt
++@@ -3,15 +3,15 @@
++ # models: bigram.sjlm sha256=e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a classes.sjc sha256=4c1071f2d6fb609c47724ddb1aace69f9b458c2cc69026ea9fe4d4b749a8ff43 kn.sjkn sha256=880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
++ # lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
++ # theta=3.0 beta=1.0 gamma=1.0 mode=score max_buffer=4
++-# generated on Darwin arm64, python 3.15.2
+++# generated on Windows AMD64, python 3.12.10
++ # format: see the module docstring of reference/proto/golden_digits.py
++ ## 1	left=	keys=1⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
++ 1	⏎	flush=1	ctx=-	buf=	splits=	choice=-	cls=DS
++ ## 2	left=	keys=2026su06⏎	chars=年
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759409;0,2,-1.8223230962119825	choice=0,2	cls=ZZ
++-2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754994	choice=3,0	cls=DDD
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759402;0,2,-1.8223230962119843	choice=0,2	cls=ZZ
+++2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754962	choice=3,0	cls=DDD
++ 3	6	flush=0	ctx=<s>	buf=2026	splits=4,0,-5.061923386929491	choice=4,0	cls=DDDD
++ 4	s	flush=0	ctx=<s>	buf=2026	splits=4,1,-5.268452294100262	choice=4,1	cls=DDDDZ
++ 5	u	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZ
++@@ -23,107 +23,107 @@
++ 1	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DS
++ ## 4	left=下午	keys=32u03⏎	chars=點
++ 0	3	flush=0	ctx=下午	buf=	splits=	choice=-	cls=D
++-1	2	flush=0	ctx=下午	buf=2	splits=1,0,-2.462674817685419;0,1,-2.740442585329237	choice=1,0	cls=DD
++-2	u	flush=0	ctx=下午	buf=2	splits=1,1,-8.640535757111198;0,2,-2.74044627188605	choice=0,2	cls=DZZ
+++1	2	flush=0	ctx=下午	buf=2	splits=1,0,-2.462674817685419;0,1,-2.7404425853291388	choice=1,0	cls=DD
+++2	u	flush=0	ctx=下午	buf=2	splits=1,1,-8.640535757111023;0,2,-2.7404462718860243	choice=0,2	cls=DZZ
++ 3	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZ
++ 4	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZZ
++ 5	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZZS
++ ## 5	left=	keys=84⏎	chars=
++-0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843426	choice=1,0	cls=D
+++0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843448	choice=1,0	cls=D
++ 1	4	flush=0	ctx=<s>	buf=84	splits=2,0,-3.5548004777525355;0,2,-2.758099371796114	choice=0,2	cls=ZZ
++ 2	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZS
++ ## 6	left=	keys=84␣⏎	chars=
++-0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843426	choice=1,0	cls=D
+++0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843448	choice=1,0	cls=D
++ 1	4	flush=0	ctx=<s>	buf=84	splits=2,0,-3.5548004777525355;0,2,-2.758099371796114	choice=0,2	cls=ZZ
++ 2	␣	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZS
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZSS
++ ## 7	left=	keys=504⏎	chars=
++-0	5	flush=0	ctx=<s>	buf=5	splits=1,0,-2.165394846599943;0,1,-1.0952564400656282	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=50	splits=2,0,-3.070861399992438;1,1,-6.673208302726548;0,2,-2.6681063433779193	choice=0,2	cls=ZZ
+++0	5	flush=0	ctx=<s>	buf=5	splits=1,0,-2.165394846599943;0,1,-1.0952564400656957	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=50	splits=2,0,-3.070861399992438;1,1,-6.6732083027265405;0,2,-2.668106343377918	choice=0,2	cls=ZZ
++ 2	4	flush=0	ctx=<s>	buf=504	splits=3,0,-4.489217524606617;1,2,-7.280945419426147;0,3,-2.7779610922736713	choice=0,3	cls=ZZZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZS
++ ## 8	left=	keys=1984⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	9	flush=0	ctx=<s>	buf=19	splits=2,0,-2.7348775741766516;1,1,-6.367608157122641;0,2,-2.6671000976692483	choice=0,2	cls=ZZ
++-2	8	flush=0	ctx=<s>	buf=198	splits=3,0,-4.115702522526632;2,1,-7.51055708793127	choice=3,0	cls=DDD
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	9	flush=0	ctx=<s>	buf=19	splits=2,0,-2.7348775741766516;1,1,-6.367608157122634;0,2,-2.667100097669262	choice=0,2	cls=ZZ
+++2	8	flush=0	ctx=<s>	buf=198	splits=3,0,-4.115702522526632;2,1,-7.510557087931265	choice=3,0	cls=DDD
++ 3	4	flush=0	ctx=<s>	buf=1984	splits=4,0,-5.477166164820423;2,2,-7.572009579652823	choice=4,0	cls=DDDD
++ 4	⏎	flush=4	ctx=-	buf=	splits=	choice=-	cls=DDDDS
++ ## 9	left=	keys=20u⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759409;0,2,-1.8223230962119825	choice=0,2	cls=ZZ
++-2	u	flush=0	ctx=<s>	buf=20	splits=2,1,-5.243202860716346	choice=2,1	cls=DDZ
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759402;0,2,-1.8223230962119843	choice=0,2	cls=ZZ
+++2	u	flush=0	ctx=<s>	buf=20	splits=2,1,-5.243202860716316	choice=2,1	cls=DDZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDZS
++ ## 10	left=	keys=101o4⏎	chars=倍
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008351;0,2,-2.6063014090376666	choice=2,0	cls=DD
++-2	1	flush=0	ctx=<s>	buf=101	splits=3,0,-3.3960950912618353;2,1,-5.199959490584705	choice=3,0	cls=DDD
++-3	o	flush=0	ctx=<s>	buf=101	splits=3,1,-20.959547337014094;2,2,-6.25181470518929	choice=2,2	cls=DDZZ
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008344;0,2,-2.6063014090376733	choice=2,0	cls=DD
+++2	1	flush=0	ctx=<s>	buf=101	splits=3,0,-3.3960950912618353;2,1,-5.199959490584668	choice=3,0	cls=DDD
+++3	o	flush=0	ctx=<s>	buf=101	splits=3,1,-20.959547337014094;2,2,-6.251814705189281	choice=2,2	cls=DDZZ
++ 4	4	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDZZZ
++ 5	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDZZZS
++ ## 11	left=	keys=100m06⏎	chars=元
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008351;0,2,-2.6063014090376666	choice=2,0	cls=DD
++-2	0	flush=0	ctx=<s>	buf=100	splits=3,0,-3.4728704587725128;2,1,-6.987019565641041	choice=3,0	cls=DDD
++-3	m	flush=0	ctx=<s>	buf=100	splits=3,1,-5.240834168660745	choice=3,1	cls=DDDZ
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008344;0,2,-2.6063014090376733	choice=2,0	cls=DD
+++2	0	flush=0	ctx=<s>	buf=100	splits=3,0,-3.4728704587725128;2,1,-6.987019565641034	choice=3,0	cls=DDD
+++3	m	flush=0	ctx=<s>	buf=100	splits=3,1,-5.240834168660744	choice=3,1	cls=DDDZ
++ 4	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZ
++ 5	6	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZZ
++ 6	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZZS
++ ## 12	left=	keys=1m,4⏎	chars=月
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	m	flush=0	ctx=<s>	buf=1	splits=1,1,-3.308468665382074	choice=1,1	cls=DZ
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	m	flush=0	ctx=<s>	buf=1	splits=1,1,-3.308468665382072	choice=1,1	cls=DZ
++ 2	,	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZ
++ 3	4	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZ
++ 4	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZS
++ ## 13	left=	keys=3.14⏎	chars=
++ 0	3	flush=0	ctx=<s>	buf=	splits=	choice=-	cls=D
++-1	.	flush=0	ctx=<s>	buf=.	splits=1,0,-4.1740340450172475;0,1,-5.693507420235534	choice=1,0	cls=DD
++-2	1	flush=0	ctx=<s>	buf=.1	splits=2,0,-5.028600818004842;1,1,-6.832465217327712	choice=2,0	cls=DDD
+++1	.	flush=0	ctx=<s>	buf=.	splits=1,0,-4.1740340450172475;0,1,-5.693507420235532	choice=1,0	cls=DD
+++2	1	flush=0	ctx=<s>	buf=.1	splits=2,0,-5.028600818004842;1,1,-6.832465217327675	choice=2,0	cls=DDD
++ 3	4	flush=0	ctx=<s>	buf=.14	splits=3,0,-6.390064460298632	choice=3,0	cls=DDDD
++ 4	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDDS
++ ## 14	left=	keys=25␣⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	5	flush=0	ctx=<s>	buf=25	splits=2,0,-3.1337464542328197;1,1,-4.282887457696937	choice=2,0	cls=DD
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	5	flush=0	ctx=<s>	buf=25	splits=2,0,-3.1337464542328197;1,1,-4.2828874576969005	choice=2,0	cls=DD
++ 2	␣	flush=0	ctx=<s>	buf=25	splits=1,2,-5.299622405392212;2,0,-3.6358346889620012	choice=2,0	cls=DDS
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDSS
++ ## 15	left=	keys=2.␣⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	.	flush=0	ctx=<s>	buf=2.	splits=2,0,-3.800519746298534;1,1,-5.31999312151682;0,2,-2.361486447734005	choice=0,2	cls=ZZ
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	.	flush=0	ctx=<s>	buf=2.	splits=2,0,-3.800519746298534;1,1,-5.319993121516818;0,2,-2.361486447733996	choice=0,2	cls=ZZ
++ 2	␣	flush=0	ctx=<s>	buf=2.	splits=1,2,-5.320606965333118;0,3,-2.3932553846437306;2,0,-4.302607981027715	choice=0,3	cls=ZZZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZS
++ ## 16	left=	keys=1258901258⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	2	flush=0	ctx=<s>	buf=12	splits=2,0,-2.604413372514623;1,1,-4.020034165371244	choice=2,0	cls=DD
++-2	5	flush=0	ctx=<s>	buf=125	splits=3,0,-3.9883132272204147;2,1,-5.04925643481895	choice=3,0	cls=DDD
++-3	8	flush=0	ctx=<s>	buf=1258	splits=4,0,-5.3122456932500075;3,1,-8.921871759122741;2,2,-7.427865684397021	choice=4,0	cls=DDDD
++-4	9	flush=1	ctx=<s>	buf=2589	splits=4,0,-7.233813927495799;3,1,-9.529696454371447	choice=4,0	cls=DDDDD
++-5	0	flush=1	ctx=<s>	buf=5890	splits=4,0,-8.218132018955664;3,1,-11.58237560922966	choice=4,0	cls=DDDDDD
++-6	1	flush=1	ctx=<s>	buf=8901	splits=4,0,-9.00217080669637;3,1,-11.086950769255228	choice=4,0	cls=DDDDDDD
++-7	2	flush=1	ctx=<s>	buf=9012	splits=4,0,-9.980877765964744;3,1,-11.359667224705346	choice=4,0	cls=DDDDDDDD
++-8	5	flush=1	ctx=<s>	buf=0125	splits=4,0,-11.27902284711395;3,1,-12.705855916442854	choice=4,0	cls=DDDDDDDDD
++-9	8	flush=1	ctx=<s>	buf=1258	splits=4,0,-12.701171241948309;3,1,-15.976375813654268;2,2,-15.084465166020927	choice=4,0	cls=DDDDDDDDDD
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	2	flush=0	ctx=<s>	buf=12	splits=2,0,-2.604413372514623;1,1,-4.020034165371213	choice=2,0	cls=DD
+++2	5	flush=0	ctx=<s>	buf=125	splits=3,0,-3.9883132272204147;2,1,-5.049256434818914	choice=3,0	cls=DDD
+++3	8	flush=0	ctx=<s>	buf=1258	splits=4,0,-5.3122456932500075;3,1,-8.921871759122737;2,2,-7.42786568439702	choice=4,0	cls=DDDD
+++4	9	flush=1	ctx=<s>	buf=2589	splits=4,0,-7.233813927495799;3,1,-9.52969645437144	choice=4,0	cls=DDDDD
+++5	0	flush=1	ctx=<s>	buf=5890	splits=4,0,-8.218132018955664;3,1,-11.582375609229652	choice=4,0	cls=DDDDDD
+++6	1	flush=1	ctx=<s>	buf=8901	splits=4,0,-9.00217080669637;3,1,-11.086950769255193	choice=4,0	cls=DDDDDDD
+++7	2	flush=1	ctx=<s>	buf=9012	splits=4,0,-9.980877765964744;3,1,-11.359667224705314	choice=4,0	cls=DDDDDDDD
+++8	5	flush=1	ctx=<s>	buf=0125	splits=4,0,-11.27902284711395;3,1,-12.705855916442818	choice=4,0	cls=DDDDDDDDD
+++9	8	flush=1	ctx=<s>	buf=1258	splits=4,0,-12.701171241948309;3,1,-15.976375813654265;2,2,-15.084465166020925	choice=4,0	cls=DDDDDDDDDD
++ 10	⏎	flush=4	ctx=-	buf=	splits=	choice=-	cls=DDDDDDDDDDS
++ ## 17	left=	keys=2026/10/15⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759409;0,2,-1.8223230962119825	choice=0,2	cls=ZZ
++-2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754994	choice=3,0	cls=DDD
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759402;0,2,-1.8223230962119843	choice=0,2	cls=ZZ
+++2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754962	choice=3,0	cls=DDD
++ 3	6	flush=0	ctx=<s>	buf=2026	splits=4,0,-5.061923386929491	choice=4,0	cls=DDDD
++ 4	/	flush=1	ctx=<s>	buf=026/	splits=4,0,-8.740912672653028;3,1,-24.273216865055026	choice=4,0	cls=DDDDD
++-5	1	flush=1	ctx=<s>	buf=26/1	splits=4,0,-9.648455396602216;3,1,-11.302414279330552	choice=4,0	cls=DDDDDD
++-6	0	flush=1	ctx=<s>	buf=6/10	splits=4,0,-10.509269551853599;3,1,-14.304334221958117;2,2,-12.011823331307784	choice=4,0	cls=DDDDDDD
+++5	1	flush=1	ctx=<s>	buf=26/1	splits=4,0,-9.648455396602216;3,1,-11.302414279330517	choice=4,0	cls=DDDDDD
+++6	0	flush=1	ctx=<s>	buf=6/10	splits=4,0,-10.509269551853599;3,1,-14.30433422195811;2,2,-12.01182333130778	choice=4,0	cls=DDDDDDD
++ 7	/	flush=1	ctx=<s>	buf=/10/	splits=4,0,-13.375861764261748;3,1,-30.208182678618066	choice=4,0	cls=DDDDDDDD
++-8	1	flush=1	ctx=<s>	buf=10/1	splits=4,0,-14.144673763692758;3,1,-16.314428024745997	choice=4,0	cls=DDDDDDDDD
++-9	5	flush=1	ctx=<s>	buf=0/15	splits=4,0,-15.569897064882927;3,1,-16.511190278782788	choice=4,0	cls=DDDDDDDDDD
+++8	1	flush=1	ctx=<s>	buf=10/1	splits=4,0,-14.144673763692758;3,1,-16.314428024745958	choice=4,0	cls=DDDDDDDDD
+++9	5	flush=1	ctx=<s>	buf=0/15	splits=4,0,-15.569897064882927;3,1,-16.511190278782752	choice=4,0	cls=DDDDDDDDDD
++ 10	⏎	flush=4	ctx=-	buf=	splits=	choice=-	cls=DDDDDDDDDDS
++ ## 18	left=	keys=1-2⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	-	flush=0	ctx=<s>	buf=1-	splits=2,0,-3.8081985874432247;1,1,-6.066578157791284	choice=2,0	cls=DD
++-2	2	flush=0	ctx=<s>	buf=1-2	splits=3,0,-4.802425782181878;2,1,-6.129848779172919	choice=3,0	cls=DDD
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	-	flush=0	ctx=<s>	buf=1-	splits=2,0,-3.8081985874432247;1,1,-6.066578157791273	choice=2,0	cls=DD
+++2	2	flush=0	ctx=<s>	buf=1-2	splits=3,0,-4.802425782181878;2,1,-6.129848779172887	choice=3,0	cls=DDD
++ 3	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 19	left=價格	keys=300m06⏎	chars=元
++ 0	3	flush=0	ctx=價格	buf=	splits=	choice=-	cls=D
++-1	0	flush=0	ctx=價格	buf=0	splits=1,0,-4.34474802450844;0,1,-9.750709241968957	choice=1,0	cls=DD
+++1	0	flush=0	ctx=價格	buf=0	splits=1,0,-4.34474802450844;0,1,-9.750709241968956	choice=1,0	cls=DD
++ 2	0	flush=0	ctx=價格	buf=00	splits=2,0,-5.276090165006711;1,1,-10.593853586601647	choice=2,0	cls=DDD
++-3	m	flush=0	ctx=價格	buf=00	splits=2,1,-6.4711532538567536	choice=2,1	cls=DDDZ
+++3	m	flush=0	ctx=價格	buf=00	splits=2,1,-6.471153253856738	choice=2,1	cls=DDDZ
++ 4	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZ
++ 5	6	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZZ
++ 6	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDZZZS
++@@ -133,18 +133,18 @@
++ 2	4	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZ
++ 3	g	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZ
++ 4	4	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZZ
++-5	1	flush=0	ctx=測試	buf=1	splits=1,0,-3.012589203122623;0,1,-1.412899885080648	choice=0,1	cls=ZZZZZZ
++-6	2	flush=0	ctx=測試	buf=12	splits=2,0,-3.9809408107555;1,1,-7.078612596534569	choice=2,0	cls=ZZZZZDD
+++5	1	flush=0	ctx=測試	buf=1	splits=1,0,-3.012589203122623;0,1,-1.4128998850806709	choice=0,1	cls=ZZZZZZ
+++6	2	flush=0	ctx=測試	buf=12	splits=2,0,-3.9809408107555;1,1,-7.07861259653443	choice=2,0	cls=ZZZZZDD
++ 7	3	flush=0	ctx=測試	buf=123	splits=3,0,-5.348682304212867	choice=3,0	cls=ZZZZZDDD
++ 8	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=ZZZZZDDDS
++ ## 21	left=你	keys=5j03⏎	chars=轉
++-0	5	flush=0	ctx=你	buf=5	splits=1,0,-3.9405446445130883;0,1,-1.0919764993039074	choice=0,1	cls=Z
++-1	j	flush=0	ctx=你	buf=5	splits=1,1,-7.716050601463751;0,2,-1.9807774406528615	choice=0,2	cls=ZZ
+++0	5	flush=0	ctx=你	buf=5	splits=1,0,-3.9405446445130883;0,1,-1.0919764993040566	choice=0,1	cls=Z
+++1	j	flush=0	ctx=你	buf=5	splits=1,1,-7.716050601463703;0,2,-1.980777440652823	choice=0,2	cls=ZZ
++ 2	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZ
++ 3	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZ
++ 4	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZS
++ ## 22	left=	keys=1␣⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
++ 1	␣	flush=0	ctx=<s>	buf=1	splits=1,0,-2.2004722083707313	choice=1,0	cls=DS
++ 2	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DSS
++ ## 23	left=	keys=3⏎	chars=
++@@ -152,48 +152,48 @@
++ 1	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DS
++ ## 24	left=	keys=6.5⏎	chars=
++ 0	6	flush=0	ctx=<s>	buf=	splits=	choice=-	cls=D
++-1	.	flush=0	ctx=<s>	buf=.	splits=1,0,-4.249692486045808;0,1,-5.769165861264093	choice=1,0	cls=DD
++-2	5	flush=0	ctx=<s>	buf=.5	splits=2,0,-5.633592340751599;1,1,-6.694535548350134	choice=2,0	cls=DDD
+++1	.	flush=0	ctx=<s>	buf=.	splits=1,0,-4.249692486045808;0,1,-5.769165861264091	choice=1,0	cls=DD
+++2	5	flush=0	ctx=<s>	buf=.5	splits=2,0,-5.633592340751599;1,1,-6.694535548350098	choice=2,0	cls=DDD
++ 3	⏎	flush=2	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 25	left=	keys=0.5⏎	chars=
++-0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340639	choice=1,0	cls=D
++-1	.	flush=0	ctx=<s>	buf=0.	splits=2,0,-3.737634692058152;1,1,-5.257108067276437	choice=2,0	cls=DD
++-2	5	flush=0	ctx=<s>	buf=0.5	splits=3,0,-5.121534546763944;2,1,-6.18247775436248	choice=3,0	cls=DDD
+++0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340642	choice=1,0	cls=D
+++1	.	flush=0	ctx=<s>	buf=0.	splits=2,0,-3.737634692058152;1,1,-5.257108067276436	choice=2,0	cls=DD
+++2	5	flush=0	ctx=<s>	buf=0.5	splits=3,0,-5.121534546763944;2,1,-6.182477754362443	choice=3,0	cls=DDD
++ 3	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 26	left=我們	keys=2026su062k7⏎	chars=年的
++-0	2	flush=0	ctx=我們	buf=2	splits=1,0,-3.758545822787953;0,1,-1.0951375149301	choice=0,1	cls=Z
++-1	0	flush=0	ctx=我們	buf=20	splits=2,0,-4.664012376180448;1,1,-9.893882334585285;0,2,-2.4313898314347355	choice=0,2	cls=ZZ
++-2	2	flush=0	ctx=我們	buf=202	splits=3,0,-5.658239570919102;2,1,-8.553770208525568	choice=3,0	cls=DDD
+++0	2	flush=0	ctx=我們	buf=2	splits=1,0,-3.758545822787953;0,1,-1.0951375149301605	choice=0,1	cls=Z
+++1	0	flush=0	ctx=我們	buf=20	splits=2,0,-4.664012376180448;1,1,-9.893882334585284;0,2,-2.431389831434733	choice=0,2	cls=ZZ
+++2	2	flush=0	ctx=我們	buf=202	splits=3,0,-5.658239570919102;2,1,-8.553770208525615	choice=3,0	cls=DDD
++ 3	6	flush=0	ctx=我們	buf=2026	splits=4,0,-7.044747023084641	choice=4,0	cls=DDDD
++-4	s	flush=0	ctx=我們	buf=2026	splits=4,1,-9.08859250207906	choice=4,1	cls=DDDDZ
+++4	s	flush=0	ctx=我們	buf=2026	splits=4,1,-9.088592502079024	choice=4,1	cls=DDDDZ
++ 5	u	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZ
++ 6	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZZ
++ 7	6	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZZZ
++-8	2	flush=0	ctx=年	buf=2	splits=1,0,-1.1463239853985923;0,1,-0.8986464225805062	choice=0,1	cls=DDDDZZZZZ
++-9	k	flush=0	ctx=年	buf=2	splits=1,1,-12.175467111902202;0,2,-1.1519562894805442	choice=0,2	cls=DDDDZZZZZZ
+++8	2	flush=0	ctx=年	buf=2	splits=1,0,-1.1463239853985923;0,1,-0.8986464225804072	choice=0,1	cls=DDDDZZZZZ
+++9	k	flush=0	ctx=年	buf=2	splits=1,1,-12.175467111902218;0,2,-1.151956289480546	choice=0,2	cls=DDDDZZZZZZ
++ 10	7	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZZZZZZ
++ 11	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDZZZZZZZS
++ ## 27	left=	keys=10⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008351;0,2,-2.6063014090376666	choice=2,0	cls=DD
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=10	splits=2,0,-2.541528318274241;1,1,-6.143875221008344;0,2,-2.6063014090376733	choice=2,0	cls=DD
++ 2	⏎	flush=2	ctx=-	buf=	splits=	choice=-	cls=DDS
++ ## 28	left=下午	keys=2⏎	chars=
++-0	2	flush=0	ctx=下午	buf=2	splits=1,0,-1.1208089113338282;0,1,-1.3064919845127618	choice=1,0	cls=D
+++0	2	flush=0	ctx=下午	buf=2	splits=1,0,-1.1208089113338282;0,1,-1.3064919845129113	choice=1,0	cls=D
++ 1	⏎	flush=1	ctx=-	buf=	splits=	choice=-	cls=DS
++ ## 29	left=下午	keys=20⏎	chars=
++-0	2	flush=0	ctx=下午	buf=2	splits=1,0,-1.1208089113338282;0,1,-1.3064919845127618	choice=1,0	cls=D
++-1	0	flush=0	ctx=下午	buf=20	splits=2,0,-2.0262754647263232;1,1,-9.404233693793381;0,2,-3.2281229867975525	choice=2,0	cls=DD
+++0	2	flush=0	ctx=下午	buf=2	splits=1,0,-1.1208089113338282;0,1,-1.3064919845129113	choice=1,0	cls=D
+++1	0	flush=0	ctx=下午	buf=20	splits=2,0,-2.0262754647263232;1,1,-9.404233693793378;0,2,-3.2281229867975503	choice=2,0	cls=DD
++ 2	⏎	flush=2	ctx=-	buf=	splits=	choice=-	cls=DDS
++ ## 30	left=	keys=2020␣⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759409;0,2,-1.8223230962119825	choice=0,2	cls=ZZ
++-2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754994	choice=3,0	cls=DDD
++-3	0	flush=0	ctx=<s>	buf=2020	splits=4,0,-4.549865592941837;3,1,-8.278786200278462;2,2,-6.690951421273752	choice=4,0	cls=DDDD
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759402;0,2,-1.8223230962119843	choice=0,2	cls=ZZ
+++2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754962	choice=3,0	cls=DDD
+++3	0	flush=0	ctx=<s>	buf=2020	splits=4,0,-4.549865592941837;3,1,-8.278786200278455;2,2,-6.690951421273745	choice=4,0	cls=DDDD
++ 4	␣	flush=0	ctx=<s>	buf=2020	splits=3,2,-8.40184893435147;2,3,-7.095402721069549;4,0,-4.600180405311366	choice=4,0	cls=DDDDS
++ 5	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDSS
++ ## 31	left=比賽用嗎	keys=1ul3⏎	chars=表
++-0	1	flush=0	ctx=嗎	buf=1	splits=1,0,-1.9167278944195933;0,1,-2.224210649294407	choice=1,0	cls=D
++-1	u	flush=0	ctx=嗎	buf=1	splits=1,1,-4.531701517223266;0,2,-3.1282314038255947	choice=0,2	cls=ZZ
+++0	1	flush=0	ctx=嗎	buf=1	splits=1,0,-1.9167278944195933;0,1,-2.2242106492944704	choice=1,0	cls=D
+++1	u	flush=0	ctx=嗎	buf=1	splits=1,1,-4.531701517223119;0,2,-3.1282314038255823	choice=0,2	cls=ZZ
++ 2	l	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZ
++ 3	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZ
++ 4	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZS
++diff --git a/eval/golden/digits-reorder.txt b/eval/golden/digits-reorder.txt
++index a5850dd..4b0896b 100644
++--- a/eval/golden/digits-reorder.txt
+++++ b/eval/golden/digits-reorder.txt
++@@ -3,53 +3,53 @@
++ # models: bigram.sjlm sha256=e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a classes.sjc sha256=4c1071f2d6fb609c47724ddb1aace69f9b458c2cc69026ea9fe4d4b749a8ff43 kn.sjkn sha256=880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
++ # lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
++ # theta=3.0 beta=1.0 gamma=1.0 mode=score max_buffer=4 rho=7.0 rho_sym=4.0
++-# generated on Darwin arm64, python 3.15.2
+++# generated on Windows AMD64, python 3.12.10
++ # format: the `## n` rows and key lines are those of digits-score.txt (decide with reorder on); an `L` line is one `late_decision` call: `L\tctx=\tbefore=\tkeys=\tpend=\tclosing=\trho=\trho_sym=\ttake=\tmerge=\ts_z=\ts_d=[\tleft=\tscript=]`, ∅ is none
++ ## 1	left=	keys=014⏎	chars=
++-0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340639	choice=1,0	cls=D
++-1	1	flush=0	ctx=<s>	buf=01	splits=2,0,-2.541528318274241;1,1,-4.433590513462692	choice=2,0	cls=DD
+++0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340642	choice=1,0	cls=D
+++1	1	flush=0	ctx=<s>	buf=01	splits=2,0,-2.541528318274241;1,1,-4.433590513462654	choice=2,0	cls=DD
++ 2	4	flush=0	ctx=<s>	buf=014	splits=3,0,-3.95988444288842;0,3,-10.20109536586752	choice=3,0	cls=DDD
++ 3	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 2	left=	keys=01␣⏎	chars=
++-0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340639	choice=1,0	cls=D
++-1	1	flush=0	ctx=<s>	buf=01	splits=2,0,-2.541528318274241;1,1,-4.433590513462692	choice=2,0	cls=DD
+++0	0	flush=0	ctx=<s>	buf=0	splits=1,0,-1.712837132392423;0,1,-2.725189901340642	choice=1,0	cls=D
+++1	1	flush=0	ctx=<s>	buf=01	splits=2,0,-2.541528318274241;1,1,-4.433590513462654	choice=2,0	cls=DD
++ 2	␣	flush=0	ctx=<s>	buf=01	splits=0,3,-10.296536334605351;2,0,-3.0436165530034223	choice=2,0	cls=DDS
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDSS
++ ## 3	left=	keys=824⏎	chars=
++-0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843426	choice=1,0	cls=D
++-1	2	flush=0	ctx=<s>	buf=82	splits=2,0,-3.13067154787701;1,1,-4.546292340733631	choice=2,0	cls=DD
+++0	8	flush=0	ctx=<s>	buf=8	splits=1,0,-2.162319940244133;0,1,-2.4263873187843448	choice=1,0	cls=D
+++1	2	flush=0	ctx=<s>	buf=82	splits=2,0,-3.13067154787701;1,1,-4.5462923407336	choice=2,0	cls=DD
++ 2	4	flush=0	ctx=<s>	buf=824	splits=3,0,-4.549027672491189;0,3,-9.04350292186512	choice=3,0	cls=DDD
++ 3	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 4	left=	keys=/54⏎	chars=
++ 0	/	flush=0	ctx=<s>	buf=/	splits=1,0,-3.663607439772579;0,1,-5.935182114662539	choice=1,0	cls=D
++-1	5	flush=0	ctx=<s>	buf=/5	splits=2,0,-5.0216317073725945;1,1,-6.170772710836711	choice=2,0	cls=DD
+++1	5	flush=0	ctx=<s>	buf=/5	splits=2,0,-5.0216317073725945;1,1,-6.170772710836674	choice=2,0	cls=DD
++ 2	4	flush=0	ctx=<s>	buf=/54	splits=3,0,-6.439987831986773;1,2,-6.710532765757708;0,3,-6.590577587570162	choice=0,3	cls=ZZZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZS
++ ## 5	left=	keys=.2␣⏎	chars=
++-0	.	flush=0	ctx=<s>	buf=.	splits=1,0,-2.832168138665657;0,1,-2.9413426543072	choice=1,0	cls=D
++-1	2	flush=0	ctx=<s>	buf=.2	splits=2,0,-3.800519746298534;1,1,-5.216140539155155	choice=2,0	cls=DD
+++0	.	flush=0	ctx=<s>	buf=.	splits=1,0,-2.832168138665657;0,1,-2.9413426543072014	choice=1,0	cls=D
+++1	2	flush=0	ctx=<s>	buf=.2	splits=2,0,-3.800519746298534;1,1,-5.216140539155123	choice=2,0	cls=DD
++ 2	␣	flush=0	ctx=<s>	buf=.2	splits=0,3,-6.39325538464373;2,0,-4.302607981027715	choice=0,3	cls=ZZZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZS
++ ## 6	left=	keys=913⏎	chars=
++ 0	9	flush=0	ctx=<s>	buf=9	splits=1,0,-1.9061863882948336;0,1,-2.653342538267698	choice=1,0	cls=D
++-1	1	flush=0	ctx=<s>	buf=91	splits=2,0,-2.7348775741766516;1,1,-4.626939769365102	choice=2,0	cls=DD
+++1	1	flush=0	ctx=<s>	buf=91	splits=2,0,-2.7348775741766516;1,1,-4.626939769365065	choice=2,0	cls=DD
++ 2	3	flush=0	ctx=<s>	buf=913	splits=3,0,-4.102619067634019;0,3,-10.292515976616077	choice=3,0	cls=DDD
++ 3	⏎	flush=3	ctx=-	buf=	splits=	choice=-	cls=DDDS
++ ## 7	left=	keys=184⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	8	flush=0	ctx=<s>	buf=18	splits=2,0,-2.991011126125951;1,1,-6.474063487396169;0,2,-2.4825072116403524	choice=0,2	cls=ZZ
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	8	flush=0	ctx=<s>	buf=18	splits=2,0,-2.991011126125951;1,1,-6.4740634873961636;0,2,-2.4825072116403555	choice=0,2	cls=ZZ
++ 2	4	flush=0	ctx=<s>	buf=184	splits=3,0,-4.40936725074013;1,2,-6.535515979117722;0,3,-2.8666962027456813	choice=0,3	cls=ZZZ
++ 3	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZS
++ ## 8	left=	keys=2026⏎	chars=
++-0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974498799	choice=0,1	cls=Z
++-1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759409;0,2,-1.8223230962119825	choice=0,2	cls=ZZ
++-2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754994	choice=3,0	cls=DDD
+++0	2	flush=0	ctx=<s>	buf=2	splits=1,0,-1.7757221866328048;0,1,-1.1191311974499802	choice=0,1	cls=Z
+++1	0	flush=0	ctx=<s>	buf=20	splits=2,0,-2.6811887400253003;1,1,-6.283535642759402;0,2,-1.8223230962119843	choice=0,2	cls=ZZ
+++2	2	flush=0	ctx=<s>	buf=202	splits=3,0,-3.675415934763953;2,1,-5.002838931754962	choice=3,0	cls=DDD
++ 3	6	flush=0	ctx=<s>	buf=2026	splits=4,0,-5.061923386929491	choice=4,0	cls=DDDD
++ 4	⏎	flush=4	ctx=-	buf=	splits=	choice=-	cls=DDDDS
++ ## 9	left=	keys=1284⏎	chars=
++-0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.233520519813729	choice=0,1	cls=Z
++-1	2	flush=0	ctx=<s>	buf=12	splits=2,0,-2.604413372514623;1,1,-4.020034165371244	choice=2,0	cls=DD
++-2	8	flush=0	ctx=<s>	buf=128	splits=3,0,-3.9852383208646045;2,1,-7.3800928862692405;1,2,-5.330528160298235	choice=3,0	cls=DDD
+++0	1	flush=0	ctx=<s>	buf=1	splits=1,0,-1.6360617648817457;0,1,-1.2335205198137305	choice=0,1	cls=Z
+++1	2	flush=0	ctx=<s>	buf=12	splits=2,0,-2.604413372514623;1,1,-4.020034165371213	choice=2,0	cls=DD
+++2	8	flush=0	ctx=<s>	buf=128	splits=3,0,-3.9852383208646045;2,1,-7.380092886269237;1,2,-5.330528160298214	choice=3,0	cls=DDD
++ 3	4	flush=0	ctx=<s>	buf=1284	splits=4,0,-5.346701963158394;2,2,-7.441545377990794;1,3,-5.4274923365716266	choice=4,0	cls=DDDD
++ 4	⏎	flush=4	ctx=-	buf=	splits=	choice=-	cls=DDDDS
++ L	ctx=<s>	before=∅	keys=.	pend=u	closing=3	rho=7.0	rho_sym=4.0	take=1	merge=1	s_z=-2.8937405065148587	s_d=-6.518902180786238	left=∅	script=. u 3
++diff --git a/docs/spec/english-mixed.md b/docs/spec/english-mixed.md
++index 788c93f..c2ac1bd 100644
++--- a/docs/spec/english-mixed.md
+++++ b/docs/spec/english-mixed.md
++@@ -265,10 +265,16 @@
++ - 切分 (m, t) 的分數 S＝lpD ＋ lpZ；d＝已吐出的數字鍵數＋m。
++   - lpD：d＝0 → 0；否則 log P(D | C) ＋ log P_len(d | 結束或未結束) ＋ 串的前 d 個鍵的 Σ log P_ch；t > 0 或這是邊界時用「結束」。相加順序：P(D | C)、P_len、再依鍵序加 P_ch。
++   - lpZ：t＝0 → 0；否則 log Σ_{w 與尾段相容} P(w | C′)。d＝0 時 C′ 是詞語境 C，用機率 `lm.prob(C, w, pb)`（不是 λ 混合分數：lpD 與數字語境都是機率，同一鍵的各切分才可比）；d ≥ 1 時 C′ 是數字語境 (v＝C, D)，用 §7.2。「相容」與 `predict` 同一套（桶、`compat_prefix`，每個詞取最佳相容讀音的 lp 算 P(w)）。尾段是完成的音節時，「相容」＝讀音以那個完整音節開頭。
+++  - **lpZ 的拆法**（`Scorer::lp_z_split`；尾段是**一個未完成單位**時用，也就是 `units` 只有一個、`done` 為假，慢鍵就是這一類；其他尾段照上面逐詞相加，函式是 `lp_z_whole`）：值和逐詞相加的總和數學上相等，浮點只差加法的順序（差 ≤ 1e-9，log10），改成「只掃前文真的看過的詞，加上查一次事先算好的前綴總和」。相容詞＝桶（單位的字元開頭的讀音）裡每個詞一次，分數取它在桶裡第一個（也就是最高分）的條目，所以一個詞和前綴相容、以及它的 lp，只看它還有效的條目（被詞包層接管的核心讀音不算，層的條目算）的第一個音節是否以前綴開頭。
+++    - **數字語境**（`p_w_given_vd`，兩層加法平滑，γ＝1）：base(w)＝(N(D→w)＋γ·pb(w))／(nd＋γ)；v 有 Q 列時 P＝(N(v,D→w)＋γ·base(w))／(q＋γ)，沒有時 P＝base。所以總和＝Σ base 或 (Σ N(v,D→w)＋γ·Σ base)／(q＋γ)，Σ base＝(Σ N(D→w)＋γ·Σ pb)／(nd＋γ)。Σ pb 查前綴表（依設定檔的 Kneser-Ney β 分兩份），Σ N(D→w)（整數，順序無關）是 `W` 列裡相容詞的次數總和，建引擎時依前綴算好（`DigitSums`），Σ N(v,D→w) 只掃 v 的 `P` 列（只在 v 有 Q 列時）裡相容的詞。
+++    - **一般語境**（`prob_back`，不套 Kneser-Ney）：前文看過的接續詞（計數 k ≠ 0，依詞的模型編號由小到大）P＝(k−d)／tot＋back·pb；其他詞 P＝back·B(w)，B(w)＝(1−μ)·pb＋μ·Pc[c(v)][c(w)]·emit(w)（前文與 w 都有類別），否則 B(w)＝pb；沒有前文的列時 back＝1。所以總和＝seen＋back·all_b，seen＝Σ（看過且相容的詞）[(k−d)／tot＋back·(pb−B(w))]，all_b＝Σ（前綴的全部詞）B(w)。前文沒有類別時 all_b＝Σ pb；有類別時 all_b＝Σ_無類別的詞 pb＋(1−μ)·Σ_有類別的詞 pb＋μ·Σ_類別 Pc[c(v)][c]·E_c，E_c＝前綴裡類別 c 的相容詞的 emit 總和（類別由小到大，只加非零的）。
+++    - **加總順序**（`reference/proto/digits_score.py` 的 `lp_z_split` 照同一個順序逐位元相同）：前綴表的每個總和依桶的順序由左到右加（每個詞只算它在桶裡的第一個條目）；數字語境先算 Σ base 再套 Q 列的式子；一般語境先把看過的詞照模型編號由小到大加成 seen，再加 `back·all_b`。
+++    - **前綴表**：核心部分跟著主詞庫建一次（`IndexCore`，所有詞包組合共用）；詞包層的部分在層建好時算：只重算「層帶來的詞」與「核心條目被層接管的詞」對各前綴的貢獻（差值），不重掃桶。換詞包時層的部分跟著換。前綴沒有相容詞時（含層把它的詞都換掉）總和是 0，`lp_z` 為 −∞。
+++    - 浮點只差順序：三份 digits golden 照 `reference/proto/golden_digits.py` 重做後，和重做前相比，每一列的非分數欄位（選擇、緩衝、flush、語境、切法清單）逐項相同，分數差 ≤ 1e-9（`reference/proto/compare_digits_golden.py`）。
++ - **θ ＝ 3**：尾段是完成的音節（聲調或空白）時，不含任何數字（d＝0）的注音切分分數加 θ 再比，含數字的注音切分不加；全數字切分的分數要**嚴格大於**最好的注音切分（加過 θ）才贏，否則取最好的注音切分（注音之間平手取尾段較長）。θ 只保護「整串都當注音」的讀法；串裡已經有數字時只是在判定數字串在哪裡結束。不在字母表的注音鍵（`u j m i k , o l p ;` 與字母）當場判定、之後改不回來，所以也算「完成」，同樣套 θ。
++ - **顛倒的尾段**（`decide` 的參數 `reorder`，保護開著時由引擎傳 `Some((RHO, RHO_SYM))`，關著傳 `None`；只在 closing，也就是聲調鍵或空白）：尾段照打的順序不是合法尾段時，把尾段收尾鍵以外的鍵照欄位排（每欄至多一鍵，同欄兩鍵、不是符號鍵都不成立）、收尾鍵放最後，再問一次合法性；成立就多一個切分，分數扣 ρ。`RHO` ＝ 7、`RHO_SYM` ＝ 4（用於這一串的第一個鍵——已吐出的第一個，否則緩衝的第一個——是 `.` `/` `-` 時）；常數在 `core/src/digits.rs`，為什麼是這兩個值見 §15。其餘切分、θ 的套用、選擇規則不變。`reorder` 為 `None` 時輸出與沒有這條規則時逐位元相同。
++ - **其他鍵**：分數最大的切分。平手：目前顯示的數字總數不變的優先，沒有就取 t 較大者（偏注音）；串的第一個鍵沒有「目前顯示」，平手取注音。
++-- 同一串每鍵重算、可以翻轉（「ㄅㄞ」→「198」→「1984」）；翻轉只影響緩衝，已吐出的 token 不動。每鍵最多 5 個切分，各一次相容掃描，只在緩衝非空時。
+++- 同一串每鍵重算、可以翻轉（「ㄅㄞ」→「198」→「1984」）；翻轉只影響緩衝，已吐出的 token 不動。每鍵最多 5 個切分，各一次 `lp_z`（尾段是一個未完成單位時不掃桶，見「lpZ 的拆法」），只在緩衝非空時。
++ 
++ ### 7.4 各鍵
++ 
++@@ -411,6 +417,7 @@
++ - `core/tests/engine_mixed.rs` 的字母詞部分（合成的表，不讀出貨列的次數）：收尾鍵切分 `shift_letter_and_a_reading_split_at_space`、`shift_letter_and_a_reading_split_at_a_tone_key`、`a_one_symbol_syllable_splits_with_a_row`、`two_letters_and_a_reading`、`only_a_shift_run_at_the_end_splits`、`english_words_are_untouched`、`without_a_hit_every_key_is_as_without_the_table`；進解碼器 `the_mixed_word_competes_in_the_decoder`（T恤＋ㄕˋ、K書＋ㄕˋ、T字＋ㄎㄨˋ，加分換成很小的值時輸給一般的詞，長短兩列）、`the_edge_does_not_look_at_the_cursor`（「K是」在 K 後面插入 ㄕㄨ 是「K書是」）、`the_tokens_writing_follows_the_path`、`another_word_stays`、`a_chosen_writing_stops_the_edge`（`cp` 選成 `Cp` 再打 ㄓˊ）、`a_chosen_writing_takes_the_mixed_word_away`（「T恤」的 T 選成 `t`）、`backspace_goes_unit_by_unit`、`the_automatic_word_is_not_learned`、`the_digit_layer_closes_the_syllable_too`（App 的建法，`5 6` 經過數字列）；App 的建法（出貨模型、會意與常談、App 預設詞包）：`every_shipped_row_alone_is_its_writing_in_the_six_settings`（六種設定下每一列單獨打完都是寫法欄；沒有英文在前面時同樣的讀音和沒有表的引擎相同、而且會意確實換掉其中一些）、`the_scan_rows_split_no_more_than_measured`（§14 兩支掃描的固定子集 `eval/dev/mixed-words/follow.tsv`，錯的組數不得多於量到的）、`syllables_behind_a_mixed_word_on_the_apps_engine`；重排遮罩 `core/src/engine.rs` 的 `the_mixed_word_masks_for_its_job_only`；預測列與學習見 `docs/spec/prediction.md` §10；建表檢查 `the_table_check_finds_a_word_that_replays_into_a_row`、`the_words_that_run_into_shipped_rows_are_the_documented_ones`；被切開的英文字 `the_word_a_split_took_apart_is_listed`。`every_check_set_word_is_listed` 另外斷言出貨的表每一列兩種打法（token 再接讀音；整段 Shift 大寫直接接讀音）畫面都是寫法欄。前文結尾是英文：`core/tests/engine_rerank.rs` 的 `english_before_the_composition_takes_the_mixed_word`（宣告 L 的小模型；下一個音節照解碼、語意校正關、中英混打關、沒有模型、被截斷的開頭各一種）。
++ - `core/tests/engine_digits.rs`：`row01`–`row47`（每一列對應一個按鍵序列的預期，句首語境下的評分列斷言最後的 `syls` 與 golden 記的每鍵顯示，不是手寫的直覺）、`a12_*`（↓／Enter 照畫面）、`review_p2_*`／`p3_*`／`p4_*`（128 單位送出不帶舊尾段、Enter 送出剩餘緩衝、⌘⌫ 後保留數字項、點預測列清 `last_digits`、設定函式清 `last_digits`、↑ 不吐 token）。`row49_scores_match_the_python_golden_bit_for_bit` 與 `predict_digits_matches_the_python_golden_bit_for_bit` 把每鍵的切分與分數（解析成 f64 比位元）、預測列與 `reference/proto/digits_score.py` 產生的 `eval/golden/digits-score.txt`、`digits-pred.txt` 比對；golden 在 macOS 產生，Linux 的 libm 末位不同，這兩個測試只在 macOS 的 CI 跑（Linux／WSL 跳過）。`goldens_name_the_files_they_were_made_with` 核對 golden 檔頭記的表、模型與詞庫雜湊。
++ - `core/tests/engine_digits.rs` 的第二部分（用 App 的建法：`Engine::new` ＋ `load_lm`，英打開關是 App 的預設，所以和上面的 `row*` 分開）：`hurried_syllables_are_read_as_typed_in_order`（`. u 3` 句首與接在「我」後、`. w 6`、`8 w ␣`、`5 / j ␣`、`/ 5 4`、`8 q 6`、`2 i j 6`、`q 6 8`，每鍵的畫面都斷言）、`hurried_syllables_that_stay_numbers_at_the_sentence_start`（句首 `9 y 4`、`2 0 u 4`、`0 1 4` 仍是數字，§14）、`a_number_before_chinese_stays_a_number`（`8 s u 0 6`、`8 e k 7`、`9 2 u 0 3`、`2 0 2 6 s u 0 6`、`8 g 4`、`9 h 4`、`3 . 5`、`9 5 5 k 6`、`1 9 8 4 ⏎`、`. . .`、`- -`、`1 / 2`）、`the_rejoin_does_not_depend_on_the_key_order_switch`、`with_the_guard_off_every_key_is_the_baselines`（fixture `core/tests/fixtures/reversal-guard-off.tsv`：基準 `98385de9` 的每鍵輸出，保護關著時兩種「依按鍵順序」設定、保護開著而它關著的 `q 6 8`、以及 T 不該轉的五串）、`a_key_that_is_passed_on_keeps_the_late_tokens`（第 1、5q 條的直通鍵）、`any_other_key_makes_the_late_tokens_final`（Backspace、←→、Esc、標點、Shift＋1、Shift＋A、`reset(Commit)` 七條，每鍵的畫面與單位）、`two_late_keys_and_the_next_key_hits_one_column`（`1 . u s ␣`）、`the_128th_unit_is_sent_and_not_taken_back`（127 個單位之後不併回、126 個併回）、`the_cursor_in_the_middle`、`every_reversed_key_order_is_never_an_english_run_with_the_digit_layer_on`（詞庫每個音節的每種顛倒鍵序，3,457 種：英文＝0，仍是數字的種數 ≤ 410；實測 372）、`the_penalty_hook_with_the_constants_changes_nothing`、`reorder_scores_match_the_python_golden_bit_for_bit`（`eval/golden/digits-reorder.txt` 的 `decide` 列與 `late_decision` 列，Python 的位元）、`late_inputs_in_the_engine_are_the_golden_rows`（引擎在收尾鍵交給 `late_decision` 的輸入逐欄等於 golden 帶 `script=` 的列）。golden 檔頭的雜湊由 `digits_goldens_were_made_from_the_current_inputs` 核對（三個檔）。
+++- `core/src/digits.rs` 的單元測試 `lpz_tests`（出貨詞庫、模型與數字表）：`lp_z_split_equals_the_whole_bucket_sum`（拆法的 `lp_z` 對 `lp_z_whole`，差 ≤ 1e-9；聊天、書面兩個設定檔，無詞包層、四個預設詞包與全部詞包三種層；數字語境與一般語境；慢前綴 ㄧ ㄅ ㄉ、每個單符號前綴、其他前綴的抽樣、固定種子的 2,000 組（前文，前綴）、沒有前文列、前文沒有 Q 列、前文沒有類別）、`a_prefix_without_words_is_minus_infinity`、`what_the_tables_keep_resident_is_under_8_mib`（前綴表與查詢結構逐項算位元組、加總 ≤ 8 MiB）、開 `pred-probe` 時的 `the_probe_takes_the_path_of_lp_z_and_gives_its_bits`（探針的 `lp_z_probe` 與 `lp_z` 逐位元相同，單一未完成單位時 `compat` 小於桶條目數）。Python 的 `test_digits.py`：`lp_z_split` 的寫明順序（逐位元）與 `lp_z_whole`（≤ 1e-9）。
++ - `core/tests/engine_digits_off.rs`：總開關關著、或開著而沒有數字表時，`digits-off.txt`／`digits-off-en.txt` 兩個 fixture 逐欄與沒有數字功能的引擎相同（fixture 是功能加入前的程式產生的輸出，不是和自己比）。
++ - `core/tests/engine_english_next.rs`：`the_key_sequence_makes_an_english_token`、`the_row_behind_joe`、`no_table_or_no_row_for_the_word_is_today`、`a_table_that_does_not_parse_is_an_error`、`the_cache_follows_the_table`、`prediction_off_has_no_effect`、`the_digit_context_comes_first`、`decoding_is_the_same_with_and_without_the_table`、`the_row_behind_an_english_left_text`、`the_english_left_text_never_reaches_the_learning_file`。
++ - `core/tests/engine_replay.rs`：dev302 的 302 列在總開關開、各開關開著時 302／302 相同、全程沒有回退或切分，release 每鍵 p95 < 16 ms；`replay_with_english_and_digits_on_the_apps_engine` 用 App 的建法（模型與數字表都載入）再跑一遍。
++@@ -590,7 +597,7 @@
++ ### 16.3 注音分數、規則與結果
++ 
++ - `lpZ ＝ S ＋ t(s, w*) − κ·n_ow − κ_dup·n_dup − κ_rev·n_rev`（照這個順序相減）。
++-  - s＝照現行規則完成的音節（三聲變調收下的音節是它的 Xˇ，口語讀音的輕聲音節是分數最高的那個替代讀音）；`S ＝ log10 Σ P(w | C)`，對讀音以 s 開頭的每個詞 w 求和，P(w | C) 是模型的機率（不是 λ 混合分數）：和數字列 `Scorer::lp_z` 在「完成的音節、前面沒有數字」那一支是同一段程式（`digits::lp_z_words`，候選順序、逐項相加）。
+++  - s＝照現行規則完成的音節（三聲變調收下的音節是它的 Xˇ，口語讀音的輕聲音節是分數最高的那個替代讀音）；`S ＝ log10 Σ P(w | C)`，對讀音以 s 開頭的每個詞 w 求和，P(w | C) 是模型的機率（不是 λ 混合分數）：和數字列 `Scorer::lp_z_whole` 在「完成的音節、前面沒有數字」那一支是同一段程式（`digits::lp_z_words`，候選順序、逐項相加；它還要回傳 P 最大的詞，所以不用 §7.3 的拆法，`Scorer::lp_z` 在單一未完成單位的尾段用拆法，值和它只差加法的順序）。
++   - w*＝其中 P(w | C) 最大的詞（相同時取候選順序在前的）；t(s, w*) 是讀音項（`core/src/reading.rs` 的 `term`；讀音解碼關著時為 0）。
++ - **規則**：`lpE > lpZ ＋ θ` 才取英文（嚴格大於；平手取注音）。
++ - **取英文**，和回退 (c) 在同一個鍵的行為完全相同（§3.2、§3.3）：
+diff --git a/scripts/export-upstream.ps1 b/scripts/export-upstream.ps1
+index 1ccbcc2..4d10b38 100644
+--- a/scripts/export-upstream.ps1
++++ b/scripts/export-upstream.ps1
+@@ -16,6 +16,7 @@ $upstreamCoreBackports = @(
+     'platform/upstream/pack-layer.patch'
+     'platform/upstream/prefix-kv.patch'
+     'platform/upstream/pred-async.patch'
++    'platform/upstream/slowkey.patch'
+ )
+ 
+ function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {
+diff --git a/scripts/prepare-core.ps1 b/scripts/prepare-core.ps1
+index 8916e21..18a6e84 100644
+--- a/scripts/prepare-core.ps1
++++ b/scripts/prepare-core.ps1
+@@ -45,7 +45,7 @@ foreach ($relative in $cachePaths) {
+ New-Item -ItemType Directory -Path $output -Force | Out-Null
+ $source = Join-Path $output 'upstream'
+ if (Test-Path -LiteralPath $source) { Preserve-Output $source }
+-Export-Upstream $source @('core/src','core/include') -WithCoreBackport
++Export-Upstream $source @('core/src','core/include','core/Cargo.toml') -WithCoreBackport
+ Copy-Item (Join-Path $source 'core/src') $output -Recurse -Force
+ Copy-Item (Join-Path $source 'core/include') $output -Recurse -Force
+ # Keep upstream's compiled-in official spellings in the standalone source cache.
+@@ -53,7 +53,7 @@ Copy-Item "$upstream/data/english-extra.txt","$upstream/data/lexicon/names-engli
+ $engineFile = Join-Path $output 'src/engine.rs'
+ $engineSource = [IO.File]::ReadAllText($engineFile).Replace('include_str!("../../data/english-extra.txt")','include_str!("english-extra.txt")').Replace('include_str!("../../data/lexicon/names-english.txt")','include_str!("names-english.txt")')
+ [IO.File]::WriteAllText($engineFile,$engineSource,[Text.UTF8Encoding]::new($false))
+-Copy-Item (Join-Path $upstream 'core/Cargo.toml') $output -Force
++Copy-Item (Join-Path $source 'core/Cargo.toml') $output -Force
+ Add-Content (Join-Path $output 'Cargo.toml') "`n[workspace]`n"
+ $source = (Get-Content (Join-Path $upstream 'core/src/learn_store.rs') -Raw).Replace("`r`n","`n")
+ $constants = $source.Substring($source.IndexOf('pub const FILE:'), $source.IndexOf('// <fcntl.h>') - $source.IndexOf('pub const FILE:'))
+diff --git a/scripts/prepare-smart-input.ps1 b/scripts/prepare-smart-input.ps1
+index 72b07f0..c66621b 100644
+--- a/scripts/prepare-smart-input.ps1
++++ b/scripts/prepare-smart-input.ps1
+@@ -144,7 +144,7 @@ function Replace-DigitLayerContract([string]$old,[string]$new,[int]$expected=1)
+     $script:digitLayerContent = $script:digitLayerContent.Replace($old,$new)
+ }
+ Replace-DigitLayerContract "    pub reorder: Option<(f64, f64)>,`n}" "    pub reorder: Option<(f64, f64)>,`n    pub mixed_order: bool,`n}"
+-Replace-DigitLayerContract "    pub fn scorer(&self) -> Scorer<'_> {`n        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, cfg: self.st.lm.scoring(self.profile) }`n    }" "    pub fn scorer(&self) -> Scorer<'_> {`n        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, cfg: self.st.lm.scoring(self.profile) }`n    }`n    #[allow(clippy::too_many_arguments)]`n    pub fn decide(&self, c: &str, emitted: &[char], buf: &[char], extra: Option<char>, prev_d: Option<usize>, closing: bool, complete: bool, reorder: Option<(f64, f64)>) -> Decision {`n        self.scorer().decide_mixed(c, emitted, buf, extra, prev_d, closing, complete, reorder, self.mixed_order)`n    }"
++Replace-DigitLayerContract "    pub fn scorer(&self) -> Scorer<'_> {`n        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, sums: &self.cache.sums, cfg: self.st.lm.scoring(self.profile) }`n    }" "    pub fn scorer(&self) -> Scorer<'_> {`n        Scorer { table: &self.table, lm: &self.st.lm, idx: self.st.capped.predict_index(&self.st.lm), legal: &self.cache.legal, sums: &self.cache.sums, cfg: self.st.lm.scoring(self.profile) }`n    }`n    #[allow(clippy::too_many_arguments)]`n    pub fn decide(&self, c: &str, emitted: &[char], buf: &[char], extra: Option<char>, prev_d: Option<usize>, closing: bool, complete: bool, reorder: Option<(f64, f64)>) -> Decision {`n        self.scorer().decide_mixed(c, emitted, buf, extra, prev_d, closing, complete, reorder, self.mixed_order)`n    }"
+ Replace-DigitLayerContract 'return Some(DigitEnv { st, table, cache: c, profile: self.profile, reorder });' 'return Some(DigitEnv { st, table, cache: c, profile: self.profile, reorder, mixed_order: self.mixed_input });'
+ Replace-DigitLayerContract 'Some(DigitEnv { st, table, cache, profile: self.profile, reorder })' 'Some(DigitEnv { st, table, cache, profile: self.profile, reorder, mixed_order: self.mixed_input })'
+ Replace-DigitLayerContract 'env.scorer().decide(' 'env.decide(' 5
