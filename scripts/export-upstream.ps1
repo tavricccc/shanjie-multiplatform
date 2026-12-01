@@ -5,6 +5,7 @@ $upstreamLexiconBackports = @(
     'data/names-expansion.patch'
     'data/names-and-slang.patch'
     'data/school-names.patch'
+    'data/word-boost.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
@@ -16,6 +17,7 @@ $upstreamCoreBackports = @(
     'platform/upstream/pack-layer.patch'
     'platform/upstream/prefix-kv.patch'
     'platform/upstream/pred-async.patch'
+    'platform/upstream/word-boost.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {

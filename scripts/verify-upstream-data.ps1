@@ -64,6 +64,8 @@ if ($Dist) {
         'names-sources.tsv' = '6494f1d37d65a2afb3c08355ec81ce6917b29e44'
         'names.json' = 'd9263f4a4ab2fba0f8838162615922b98f381723'
         'names-schools.tsv' = 'd8635caac61ac7177f82500d925b22adcf48f82d'
+        'word-boost.tsv' = '6c06587d6f323d434a7c13e2aaeac4371cd5c301'
+        'rerank-protect.tsv' = 'f366c9b62594c32603ddaa430f1234de6017b462'
         'names-collisions.tsv' = '5d0e86440d89fefe9e7cee318251a2c1081e5c50'
         'names-manual.tsv' = '74ea91dc31af29555dcfda0a66390c35af40f3ac'
         'names-readings.tsv' = '3908d3782355975c4849fb315ca8959a98d0fa30'
@@ -72,7 +74,7 @@ if ($Dist) {
         'names-kept-c.tsv' = '9d5cf43452f6930bc16f496907d3774d9ea23ffc'
     }
     $data = Join-Path $RuntimeRoot 'data'
-    $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv')
+    $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv','word-boost.tsv')
     foreach ($name in $lexiconNames) {
         $file = [pscustomobject]@{ Name=$name }
         $built = Join-Path $data $file.Name

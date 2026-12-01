@@ -214,8 +214,9 @@ def validate_archive(raw):
                     raise ValueError('Missing or duplicate original Core assertion')
             seen.add(name)
             core_results[name] = (row, receipt, key, logs)
+    # Schema 1 archives used the original pre-WORD_BOOST suite.
     if len(binaries) != 40 or seen != set(binaries):
-        raise ValueError('All 40 original Core binaries are mandatory')
+        raise ValueError('All 40 original Core binaries are mandatory for schema 1')
     return att, bundle, core_results, files
 
 def create(root, snapshot_id, output):

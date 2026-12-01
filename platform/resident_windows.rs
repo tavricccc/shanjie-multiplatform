@@ -79,11 +79,13 @@ mod windows_pack_cache_tests {
         std::fs::write(dir.join("english-next.tsv"), "E\trust\t10\nW\trust\t值\t1\n").unwrap();
         std::fs::write(dir.join("mixed-words.tsv"), "cp\tㄓˊ\tCP值\t100\n").unwrap();
         std::fs::write(dir.join("english.tsv"), "T\t1000\nN\t40\nA\t10\nE\tspeech\t10\n").unwrap();
+        std::fs::write(dir.join(WORD_BOOST_FILE), "值\tㄓˊ\tbase\tcache fixture\n").unwrap();
         let personal = dir.join("personal.tsv");
         std::fs::write(&personal, "ㄋㄧˇ 妳 -2\nㄇㄠ-ㄆㄠ-ㄇㄠ 貓泡貓 -1\n").unwrap();
         for personal in [None, Some(personal.as_path())] {
             let anchor = Engine::new_with_personal(&dir, Layout::Standard, personal, 0).unwrap();
             let weak_core = anchor.lex.windows_weak_core();
+            let weak_boost = Arc::downgrade(anchor.word_boost.as_ref().unwrap());
             for packs in [PACK_ACG, PACK_ACG | PACK_BEAUTY] {
                 let first = Engine::new_with_personal(&dir, Layout::Standard, personal, packs).unwrap();
                 let mut cached = Engine::new_with_personal(&dir, Layout::Standard, personal, packs).unwrap();
@@ -94,6 +96,7 @@ mod windows_pack_cache_tests {
                 assert!(Arc::ptr_eq(first.en_table.as_ref().unwrap(), cached.en_table.as_ref().unwrap()));
                 assert!(Arc::ptr_eq(first.mixed.as_ref().unwrap(), cached.mixed.as_ref().unwrap()));
                 assert!(Arc::ptr_eq(first.auto_table.as_ref().unwrap(), cached.auto_table.as_ref().unwrap()));
+                assert!(Arc::ptr_eq(anchor.word_boost.as_ref().unwrap(), cached.word_boost.as_ref().unwrap()));
                 let expected_score = if personal.is_some() { -1.0 } else { -7.0 };
                 let entries = cached.lex.entries(&["ㄇㄠ".into(), "ㄆㄠ".into(), "ㄇㄠ".into()]);
                 assert_eq!(entries, [("貓泡貓", expected_score)]);
@@ -127,7 +130,15 @@ mod windows_pack_cache_tests {
             assert!(retired_lexes.iter().all(|w| w.upgrade().is_none() || w.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &current.lex))));
             drop(current);
             assert!(weak_core.upgrade().is_none(), "core releases once all engines drop");
+            assert!(weak_boost.upgrade().is_none(), "checked boost table releases with its last engine");
         }
+        let old = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        std::fs::write(dir.join(WORD_BOOST_FILE), "invalid boost row\n").unwrap();
+        assert!(Engine::new_with_personal(&dir, Layout::Standard, None, 0).is_err(), "an existing cached engine must not hide a changed bad table");
+        std::fs::write(dir.join(WORD_BOOST_FILE), "值\tㄓˊ\tbase\tupdated cache fixture\n").unwrap();
+        let updated = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        assert!(!Arc::ptr_eq(old.word_boost.as_ref().unwrap(), updated.word_boost.as_ref().unwrap()));
+        drop((old, updated));
         std::fs::write(dir.join("english.tsv"), "bad auto table\n").unwrap();
         for personal in [None, Some(personal.as_path())] {
             assert!(Engine::new_with_personal(&dir, Layout::Standard, personal, PACK_ACG).unwrap().auto_table.is_none());
@@ -199,6 +210,8 @@ mod windows_pack_cache_tests {
         }
         std::fs::write(dir.join("packs/acg-add.tsv"), "ㄇㄠ-ㄆㄠ-ㄇㄠ\t貓泡貓\t-7\tacg-oov\n").unwrap();
         std::fs::write(dir.join("packs/beauty-add.tsv"), "ㄇㄠ\t貓\t-7\tbeauty\n").unwrap();
+        let boost_path = dir.join(WORD_BOOST_FILE);
+        std::fs::write(&boost_path, "好\tㄏㄠˇ\tbase\tversion 1\n").unwrap();
 
         let raw_a = synthetic_sjlm(100, 1);
         let raw_b = synthetic_sjlm(1, 100);
@@ -270,7 +283,31 @@ mod windows_pack_cache_tests {
         assert_eq!(eng_b_reopen.lm.as_ref().unwrap().lm.sha256(), sha_b);
         assert_eq!(decode_nihao(&mut eng_b_reopen), "妳好");
         assert_eq!(decode_nihao(&mut eng_a), "你好");
-        drop((eng_a, eng_b_reopen));
+
+        // A same-sized edit that preserves mtime must refresh the capped table
+        // while still sharing the unchanged lexicon and mapped model.
+        let before = std::fs::metadata(&boost_path).unwrap();
+        let old_tag = eng_a.word_boost_tag();
+        let replacement = "好\tㄏㄠˇ\tbase\tversion 2\n";
+        std::fs::write(&boost_path, replacement).unwrap();
+        std::fs::File::options().write(true).open(&boost_path).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(before.modified().unwrap())).unwrap();
+        let after = std::fs::metadata(&boost_path).unwrap();
+        assert_eq!((after.len(), after.modified().unwrap()), (before.len(), before.modified().unwrap()));
+        let mut updated = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        updated.load_lm(&map_a).unwrap();
+        let old_state = eng_a.lm.as_ref().unwrap();
+        let updated_state = updated.lm.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&eng_a.lex, &updated.lex));
+        assert!(Arc::ptr_eq(&old_state.lm, &updated_state.lm));
+        assert!(!Arc::ptr_eq(&old_state.capped, &updated_state.capped));
+        assert_eq!(thread_loads().1, loads_start + 3);
+        assert!(!old_tag.is_empty());
+        assert_eq!(eng_a.word_boost_tag(), old_tag);
+        let updated_sha = crate::eval::sha256_hex(replacement.as_bytes());
+        assert_eq!(updated.word_boost_tag(), format!("+wb:{}", &updated_sha[..8]));
+        assert_ne!(updated.word_boost_tag(), old_tag);
+        drop((eng_a, eng_b_reopen, updated));
         assert!(weak_a_lm.upgrade().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -339,6 +376,7 @@ type UpgradedTables = (
     Option<Option<Arc<MixedTable>>>,
     Option<Arc<EnglishTable>>,
     Option<Arc<AutoTable>>,
+    Option<Arc<WordBoost>>,
 );
 #[derive(Clone)]
 struct WeakTables {
@@ -346,6 +384,7 @@ struct WeakTables {
     mixed: Option<Weak<MixedTable>>,
     en: Option<Weak<EnglishTable>>,
     auto: Option<Weak<AutoTable>>,
+    word_boost: Option<Weak<WordBoost>>,
 }
 impl WeakTables {
     fn from_engine(engine: &Engine) -> Self {
@@ -354,6 +393,7 @@ impl WeakTables {
             mixed: engine.mixed.as_ref().map(Arc::downgrade),
             en: engine.en_table.as_ref().map(Arc::downgrade),
             auto: engine.auto_table.as_ref().map(Arc::downgrade),
+            word_boost: engine.word_boost.as_ref().map(Arc::downgrade),
         }
     }
     fn upgrade(&self) -> Option<UpgradedTables> {
@@ -361,7 +401,8 @@ impl WeakTables {
         let mixed = match &self.mixed { Some(w) => Some(w.upgrade()?), None => None };
         let en = match &self.en { Some(w) => Some(w.upgrade()?), None => None };
         let auto = match &self.auto { Some(w) => Some(w.upgrade()?), None => None };
-        Some((digit, Some(mixed), en, auto))
+        let word_boost = match &self.word_boost { Some(w) => Some(w.upgrade()?), None => None };
+        Some((digit, Some(mixed), en, auto, word_boost))
     }
 }
 type CoreCache = Vec<(FileStamp, crate::WeakCore, WeakTables)>;
@@ -375,7 +416,7 @@ type CappedCoreCache = Vec<(
     Option<Weak<crate::reading::ReadingDecode>>,
 )>;
 type SessionModelCache = Vec<(
-    FileStamp,
+    (FileStamp, Option<String>),
     Weak<Lexicon>,
     Weak<Lm>,
     Weak<CappedLexicon>,
@@ -430,7 +471,7 @@ fn core_resource_stamp(data: &Path, personal: Option<&Path>) -> Result<FileStamp
         paths.push(p.to_owned());
     }
     // Optional like the pack: present files are part of the key, a missing one is not an error.
-    for name in ["digits.tsv", "mixed-words.tsv", "english-next.tsv", "english.tsv"] {
+    for name in ["digits.tsv", "mixed-words.tsv", "english-next.tsv", "english.tsv", WORD_BOOST_FILE] {
         let file = data.join(name);
         if file.is_file() { paths.push(file); }
     }
@@ -480,13 +521,14 @@ impl Engine {
             cache.retain(|(_, lex, _)| lex.strong_count() > 0);
             if let Some(index) = cache.iter().position(|(key, _, _)| key == &full_stamp) {
                 let entry = cache.remove(index);
-                if let (Some(lex), Some((digit, mixed, en, auto))) = (entry.1.upgrade(), entry.2.upgrade()) {
+                if let (Some(lex), Some((digit, mixed, en, auto, word_boost))) = (entry.1.upgrade(), entry.2.upgrade()) {
                     let mut engine = Engine::with_lexicon(lex, layout);
                     engine.data_dir = Some(data.to_owned());
                     engine.digit_table = digit;
                     engine.mixed = mixed.flatten();
                     engine.en_table = en;
                     engine.auto_table = auto;
+                    engine.word_boost = load_word_boost(data, true, word_boost.as_ref()).map_err(|_| EngineError::LoadFailed)?;
                     cache.push(entry);
                     return Ok(engine);
                 }
@@ -538,13 +580,14 @@ impl Engine {
                     upgraded
                 })
             };
-            if let Some((lex, (digit, mixed, en, auto))) = cached_lex {
+            if let Some((lex, (digit, mixed, en, auto, word_boost))) = cached_lex {
                 let mut engine = Engine::with_lexicon(lex, layout);
                 engine.data_dir = Some(shared.data_dir.clone());
                 engine.digit_table = digit;
                 engine.mixed = mixed.flatten();
                 engine.en_table = en;
                 engine.auto_table = auto;
+                engine.word_boost = load_word_boost(&shared.data_dir, true, word_boost.as_ref()).map_err(|_| EngineError::LoadFailed)?;
                 engine
             } else {
                 let cached_mixed = {
@@ -552,7 +595,7 @@ impl Engine {
                     cache.retain(|(_, core, _)| core.is_alive());
                     cache.iter().find(|(k, _, _)| k == &core_stamp).and_then(|(_, _, t)| t.upgrade().and_then(|u| u.1))
                 };
-                let tables = (shared.digit_table.clone(), cached_mixed, shared.en_table.clone(), shared.auto_table.clone());
+                let tables = (shared.digit_table.clone(), cached_mixed, shared.en_table.clone(), shared.auto_table.clone(), shared.word_boost.clone());
                 let engine = Engine::new_with_personal_over(
                     &shared.data_dir, layout, None, packs, Some(&shared.lex_core), Some(tables),
                 )?;
@@ -586,11 +629,14 @@ impl Engine {
             }
         }
         let stamp = stamp_files(paths)?;
+        // The lexicon stamp only tracks metadata. Include the checked boost
+        // content so a same-size update cannot reuse a stale capped table.
+        let boost_sha = self.word_boost.as_ref().map(|table| table.sha256().to_owned());
         {
             let mut cache = SESSION_MODEL_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
             cache.retain(|(_, lex, lm, capped, _)| lex.strong_count() > 0 && lm.strong_count() > 0 && capped.strong_count() > 0);
-            if let Some(index) = cache.iter().position(|(key, lex, _, _, _)| {
-                key == &stamp && lex.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &self.lex))
+            if let Some(index) = cache.iter().position(|((key, sha), lex, _, _, _)| {
+                key == &stamp && sha == &boost_sha && lex.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &self.lex))
             }) {
                 let entry = cache.remove(index);
                 if let (Some(lm), Some(capped)) = (entry.2.upgrade(), entry.3.upgrade()) {
@@ -673,6 +719,7 @@ impl Engine {
                     digit_table: None,
                     en_table: None,
                     auto_table: None,
+                    word_boost: self.word_boost.clone(),
                 };
                 self.install_lm(lm.clone(), Some(&temp_shared))?;
             } else {
@@ -710,11 +757,11 @@ impl Engine {
         {
             let digits = self.digit_table.as_ref().zip(self.digit_cache.as_ref()).map(|(t, d)| (Arc::downgrade(t), Arc::downgrade(d)));
             let mut cache = SESSION_MODEL_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
-            cache.retain(|(key, lex, clm, capped, _)| {
+            cache.retain(|((key, sha), lex, clm, capped, _)| {
                 lex.strong_count() > 0 && clm.strong_count() > 0 && capped.strong_count() > 0
-                    && !(key == &stamp && lex.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &self.lex)))
+                    && !(key == &stamp && sha == &boost_sha && lex.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &self.lex)))
             });
-            cache.push((stamp, Arc::downgrade(&self.lex), Arc::downgrade(&state.lm), Arc::downgrade(&state.capped), digits));
+            cache.push(((stamp, boost_sha), Arc::downgrade(&self.lex), Arc::downgrade(&state.lm), Arc::downgrade(&state.capped), digits));
         }
         Ok(())
     }
