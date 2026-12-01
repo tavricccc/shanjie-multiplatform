@@ -43,16 +43,35 @@ fn pruned_overlay_readings_are_absent_from_the_runtime_lexicon() {
 }
 
 #[test]
-#[ignore = "Reads the built lexicon in dist/data"]
+#[ignore = "Reads the built lexicon and model in dist/data"]
 fn expanded_names_are_available_at_their_readings() {
     let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();
     for (reading, word) in [
         (&["ㄈㄨˊ", "ㄓㄡ", "ㄓㄢˋ"][..], "浮洲站"),
         (&["ㄕㄢˋ", "ㄐㄧㄝˇ", "ㄕㄨ", "ㄖㄨˋ", "ㄈㄚˇ"][..], "善解輸入法"),
         (&["ㄒㄧㄠˇ", "ㄎㄨㄞˋ", "ㄒㄧ"][..], "小檜溪"),
+        (&["ㄧˋ", "ㄉㄚˋ"][..], "藝大"),
     ] {
         let reading: Vec<_> = reading.iter().map(|syllable| (*syllable).to_owned()).collect();
         assert!(lexicon.entries(&reading).iter().any(|(entry, _)| *entry == word), "{word}");
+    }
+    for layout in [Layout::Standard, Layout::Eten] {
+        for profile in [Profile::Chat, Profile::Formal] {
+            let mut engine = Engine::new_with_personal(&test_data_root(), layout, None, 0).unwrap();
+            engine.load_lm(&test_data_root().join("models/builtin/bigram.winmap")).unwrap();
+            engine.set_profile(profile).unwrap();
+            engine.set_prediction(false).unwrap();
+            let mut decoded = String::new();
+            for symbol in "ㄧˋㄉㄚˋ".chars() {
+                let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                decoded = engine.key(Key::ch(key, 0)).unwrap().preedit;
+            }
+            let row = engine.key(Key::new(KeyKind::Down)).unwrap();
+            assert!(row.candidates.iter().any(|word| word == "藝大"), "school abbreviation must be selectable: eten={} formal={} text={} cursor={} candidates={:?}", layout == Layout::Eten, profile == Profile::Formal, row.preedit, row.cursor_utf16, row.candidates);
+            let choice = row.candidates.iter().position(|word| word == "藝大").unwrap();
+            assert_eq!(engine.pick(choice).unwrap().unwrap().preedit, "藝大");
+            println!("school-list eten={} formal={} decoded={} candidate_first={} picked=藝大", layout == Layout::Eten, profile == Profile::Formal, decoded, row.candidates[0]);
+        }
     }
 }
 

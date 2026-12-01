@@ -55,14 +55,15 @@ if ($prepareData -notmatch 'data/lexicon/\*') { Fail 'prepare-data.ps1 must copy
 if ($Dist) {
     # Compare with the pinned Git blobs: the shipped data comes from them, and the checkout may have other line endings.
     function Same-AsUpstream([string]$built, [string]$path) { (git -C (Join-Path $root 'upstream/shanjie') rev-parse "HEAD:data/$path") -eq (git hash-object --no-filters $built) }
-    # Selected lexicon updates match BopoMola e89e53d byte for byte.
+    # Selected lexicon updates match their recorded BopoMola blobs, including #177.
     $backportedLexicon = @{
         'overlay-add.tsv' = '38bedca92a979ac89af5729283bde8b9fe08f4fe'
         'overlay-manual.tsv' = '5adb99519d8c911031f12a63a977a535880e4c33'
         'slang-add.tsv' = '09714cb422bd12ccac7b4bcdae4a8634d2e69799'
-        'names-add.tsv' = 'b6f1df4301f265b00c5c6214185bea929cbdd5d3'
-        'names-sources.tsv' = '8072f035b19a4da22ac9db50d65b3844fd135c99'
-        'names.json' = '041401b3992cba5ada3dfc8587a637a5152fd48a'
+        'names-add.tsv' = 'beb8ac1d4937c6d7bc949a27f92759c1ee3b434d'
+        'names-sources.tsv' = '6494f1d37d65a2afb3c08355ec81ce6917b29e44'
+        'names.json' = 'd9263f4a4ab2fba0f8838162615922b98f381723'
+        'names-schools.tsv' = 'd8635caac61ac7177f82500d925b22adcf48f82d'
         'names-collisions.tsv' = '5d0e86440d89fefe9e7cee318251a2c1081e5c50'
         'names-manual.tsv' = '74ea91dc31af29555dcfda0a66390c35af40f3ac'
         'names-readings.tsv' = '3908d3782355975c4849fb315ca8959a98d0fa30'
@@ -71,7 +72,7 @@ if ($Dist) {
         'names-kept-c.tsv' = '9d5cf43452f6930bc16f496907d3774d9ea23ffc'
     }
     $data = Join-Path $RuntimeRoot 'data'
-    $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv')
+    $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv')
     foreach ($name in $lexiconNames) {
         $file = [pscustomobject]@{ Name=$name }
         $built = Join-Path $data $file.Name

@@ -4,6 +4,7 @@ $upstreamLexiconBackports = @(
     'data/overlay-rare-prune.patch',
     'data/names-expansion.patch'
     'data/names-and-slang.patch'
+    'data/school-names.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'

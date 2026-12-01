@@ -55,6 +55,8 @@ Windows 詞庫匯出先套用 #123，恢復「系上」（ㄒㄧˋ ㄕㄤˋ）�
 
 Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，補齊「唯音」「唯音輸入法」、口語新詞、創作者／店家與迷因詞包，連同來源、授權及評測資料回補。既有罕詞裁剪保留，「善解」「善解輸入法」使用原作者單一詞條。 [原作者 #139](https://github.com/Nanako0129/BopoMola/pull/139) · [原作者 #148](https://github.com/Nanako0129/BopoMola/pull/148)
 
+學校專名採用 #177 最終提交 `982916a`，學校層只新增「藝大」（ㄧˋ ㄉㄚˋ），以 `school-list` 接在既有 creator／store 後，保留來源、授權、builder 與測試資料。名稱候選參考 VanguardLexicon `d2b5870`，原文版權及木蘭寬鬆許可證第 2 版致謝隨來源與 NOTICE 保留；學校建置輸入為 CC0，追加後隨 names-add.tsv 依其 CC BY-SA 4.0 散布，其他資料維持各自授權。本項只保證候選可選取，沒有保證第一順位。Windows builder fixture 明確以 LF 寫入，既有臺南 CSV fixture 恢復原始 CRLF 與原 SHA-256。[原作者 #177](https://github.com/Nanako0129/BopoMola/pull/177)
+
 原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 與 macOS 設定介面 #133 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。
 
 [上游 PR #102](https://github.com/Nanako0129/BopoMola/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。

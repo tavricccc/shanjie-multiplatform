@@ -1,0 +1,627 @@
+diff --git a/tools/testdata/names/opendata/5-geography/tainan_redev_public_53421.csv b/tools/testdata/names/opendata/5-geography/tainan_redev_public_53421.csv
+index a189084d4bc6532412b8b681528d1e0031d1fd28..6ddb6401c1abbcc37d689f60ed31c7764d305814 100644
+GIT binary patch
+delta 68
+zcmbQjJBN3|JaJyGr|UYO_D+A=+n}TLe9f9CI~tzNna{g%^F>BR-pwscGE9uTlNYe$
+W14(|?C?J{1stY8ivHoS^<pKZ!KpBAm
+
+delta 36
+ucmV+<0NekZ4U`R#o{^swv9-|wvxfp40+XZ!Z<7=ST9a=DEt8!E{Q(LMFb#14
+
+diff --git a/LICENSES/data.md b/LICENSES/data.md
+index d0ef94c..6620778 100644
+--- a/LICENSES/data.md
++++ b/LICENSES/data.md
+@@ -25,12 +25,13 @@
+ | `data/lexicon/mixed-words.tsv`、`mixed-words-sources.tsv` | 本專案自寫的中英混合詞表（CP值、SIM卡等英文接中文的詞，各列是英文、中文部分的讀音、寫法與次數，後面可以多一欄標記）與每列寫法的依據。詞取自台灣公開論壇裡英文詞後面常接的中文詞（只取詞與次數，不含原文），寫法對照中文維基百科的條目標題；單一字母開頭的字母詞（T恤、K書）也取自同一份論壇的計數。`mixed-words.tsv` 隨 App 內附 | **CC0 1.0** | — |
+ | `data/lexicon/digits.tsv` | 數字語境的計數表：由 `tools/build_digits.py` 從中文維基百科 2026-10-01 dump 的前 200,000 篇條目（zh-tw 轉換）與口語語料（Mozilla Common Voice、Tatoeba 的句子）數出詞與數字串前後相接的次數；不含合成句、不含私人對話資料。隨 App 內附 | **CC BY-SA 4.0** | Wikipedia contributors、Tatoeba contributors |
+ | `data/lexicon/english.tsv` | 「英文或注音」比較用的計數表：由 `tools/build_english.py` 從和通語同一批語料（中文維基百科 2026-10-01 dump 的前 200,000 篇條目、Mozilla Common Voice 與 Tatoeba 的句子、gpt-oss-120b 產生的台灣口語合成句、g0v Slack `#rand0m` 頻道的公開訊息、台灣公開論壇的文章與推文）數出夾在中文旁的英文字串、它前面的詞與英文字串的次數，加上字母三元組與長度的詞型計數；只有字串與次數，不含原文。隨 App 內附 | **CC BY-SA 4.0**（來源同 `data/lm/bigram.sjlm`） | Wikipedia contributors、Tatoeba contributors |
+-| `data/lexicon/names-add.tsv` | 名單層，由 `tools/build_names.py` 產生：name-suggestion-index（commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`）的台灣品牌名（`/data/brands/` 下 `amenity/` 9 類、`office/` 2 類、`shop/` 20 類、`tourism/` 1 類，共 32 類）、這些品牌在中文維基的 zh-tw 條目標題（經 Wikidata sitelink）、中文維基分類（既有 3 類：台灣手搖茶飲品牌、台灣餐飲公司、台灣公司，`depth=1` 並排除傳記／職稱子分類；新增 27 類直屬頁 `depth=0`：臺灣電子商務、臺灣網路書店、台灣新聞網站、台灣零售商、臺灣電信業公司、台灣航空公司、台灣房屋仲介業、臺灣物流公司、台灣購物中心、台灣百貨公司、台灣暢貨中心、台灣連鎖電影院、台灣電影院、台灣夜市、台灣表演藝術場地、台灣音樂廳、台灣文化藝術中心、中華民國文化部指定文化園區、台灣當代藝術館、台灣百岳、台灣小百岳、台灣古道、臺灣國家步道、臺灣區域步道、台灣重劃區、市地重劃區、臺灣老街）的條目標題、教育部各級學校名錄（最大學年度）與中文維基重定向之學校簡稱、47 份政府開放資料集（橫跨 30 個提供機關，涵蓋軌道運輸車站 11 檔、醫院與大型醫療院所 5 檔、企業金融保險與券商 9 檔、商場影城夜市與藝文場館 13 檔、在地地名重劃區與山岳步道 9 檔）及經中文維基重定向擷取之醫院通用簡稱，另加 `names-manual.tsv`。檔尾標籤 `creator`、`store` 的列來自 `names-creators.tsv`（226 詞）、`names-stores.tsv`（238 詞）。隨 App 內附（`Resources/names-add.tsv`），常開 | **CC BY-SA 4.0**，三方標示：(1) name-suggestion-index（https://github.com/osmlab/name-suggestion-index ，commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`，32 類），BSD-3-Clause，版權聲明與條款全文在 `LICENSES/name-suggestion-index-BSD-3-Clause.txt`，不以作者名義背書；(2) Wikipedia 貢獻者（CC BY-SA 4.0，含分類頁、條目標題與醫院／學校簡稱重定向；Wikidata 的結構化資料為 CC0）；(3) 政府資料開放授權條款第 1 版（https://data.gov.tw/license ）：2026 年 10 月取得之教育部統計處〈大專校院名錄〉（資料集 6091）與〈一般高級中等學校名錄〉（資料集 6089，學年度見 `names.json` 的 `moe` 欄），以及 2026 年 11 月取得之 47 份政府開放資料集（各檔雜湊與列數見 `names.json` 的 `opendata` 欄，共 30 個提供機關）：國營臺灣鐵路股份有限公司〈TRA official station registry／臺鐵車站基本資料〉（33425）、內政部國土測繪中心〈THSR stations／高鐵車站地標〉（73225）、〈TRA + Alishan Forest Railway stations／鐵路車站地標〉（73226）、〈Danhai LRT + Ankeng LRT + Kaohsiung Circular LRT／輕軌捷運車站地標〉（73230）、〈TRTC/NTMC/TYMetro/TMRT/KRTC/Maokong stations and exits／捷運車站地標〉（73233）、臺北大眾捷運股份有限公司〈Taipei Metro BR/R/G/O/BL stations／臺北捷運車站基本資料〉（131734）、臺北市政府捷運工程局〈Taipei Metro network point GeoJSON／臺北捷運路網車站點位〉（121140）、桃園市政府桃園捷運公司〈Taoyuan Airport MRT stations／桃園機場捷運車站資料〉（128394）、臺中捷運股份有限公司〈Taichung Metro Green Line stations／臺中捷運綠線車站資料〉（144164）、高雄市政府捷運工程局〈Kaohsiung Metro Red/Orange Line stations／高雄捷運紅橘線車站資料〉（88233）、〈Kaohsiung Circular LRT stations／高雄環狀輕軌車站資料〉（102184）、衛生福利部中央健康保險署〈NHI contracted medical centers／醫學中心〉（39280）、〈NHI contracted regional hospitals／區域醫院〉（39281）、〈NHI contracted district hospitals／地區醫院〉（39282）、勞動部勞工保險局〈衛生福利部評鑑合格之醫院名單／MOHW-accredited hospitals & teaching hospitals〉（6271）、國防部軍醫局〈國軍醫院基本資料／Military hospitals directory〉（136354）、金融監督管理委員會〈All FSC financial institutions／金融機構基本資料（總機構）〉（6041）、金融監督管理委員會證券期貨局〈TWSE listed companies／上市公司基本資料〉（18419）、〈TPEx OTC companies／上櫃公司基本資料〉（25036）、〈TPEx emerging (興櫃) companies／興櫃公司基本資料〉（28568）、〈FSC public reporting (公開發行) companies／公開發行公司基本資料〉（28567）、〈64 securities firms with short names／證券商基本資料〉（20765）、〈64 securities firm HQs／證券商總公司基本資料〉（11545）、金融監督管理委員會銀行局〈14 unique FHCs／金融控股公司及直接投資之子公司〉（28775）、金融監督管理委員會保險局〈52 insurers／保險公司基本資料〉（7186）、文化部〈全國博物館名錄〉（6242）、〈全國地方文化館名錄〉（6244）、文化部影視及流行音樂產業局〈2025年全國電影院位置資料〉（22213）、原住民族委員會〈臺灣原住民族地方文化館〉（164242）、〈原住民族相關博物館〉（164266）、交通部觀光署〈民營遊樂園基本資料〉（38257）、〈觀光資訊資料庫-景點〉（7777）、經濟部產業發展署〈全國觀光工廠名錄〉（6848）、農業部林業及自然保育署〈自然步道基本資料〉（71520）、〈所轄森林遊樂區基本資料〉（37675）、內政部國家公園署〈國家公園內遊憩資訊-步道簡介〉（9963）、〈國家公園景點-遊憩據點〉（9968）、臺北市市場處〈臺北市攤販集中場〉（121594）、桃園市政府經濟發展局〈桃園市內觀光夜市〉（25965）、桃園市政府地政局〈桃園市公辦市地重劃區〉（46397）、臺中市政府經濟發展局〈臺中市列管夜市〉（85028）、臺南市政府〈臺南市地名舊稱對照〉（140066）、臺南市政府經濟發展局〈臺南市已取得設置許可夜市名冊〉（53634）、臺南市政府地政局〈臺南市政府公辦市地重劃執行情形〉（53421）、高雄市政府經濟發展局〈高雄市攤集場名冊〉（47005）、新北市政府地政局〈新北市公辦市地重劃成果〉（125432）、〈新北市自辦市地重劃成果〉（123714）。上述開放資料依政府資料開放授權條款第 1 版 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之 | 三方標示寫進 App 的 `Resources/LICENSES/CC-BY-SA-4.0-attribution.txt`，NSI 的版權聲明全文另附 `Resources/LICENSES/name-suggestion-index-BSD-3-Clause.txt` |
++| `data/lexicon/names-add.tsv` | 名單層，由 `tools/build_names.py` 產生：name-suggestion-index（commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`）的台灣品牌名（`/data/brands/` 下 `amenity/` 9 類、`office/` 2 類、`shop/` 20 類、`tourism/` 1 類，共 32 類）、這些品牌在中文維基的 zh-tw 條目標題（經 Wikidata sitelink）、中文維基分類（既有 3 類：台灣手搖茶飲品牌、台灣餐飲公司、台灣公司，`depth=1` 並排除傳記／職稱子分類；新增 27 類直屬頁 `depth=0`：臺灣電子商務、臺灣網路書店、台灣新聞網站、台灣零售商、臺灣電信業公司、台灣航空公司、台灣房屋仲介業、臺灣物流公司、台灣購物中心、台灣百貨公司、台灣暢貨中心、台灣連鎖電影院、台灣電影院、台灣夜市、台灣表演藝術場地、台灣音樂廳、台灣文化藝術中心、中華民國文化部指定文化園區、台灣當代藝術館、台灣百岳、台灣小百岳、台灣古道、臺灣國家步道、臺灣區域步道、台灣重劃區、市地重劃區、臺灣老街）的條目標題、教育部各級學校名錄（最大學年度）與中文維基重定向之學校簡稱、47 份政府開放資料集（橫跨 30 個提供機關，涵蓋軌道運輸車站 11 檔、醫院與大型醫療院所 5 檔、企業金融保險與券商 9 檔、商場影城夜市與藝文場館 13 檔、在地地名重劃區與山岳步道 9 檔）及經中文維基重定向擷取之醫院通用簡稱，另加 `names-manual.tsv`。檔尾標籤 `creator`、`store`、`school-list` 的列來自 `names-creators.tsv`（226 詞）、`names-stores.tsv`（238 詞）、`names-schools.tsv`（學校名稱與縮寫，1 詞）；`school-list` 的名稱候選參考 VanguardLexicon 的學校名稱清單（只取名稱字串、不取頻次與讀音；commit `d2b587032607cbfb483e807c68ac551d298a521c`，木蘭寬鬆許可證第 2 版，版權聲明照原文），用量由台灣公開論壇的文章與推文確認、名稱對教育部各級學校名錄核對。隨 App 內附（`Resources/names-add.tsv`），常開 | **CC BY-SA 4.0**，三方標示：(1) name-suggestion-index（https://github.com/osmlab/name-suggestion-index ，commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`，32 類），BSD-3-Clause，版權聲明與條款全文在 `LICENSES/name-suggestion-index-BSD-3-Clause.txt`，不以作者名義背書；(2) Wikipedia 貢獻者（CC BY-SA 4.0，含分類頁、條目標題與醫院／學校簡稱重定向；Wikidata 的結構化資料為 CC0）；(3) 政府資料開放授權條款第 1 版（https://data.gov.tw/license ）：2026 年 10 月取得之教育部統計處〈大專校院名錄〉（資料集 6091）與〈一般高級中等學校名錄〉（資料集 6089，學年度見 `names.json` 的 `moe` 欄），以及 2026 年 11 月取得之 47 份政府開放資料集（各檔雜湊與列數見 `names.json` 的 `opendata` 欄，共 30 個提供機關）：國營臺灣鐵路股份有限公司〈TRA official station registry／臺鐵車站基本資料〉（33425）、內政部國土測繪中心〈THSR stations／高鐵車站地標〉（73225）、〈TRA + Alishan Forest Railway stations／鐵路車站地標〉（73226）、〈Danhai LRT + Ankeng LRT + Kaohsiung Circular LRT／輕軌捷運車站地標〉（73230）、〈TRTC/NTMC/TYMetro/TMRT/KRTC/Maokong stations and exits／捷運車站地標〉（73233）、臺北大眾捷運股份有限公司〈Taipei Metro BR/R/G/O/BL stations／臺北捷運車站基本資料〉（131734）、臺北市政府捷運工程局〈Taipei Metro network point GeoJSON／臺北捷運路網車站點位〉（121140）、桃園市政府桃園捷運公司〈Taoyuan Airport MRT stations／桃園機場捷運車站資料〉（128394）、臺中捷運股份有限公司〈Taichung Metro Green Line stations／臺中捷運綠線車站資料〉（144164）、高雄市政府捷運工程局〈Kaohsiung Metro Red/Orange Line stations／高雄捷運紅橘線車站資料〉（88233）、〈Kaohsiung Circular LRT stations／高雄環狀輕軌車站資料〉（102184）、衛生福利部中央健康保險署〈NHI contracted medical centers／醫學中心〉（39280）、〈NHI contracted regional hospitals／區域醫院〉（39281）、〈NHI contracted district hospitals／地區醫院〉（39282）、勞動部勞工保險局〈衛生福利部評鑑合格之醫院名單／MOHW-accredited hospitals & teaching hospitals〉（6271）、國防部軍醫局〈國軍醫院基本資料／Military hospitals directory〉（136354）、金融監督管理委員會〈All FSC financial institutions／金融機構基本資料（總機構）〉（6041）、金融監督管理委員會證券期貨局〈TWSE listed companies／上市公司基本資料〉（18419）、〈TPEx OTC companies／上櫃公司基本資料〉（25036）、〈TPEx emerging (興櫃) companies／興櫃公司基本資料〉（28568）、〈FSC public reporting (公開發行) companies／公開發行公司基本資料〉（28567）、〈64 securities firms with short names／證券商基本資料〉（20765）、〈64 securities firm HQs／證券商總公司基本資料〉（11545）、金融監督管理委員會銀行局〈14 unique FHCs／金融控股公司及直接投資之子公司〉（28775）、金融監督管理委員會保險局〈52 insurers／保險公司基本資料〉（7186）、文化部〈全國博物館名錄〉（6242）、〈全國地方文化館名錄〉（6244）、文化部影視及流行音樂產業局〈2025年全國電影院位置資料〉（22213）、原住民族委員會〈臺灣原住民族地方文化館〉（164242）、〈原住民族相關博物館〉（164266）、交通部觀光署〈民營遊樂園基本資料〉（38257）、〈觀光資訊資料庫-景點〉（7777）、經濟部產業發展署〈全國觀光工廠名錄〉（6848）、農業部林業及自然保育署〈自然步道基本資料〉（71520）、〈所轄森林遊樂區基本資料〉（37675）、內政部國家公園署〈國家公園內遊憩資訊-步道簡介〉（9963）、〈國家公園景點-遊憩據點〉（9968）、臺北市市場處〈臺北市攤販集中場〉（121594）、桃園市政府經濟發展局〈桃園市內觀光夜市〉（25965）、桃園市政府地政局〈桃園市公辦市地重劃區〉（46397）、臺中市政府經濟發展局〈臺中市列管夜市〉（85028）、臺南市政府〈臺南市地名舊稱對照〉（140066）、臺南市政府經濟發展局〈臺南市已取得設置許可夜市名冊〉（53634）、臺南市政府地政局〈臺南市政府公辦市地重劃執行情形〉（53421）、高雄市政府經濟發展局〈高雄市攤集場名冊〉（47005）、新北市政府地政局〈新北市公辦市地重劃成果〉（125432）、〈新北市自辦市地重劃成果〉（123714）。上述開放資料依政府資料開放授權條款第 1 版 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之 | 三方標示寫進 App 的 `Resources/LICENSES/CC-BY-SA-4.0-attribution.txt`，NSI 的版權聲明全文另附 `Resources/LICENSES/name-suggestion-index-BSD-3-Clause.txt`；`school-list` 候選來源的致謝（VanguardLexicon 的版權聲明與授權名稱）同寫在該檔 |
+ | `data/lexicon/names-sources.tsv`、`data/lexicon/names.json` | `names-add.tsv` 的出處紀錄：每個詞的來源（NSI 檔與 commit、維基頁面與 revision ID、開放資料與醫院簡稱重定向、名錄與學年度、Wikidata QID）；`names.json` 記版號、各來源數量、各過濾丟掉的數量、`opendata` 清單與 `NHI_AS_OF`、`skipped_subcategories` 與檔案的 SHA-256 | CC BY-SA 4.0，同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-collisions.tsv` | 名單內同音衝突的處置：讀音、保留與排除的詞（取自 `names-add.tsv` 的來源）與理由，人工維護的建置輸入 | CC BY-SA 4.0，三方標示同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-kept-c.tsv` | 「讓名單詞排第一」的已出貨名單名字（10 個，欄位為讀音、名字詞、被擠下的詞庫詞）；建置輸入，不隨 App 內附 | **CC BY-SA 4.0**，三方標示同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-creators.tsv` | 實況主、YouTuber、VTuber、節目與頻道名、戲劇與電影作品名與角色、歌曲、新聞與運動人物，以及台灣以外的中文圈名人與店家的人名（詞、讀音、備註）。名字字串來自 Muse（Meta 平台的建議，只取名稱）、Discord 提的名字；收錄依台灣公開論壇的用量（看板 ≥ 3、文章 ≥ 10，只取詞，不含原文）與同讀音規則。建置輸入，由 `tools/build_names.py --append-creators` 追加到 `names-add.tsv` 檔尾（標籤 `creator`） | CC0（名稱清單與用量判定）；追加進 `names-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-stores.tsv` | 店家、餐廳、飯店、企業、軟體的名稱（詞、讀音、備註；共 238 詞，含跨 6 個月熱詞檢出併入之「凱渥」「威京集團」）。名稱來自 Muse（Meta 平台的建議，只取名稱）與台灣公開論壇跨 6 個月熱詞檢出；收錄依台灣公開論壇的用量（看板 ≥ 3、文章 ≥ 10，只取詞，不含原文）、出貨解碼器現在打錯、用量多於原本第一名。檔尾四列軟體名稱（善解、善解輸入法、唯音、唯音輸入法）是人工補的，不看論壇用量。建置輸入，追加到 `names-add.tsv` 檔尾（標籤 `store`） | CC0（名稱清單與用量判定）；追加後隨 `names-add.tsv` 以 CC BY-SA 4.0 散布 | — |
++| `data/lexicon/names-schools.tsv` | 學校名稱與學校縮寫（詞、讀音、備註）。名稱候選參考 VanguardLexicon 的學校名稱清單（只取名稱字串）與手列的縮寫，收錄依台灣公開論壇的用量（全稱另對教育部名錄；縮寫沒有官方名錄可對，只取詞，不含原文）。目前 1 列（藝大：手列的縮寫；候選清單其餘的名稱用量不夠、輸給原本的第一名，或是好幾間學校共用的叫法）。建置輸入，追加到 `names-add.tsv` 檔尾（標籤 `school-list`） | CC0（名稱清單與用量判定）；追加後隨 `names-add.tsv` 以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-manual.tsv` | 手動補的常見專有名詞（詞、備註、讀音），建置輸入 | CC0；併入 `names-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-readings.tsv` | 人工核對過的整名讀音表（名字、讀音），建置輸入 | CC0 | — |
+ | `data/packs/acg-add.tsv`、`data/packs/acg-sources.tsv`、`data/packs/acg.json` | 由 `tools/build_acg_pack.py` 從中文維基百科產生：公共轉換組 `Module:CGroup/*`／`Template:CGroup/*`（ACG 相關的組，取 zh-tw 值）、動畫作品條目的顯示標題、條目與角色列表裡的登場人物。每個詞的出處（頁面與抓取時的 revision ID）在 `acg-sources.tsv`；`acg.json` 記版號、各來源數量與檔案的 SHA-256。萌娘百科不用（CC BY-NC-SA 4.0，與 BY-SA 不相容）。`acg-add.tsv` 隨 App 內附，設定裡可開關 | **CC BY-SA 4.0** | Wikipedia 貢獻者 |
+@@ -96,6 +97,7 @@
+ | `eval/dev/acg/recent.txt` | 2026 年作品與角色名 23 個的中文維基百科條目，逐一對照條目確認；讀音由 `tools/readings.py` 產生 | **CC BY-SA 4.0** | Wikipedia 貢獻者 |
+ | `eval/dev/acg/interpunct.txt` | 動漫詞包的檢查集：從含間隔號、角色列表條目整頁的角色名依作品分層抽 40 個（固定種子 20261010；`tools/readings.py` 標 CHECK、讀音有疑義的詞不抽），加 5 個指定詞共 45 列；名字取自中文維基百科的角色列表條目（revision 記在 `acg-sources.tsv`），讀音由 `tools/readings.py` 產生 | **CC BY-SA 4.0** | Wikipedia 貢獻者 |
+ | `eval/dev/names/stores.txt` | 店家檢查集：`names-stores.tsv` 每個收錄的字串與讀音一列（前文空白，共 231 列） | CC BY-SA 4.0，同 `names-add.tsv` | 同 `names-add.tsv` |
++| `eval/dev/names/schools.txt` | 學校檢查集：`names-schools.tsv` 每個收錄的字串與讀音一列（前文空白，共 1 列） | CC BY-SA 4.0，同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `eval/dev/names/creators.txt` | 創作者名字檢查集：`names-creators.tsv` 每個收錄的字串與讀音一列（以 \| 分隔前文、詞、讀音，前文空白）；由 `names-creators.tsv` 產生 | CC BY-SA 4.0，同 `names-add.tsv`（隨 `names-add.tsv` 散布的名稱，不是 CC0） | 同 `names-add.tsv` |
+ | `eval/dev/names/names.txt` | 專有名詞檢查集：依來源分層抽 60 個名字加「酷澎」（共 61 列），名字取自 `names-add.tsv` 的來源（name-suggestion-index、中文維基、教育部名錄、`names-manual.tsv`），讀音由 `tools/readings.py`、`names-readings.tsv` 與 `names-manual.tsv` 產生 | CC BY-SA 4.0，三方標示同 `names-add.tsv`（不是 CC0） | 同 `names-add.tsv` |
+ | `tools/testdata/names/*` | `tools/test_build_names.py` 的夾具：從真實的 name-suggestion-index 台灣品牌資料（`nsi-*.json`，逐筆原樣節錄）、教育部學校名錄（`moe-*.csv`，表頭與少數列原樣節錄）及 26 份政府開放資料集（`tools/testdata/names/opendata/*` 與其 `SHA256SUMS`，逐字原樣裁剪自對應資料集）節錄；測試裡的維基與 Wikidata 回應是手寫的合成資料。只供測試 | NSI 部分 BSD-3-Clause（`LICENSES/name-suggestion-index-BSD-3-Clause.txt`）；教育部名錄與 `opendata/*` 26 份開放資料夾具皆依政府資料開放授權條款第 1 版（https://data.gov.tw/license ），涵蓋 2026 年 10 月取得之教育部統計處（6089、6091）及 2026 年 11 月取得之 21 個提供機關：國營臺灣鐵路股份有限公司（33425）、內政部國土測繪中心（73233）、臺北大眾捷運股份有限公司（131734）、高雄市政府捷運工程局（102184）、衛生福利部中央健康保險署（39281、39282）、金融監督管理委員會（6041）、金融監督管理委員會證券期貨局（18419、28567、11545）、金融監督管理委員會銀行局（28775）、金融監督管理委員會保險局（7186）、文化部影視及流行音樂產業局（22213）、交通部觀光署（7777、38257）、經濟部產業發展署（6848）、臺北市市場處（121594）、臺中市政府經濟發展局（85028）、臺南市政府經濟發展局（53634）、農業部林業及自然保育署（71520）、內政部國家公園署（9963、9968）、臺南市政府（140066）、新北市政府地政局（125432）、桃園市政府地政局（46397）、臺南市政府地政局（53421） | name-suggestion-index、教育部統計處及左側政府資料開放授權條款第 1 版之 21 個提供機關 |
+diff --git a/data/lexicon/names-add.tsv b/data/lexicon/names-add.tsv
+index b6f1df4..beb8ac1 100644
+--- a/data/lexicon/names-add.tsv
++++ b/data/lexicon/names-add.tsv
+@@ -8546,3 +8546,4 @@
+ ㄎㄞˇ-ㄋㄚˋ-ㄎㄜˋ-ㄎㄚ-ㄈㄟ	凱娜克咖啡	-4.17843815	store
+ ㄓㄨㄥ-ㄧㄤ-ㄏㄢˊ-ㄍㄨㄛ-ㄐㄧㄡˇ-ㄕㄜˋ	中央韓鍋酒舍	-3.74707439	store
+ ㄅㄚ-ㄕˊ-ㄅㄚ-ㄌㄧㄤˊ-ㄧㄝˋ-ㄕㄜˋ	八十八良葉舍	-3.74707439	store
++ㄧˋ-ㄉㄚˋ	藝大	-5.17149945	school-list
+diff --git a/data/lexicon/names-schools.tsv b/data/lexicon/names-schools.tsv
+new file mode 100644
+--- /dev/null
++++ b/data/lexicon/names-schools.tsv
+@@ -0,0 +1,2 @@
++# 名單層增補：學校名稱與學校縮寫（docs/spec/lexicon-and-packs.md §3.5）。詞	讀音（音節以空白分隔）	備註（來源：候選來源；之後是論壇 A 快照的文章數／看板數）。同讀音照文章數由多到少排。第四欄是加分（可省）。標籤 school-list，追加在 creator、store 之後。
++藝大	ㄧˋ ㄉㄚˋ	手列學校縮寫（出貨解碼器打成 義大）：論壇 A 1390 篇／66 板
+diff --git a/data/lexicon/names-sources.tsv b/data/lexicon/names-sources.tsv
+index 8072f03..6494f1d 100644
+--- a/data/lexicon/names-sources.tsv
++++ b/data/lexicon/names-sources.tsv
+@@ -9078,3 +9078,4 @@ word	source_kind	sources	qid	note
+ 凱娜克咖啡	store	人工補		
+ 中央韓鍋酒舍	store	人工補：論壇 A 4 篇／1 板		
+ 八十八良葉舍	store	人工補：論壇 A 2 篇／1 板		
++藝大	school-list	手列學校縮寫（出貨解碼器打成 義大）：論壇 A 1390 篇／66 板		
+diff --git a/data/lexicon/names.json b/data/lexicon/names.json
+index 041401b..d9263f4 100644
+--- a/data/lexicon/names.json
++++ b/data/lexicon/names.json
+@@ -165,14 +165,14 @@
+  },
+  "files": {
+   "names-add.tsv": {
+-   "bytes": 687962,
+-   "lines": 8548,
+-   "sha256": "f99d875ac33474bb03bf17e3ec99e17a5254b1019c9ae57837172bdd6cb4e5a9"
++   "bytes": 688008,
++   "lines": 8549,
++   "sha256": "d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7"
+   },
+   "names-sources.tsv": {
+-   "bytes": 486508,
+-   "lines": 9080,
+-   "sha256": "7effd912c8ccec61916bc225d070a5ea09cb7ecf033e43d363dabb104b78aaf3"
++   "bytes": 486611,
++   "lines": 9081,
++   "sha256": "e91e56999d754078638331f8db6eda423f6788045358e3934a91c678c125c714"
+   }
+  },
+  "kept_c": 10,
+@@ -602,7 +602,7 @@
+    "sha256": "ee539b46ad7de069645d977628a92f8bd444a4f9e3ba1b4ba3a59a488f00a16d"
+   }
+  },
+- "rows": 8548,
++ "rows": 8549,
+  "skipped_subcategories": [
+   "Category:台灣各公司人物"
+  ],
+@@ -616,14 +616,15 @@
+   "opendata": 6259,
+   "school": 596,
+   "school-abbr": 258,
++  "school-list": 1,
+   "store": 238
+  },
+  "unresolved_collision_readings": 0,
+- "version": "nsiac22bfd4-moe115.115-f99d875a",
++ "version": "nsiac22bfd4-moe115.115-d70f79ba",
+  "wiki_revisions": {
+   "max": 95852924,
+   "min": 700780,
+   "pages": 2058
+  },
+- "words": 8510
++ "words": 8511
+ }
+diff --git a/eval/dev/names/schools.txt b/eval/dev/names/schools.txt
+new file mode 100644
+--- /dev/null
++++ b/eval/dev/names/schools.txt
+@@ -0,0 +1,1 @@
++|藝大|ㄧˋ ㄉㄚˋ
+diff --git a/eval/golden/digits-pred.txt b/eval/golden/digits-pred.txt
+index c060f5f..93c94f6 100644
+--- a/eval/golden/digits-pred.txt
++++ b/eval/golden/digits-pred.txt
+@@ -1,7 +1,7 @@
+ # digits-pred golden (reference/proto/golden_digits.py --pred; docs/spec/english-mixed.md §7.6). Python is the baseline; Rust must match words and score bits.
+ # digits.tsv sha256=a75a328ba4e30d13d5773cdc6f4c5e61a606bfc35e7459d16114c288dc6a6800
+ # models: bigram.sjlm sha256=e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a classes.sjc sha256=4c1071f2d6fb609c47724ddb1aace69f9b458c2cc69026ea9fe4d4b749a8ff43 kn.sjkn sha256=880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
+-# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=f99d875ac33474bb03bf17e3ec99e17a5254b1019c9ae57837172bdd6cb4e5a9 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
++# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
+ # profile=chat lambda=0.5 limit=9 gamma=1.0
+ # generated on Darwin arm64, python 3.15.2
+ # format: `## <n>\tleft=\tdigits=\tsyms=\tv=`, then `<rank>\t<word>\t<score repr>` per item; syms are the unfinished symbols (none: the row of a finished digit run)
+diff --git a/eval/golden/digits-reorder.txt b/eval/golden/digits-reorder.txt
+index a23df24..a5850dd 100644
+--- a/eval/golden/digits-reorder.txt
++++ b/eval/golden/digits-reorder.txt
+@@ -1,7 +1,7 @@
+ # digits-reorder golden (reference/proto/golden_digits.py --reorder). Python is the baseline; Rust must match the scores as f64 bits.
+ # digits.tsv sha256=a75a328ba4e30d13d5773cdc6f4c5e61a606bfc35e7459d16114c288dc6a6800
+ # models: bigram.sjlm sha256=e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a classes.sjc sha256=4c1071f2d6fb609c47724ddb1aace69f9b458c2cc69026ea9fe4d4b749a8ff43 kn.sjkn sha256=880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
+-# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=f99d875ac33474bb03bf17e3ec99e17a5254b1019c9ae57837172bdd6cb4e5a9 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
++# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
+ # theta=3.0 beta=1.0 gamma=1.0 mode=score max_buffer=4 rho=7.0 rho_sym=4.0
+ # generated on Darwin arm64, python 3.15.2
+ # format: the `## n` rows and key lines are those of digits-score.txt (decide with reorder on); an `L` line is one `late_decision` call: `L\tctx=\tbefore=\tkeys=\tpend=\tclosing=\trho=\trho_sym=\ttake=\tmerge=\ts_z=\ts_d=[\tleft=\tscript=]`, ∅ is none
+diff --git a/eval/golden/digits-score.txt b/eval/golden/digits-score.txt
+index b994fc2..e45c8ea 100644
+--- a/eval/golden/digits-score.txt
++++ b/eval/golden/digits-score.txt
+@@ -1,7 +1,7 @@
+ # digits-score golden (reference/proto/golden_digits.py). Python is the baseline; Rust must match the scores as f64 bits.
+ # digits.tsv sha256=a75a328ba4e30d13d5773cdc6f4c5e61a606bfc35e7459d16114c288dc6a6800
+ # models: bigram.sjlm sha256=e3fb60561ea0c9a1908e8c4fc2cd8c28c36ffacd015ba45c17223a046148eb5a classes.sjc sha256=4c1071f2d6fb609c47724ddb1aace69f9b458c2cc69026ea9fe4d4b749a8ff43 kn.sjkn sha256=880ee87c6cbedf4097a8f73540de335a5bfe6abb48413513a83e7f75254e985a
+-# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=f99d875ac33474bb03bf17e3ec99e17a5254b1019c9ae57837172bdd6cb4e5a9 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
++# lexicon: mcbpmf-data.txt sha256=25b3ecb0033c4177831480971fc26e8f2086ca02bce8615ff28e97ac59639553 overlay-add.tsv sha256=7c58cef73710ab41f4f9620fcb3b0e8e3aa3aea1f992c2df8941292ca171514c sandhi-add.tsv sha256=50855a26f60d3a54b7c91120ab1625b9ab48cf31c58672472687774b1fcb73ee names-add.tsv sha256=d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7 demote.tsv sha256=973cbf433561c20a3c15ef64b1d7cac80828ce469d623a44cfb1c4968c101920 variant-order.tsv sha256=c9ef138e7491bd53a912bcd312b0b533dcff62c5ed3d3fb90348d4bdda6439b3
+ # theta=3.0 beta=1.0 gamma=1.0 mode=score max_buffer=4
+ # generated on Darwin arm64, python 3.15.2
+ # format: see the module docstring of reference/proto/golden_digits.py
+@@ -24,7 +24,7 @@
+ ## 4	left=下午	keys=32u03⏎	chars=點
+ 0	3	flush=0	ctx=下午	buf=	splits=	choice=-	cls=D
+ 1	2	flush=0	ctx=下午	buf=2	splits=1,0,-2.462674817685419;0,1,-2.740442585329237	choice=1,0	cls=DD
+-2	u	flush=0	ctx=下午	buf=2	splits=1,1,-8.640535757114847;0,2,-2.74044627188605	choice=0,2	cls=DZZ
++2	u	flush=0	ctx=下午	buf=2	splits=1,1,-8.640535757111198;0,2,-2.74044627188605	choice=0,2	cls=DZZ
+ 3	0	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZ
+ 4	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZZ
+ 5	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DZZZZS
+@@ -193,7 +193,7 @@
+ 5	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=DDDDSS
+ ## 31	left=比賽用嗎	keys=1ul3⏎	chars=表
+ 0	1	flush=0	ctx=嗎	buf=1	splits=1,0,-1.9167278944195933;0,1,-2.224210649294407	choice=1,0	cls=D
+-1	u	flush=0	ctx=嗎	buf=1	splits=1,1,-4.531701517226915;0,2,-3.1282314038255947	choice=0,2	cls=ZZ
++1	u	flush=0	ctx=嗎	buf=1	splits=1,1,-4.531701517223266;0,2,-3.1282314038255947	choice=0,2	cls=ZZ
+ 2	l	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZ
+ 3	3	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZ
+ 4	⏎	flush=0	ctx=-	buf=	splits=	choice=-	cls=ZZZZS
+diff --git a/tools/build_names.py b/tools/build_names.py
+index a3beb4e..45c179d 100644
+--- a/tools/build_names.py
++++ b/tools/build_names.py
+@@ -7,8 +7,8 @@ Wikidata、中文維基、教育部學校名錄與本地預解之政府開放資
+       python3 tools/build_names.py --nsi-commit SHA --offline   只用快取，缺了就中止
+       --cache DIR  --open-data-dir DIR  --out DIR  --report DIR   快取資料夾（預設 ~/.cache/shanjie，環境變數 SHANJIE_CACHE）下的 sources/names、預解開放資料（預設 names-src）、輸出、報告（預設 build/names）
+       python3 tools/build_names.py --check    只檢查已提交的 names-add.tsv 和其餘 8 份詞庫／詞包詞檔沒有交集（make test 也跑）
+-      python3 tools/build_names.py --append-creators   讀 names-creators.tsv（標籤 creator）與 names-stores.tsv（標籤 store），在 names-add.tsv／names-sources.tsv
+-                                                       檔尾追加（或換掉）這兩種標籤的列（順序：names → creator → store）、更新 names.json
++      python3 tools/build_names.py --append-creators   讀 names-creators.tsv（標籤 creator）與 names-stores.tsv（標籤 store）與 names-schools.tsv（標籤 school-list），在 names-add.tsv／names-sources.tsv
++                                                       檔尾追加（或換掉）這三種標籤的列（順序：names → creator → store → school-list）、更新 names.json
+                                                        （docs/spec/lexicon-and-packs.md §3.5；不連網、不讀快取、不動既有列）
+       來源檔欄位：詞、讀音（音節以空白分隔）、備註，可選的第四欄是加分（有限、≥ 0，只能放在同讀音的第一列；docs/spec/lexicon-and-packs.md §3.5）。同讀音的先後就是檔案裡的先後：建置資料的人照 論壇 A 文章數由多到少排好（要人工調整就改檔案順序，例如 峰哥 排在 風哥 前面）。
+ 
+@@ -588,8 +588,9 @@ def below_pack(rows, rank, inpack, pack):
+ 
+ CREATORS = os.path.join(LEX, "names-creators.tsv")
+ STORES = os.path.join(LEX, "names-stores.tsv")
+-CREATOR, STORE = "creator", "store"
+-TAGS = (TAG, CREATOR, STORE)            # 檔尾順序：既有列 → creator → store
++SCHOOLS = os.path.join(LEX, "names-schools.tsv")
++CREATOR, STORE, SCHOOL = "creator", "store", "school-list"      # school-list：名單層的來源種類已有 school（教育部名錄），所以新標籤不叫 school
++TAGS = (TAG, CREATOR, STORE, SCHOOL)    # 檔尾順序：既有列 → creator → store → school-list
+ # 同一個讀音有好幾個新名字時，論壇 A 文章數多的留第一，後面的扣 k × SLANG_BEHIND 只當候選；和網路用語同一個值（匯入，不重複定義）。
+ SLANG_BEHIND = bo.SLANG_BEHIND
+ 
+@@ -600,7 +601,7 @@ def _lines(text):
+ 
+ 
+ def creator_lines(path):
+-    """來源檔（names-creators.tsv／names-stores.tsv）的資料行（略過 # 開頭與空行；CRLF 的行尾 \r 去掉）→ [(行號, 行)]；檔案不存在時是空的。"""
++    """來源檔（names-creators.tsv／names-stores.tsv／names-schools.tsv）的資料行（略過 # 開頭與空行；CRLF 的行尾 \r 去掉）→ [(行號, 行)]；檔案不存在時是空的。"""
+     if not os.path.exists(path):
+         return []
+     with open(path, encoding="utf-8-sig") as f:
+@@ -618,20 +619,20 @@ def _toneless(syl):
+ 
+ 
+ def creator_rows(sources, taken, scores, chars, names_readings=frozenset(), skip=frozenset()):
+-    """sources：[(來源檔路徑, 標籤)]，依序 creator、store。每個檔：詞、讀音（音節以空白分隔）、備註，可選第四欄「加分」（一個數字，加到這一列的分數；
++    """sources：[(來源檔路徑, 標籤)]，依序 creator、store、school-list。每個檔：詞、讀音（音節以空白分隔）、備註，可選第四欄「加分」（一個數字，加到這一列的分數；
+     店名輸給沒人這樣講的組合時提高名單加分，見 docs/spec/lexicon-and-packs.md §3.5）；# 開頭與空行略過 → (names-add.tsv 的列, names-sources.tsv 的列, 被擋的列)，
+-    列的順序是檔案順序（先 creator 檔再 store 檔）。每列：三欄；詞是 2–10 個漢字、字數在 scores 裡、不在 taken（基底、疊加層、名單其他列、詞包、前面的列）；
++    列的順序是檔案順序（creator 檔、store 檔、school-list 檔）。每列：三欄；詞是 2–10 個漢字、字數在 scores 裡、不在 taken（基底、疊加層、名單其他列、詞包、前面的列）；
+     讀音的音節數等於字數、每個音節都是基底裡那個字（chars）的讀音。不符就中止並指出行號；(詞, 讀音) 重複也中止；同一個詞可以有不同讀音的好幾列。
+-    被擋（印出、不中止）：詞在 skip（迷因詞包）；讀音等於名字層既有列（names_readings，讀音以 - 連接）的讀音；store 的讀音等於 creator 列的讀音（creator 已出貨）。
++    被擋（印出、不中止）：詞在 skip（迷因詞包）；讀音等於名字層既有列（names_readings，讀音以 - 連接）的讀音；store 的讀音等於 creator 列的讀音（creator 已出貨）；school-list 的讀音等於 creator 或 store 列的讀音。
+     同標籤內、同讀音的名字照檔案順序排（檔案已照 論壇 A 文章數排好；names-creators.tsv 的峰哥／風哥是人工調過的，不能改成依數字重排），分數＝scores[字數]，第 k 個（k 從 0 起）再扣 k × SLANG_BEHIND。
+     被擋列是 (字串, 讀音, 對手, 原因)。"""
+     rows, taken, pairs = [], set(taken), set()
+     toneless = {(c, _toneless(s)) for c, s in chars}
+     blocked = []
+-    creator_readings = {}                                   # 讀音鍵 → 第一個留下的 creator 詞
++    held = {}                                               # 讀音鍵 → (第一個留下的詞, 標籤)：creator 與 store 的第一列
+     words_by_tag = {}
+-    other_tag = {STORE: words_by_tag.setdefault(CREATOR, set()), CREATOR: words_by_tag.setdefault(STORE, set())}   # 同一個詞不跨標籤（只有同標籤可換讀音）
+     for path, tag in sources:
++        other_tag = set().union(*(ws for t, ws in words_by_tag.items() if t != tag))   # 同一個詞不跨標籤（只有同標籤可換讀音）
+         cand = []
+         for n, line in creator_lines(path):
+             fields = line.split("\t")
+@@ -646,7 +647,7 @@ def creator_rows(sources, taken, scores, chars, names_readings=frozenset(), skip
+             if ok:
+                 w, reading, note = fields[:3]
+                 syls = reading.split(" ")
+-                ok = bool(bap.HAN.fullmatch(w)) and len(w) in scores and len(syls) == len(w) and (w, reading) not in pairs and (w not in taken or any(p[0] == w for p in pairs) and w not in other_tag.get(tag, ())) \
++                ok = bool(bap.HAN.fullmatch(w)) and len(w) in scores and len(syls) == len(w) and (w, reading) not in pairs and (w not in taken or any(p[0] == w for p in pairs) and w not in other_tag) \
+                     and all((c, s) in chars or (s.endswith("˙") and (c, _toneless(s)) in toneless) for c, s in zip(w, syls))     # 輕聲：基底有這個字的同音節（任何聲調）就算
+             if not ok:
+                 raise SystemExit(f"{path}:{n}: bad {tag} row (need word, reading, note[, finite boost >= 0]; Han word not already in a lexicon layer, same word only with a different reading; one syllable that is a reading of its character): {line!r}")
+@@ -657,8 +658,8 @@ def creator_rows(sources, taken, scores, chars, names_readings=frozenset(), skip
+                 blocked.append((w, reading, "meme-add.tsv", "already in the meme pack"))
+             elif key in names_readings:
+                 blocked.append((w, reading, names_readings[key], "same reading as a names-layer row"))
+-            elif tag == STORE and key in creator_readings:
+-                blocked.append((w, reading, creator_readings[key], "same reading as a creator row"))
++            elif key in held and (tag == SCHOOL or tag == STORE and held[key][1] == CREATOR):
++                blocked.append((w, reading, held[key][0], f"same reading as a {held[key][1]} row"))
+             else:
+                 cand.append((w, key, syls, note, boost))
+         count = {}
+@@ -666,8 +667,8 @@ def creator_rows(sources, taken, scores, chars, names_readings=frozenset(), skip
+             rank = count[key] = count.get(key, -1) + 1
+             if boost and rank:
+                 raise SystemExit(f"{path}: {w!r} has a boost but is behind another row of the same reading (rank {rank}); a boost only goes on the first")
+-            if tag == CREATOR and rank == 0:
+-                creator_readings[key] = w
++            if tag in (CREATOR, STORE) and rank == 0:
++                held.setdefault(key, (w, tag))
+             rows.append((tag, w, syls, note, round(scores[len(w)] + boost - rank * SLANG_BEHIND, 8), w not in taken))
+             taken.add(w)
+     add, srcs = [], []
+@@ -678,18 +679,18 @@ def creator_rows(sources, taken, scores, chars, names_readings=frozenset(), skip
+     return add, srcs, blocked
+ 
+ 
+-def append_creators(lex_dir=LEX, creators=CREATORS, acg_add=ACG_ADD, it_add=bo.IT_PACK, base=None, scores=None, stores=STORES, meme_add=MEME_ADD, beauty_add=None, quotes_add=None):
+-    """docs/spec/lexicon-and-packs.md §3.5 的追加模式：lex_dir 裡的 names-add.tsv／names-sources.tsv 去掉 creator 與 store 列後逐位元組保留，檔尾接 creators（標籤 creator）再接 stores（標籤 store）的列，
+-    names.json 跟著改（sources 分別計兩種標籤）；重跑是換掉舊的這兩種列。某一個來源檔不存在或沒有列，就不產生那種標籤的列；兩個都沒有時什麼都不碰（舊的列也留著）。
++def append_creators(lex_dir=LEX, creators=CREATORS, acg_add=ACG_ADD, it_add=bo.IT_PACK, base=None, scores=None, stores=STORES, meme_add=MEME_ADD, beauty_add=None, quotes_add=None, schools=SCHOOLS):
++    """docs/spec/lexicon-and-packs.md §3.5 的追加模式：lex_dir 裡的 names-add.tsv／names-sources.tsv 去掉 creator、store 與 school-list 列後逐位元組保留，檔尾依序接 creators（標籤 creator）、
++    stores（標籤 store）、schools（標籤 school-list）的列，names.json 跟著改（sources 分別計三種標籤）；重跑是換掉舊的這三種列。某一個來源檔不存在或沒有列，就不產生那種標籤的列；三個都沒有時什麼都不碰（舊的列也留著）。
+     被擋的列（見 creator_rows）印到 stderr。"""
+-    if not (creator_lines(creators) or creator_lines(stores)):
++    if not (creator_lines(creators) or creator_lines(stores) or creator_lines(schools)):
+         return 0
+     path = lambda n: os.path.join(lex_dir, n)
+ 
+     def read(n):
+         with open(path(n), encoding="utf-8", newline="") as f:
+             return f.read()
+-    mine = (CREATOR, STORE)
++    mine = TAGS[1:]
+     add, srcs = _lines(read("names-add.tsv")), _lines(read("names-sources.tsv"))
+     add = [l for l in add if l.split("\t")[3].rstrip("\n") not in mine]
+     srcs = [l for l in srcs if l.split("\t")[1] not in mine]
+@@ -701,7 +702,7 @@ def append_creators(lex_dir=LEX, creators=CREATORS, acg_add=ACG_ADD, it_add=bo.I
+     names_readings = {}
+     for l in add:
+         names_readings.setdefault(l.split("\t")[0], l.split("\t")[1])
+-    new_add, new_srcs, blocked = creator_rows([(creators, CREATOR), (stores, STORE)], taken, scores, base_char_readings(base), names_readings, meme)
++    new_add, new_srcs, blocked = creator_rows([(creators, CREATOR), (stores, STORE), (schools, SCHOOL)], taken, scores, base_char_readings(base), names_readings, meme)
+     for b in blocked:
+         print("blocked (string, reading, rival, reason): " + "\t".join(b), file=sys.stderr)
+     out = {"names-add.tsv": "".join(add + new_add), "names-sources.tsv": "".join(srcs + new_srcs)}
+@@ -1241,7 +1242,7 @@ def load_open_data(open_data_dir, specs=OPEN_DATA_SPECS):
+ 
+ def build(api, nsi_commit, manual_tsv=MANUAL, readings_tsv=READINGS_TSV, collisions_tsv=COLLISIONS_TSV, have=None, decode=decode, decode_acg=decode_acg, acg_add=ACG_ADD, readings=bap.make_readings,
+           base=None, wiki_categories=WIKI_CATEGORIES, nsi_categories=NSI_CATEGORIES, moe_files=MOE_FILES,
+-          open_data_specs=OPEN_DATA_SPECS, open_data_dir=None, creators_tsv=CREATORS, stores_tsv=STORES,
++          open_data_specs=OPEN_DATA_SPECS, open_data_dir=None, creators_tsv=CREATORS, stores_tsv=STORES, schools_tsv=SCHOOLS,
+           it_add=IT_ADD, beauty_add=BEAUTY_ADD, quotes_add=QUOTES_ADD, meme_add=MEME_ADD, hospital_redirects=True,
+           kept_c_tsv=KEPT_C_TSV):
+     log = lambda *a: print(*a, file=sys.stderr)
+@@ -1399,9 +1400,9 @@ def build(api, nsi_commit, manual_tsv=MANUAL, readings_tsv=READINGS_TSV, collisi
+         if rest and rest[0].strip():
+             manual_reading[w] = rest[0].split()
+ 
+-    # 保護既有 creator / store 詞串與讀音，避免被 names 段搶走或造成 append_creators 失敗
++    # 保護既有 creator / store / school-list 詞串與讀音，避免被 names 段搶走或造成 append_creators 失敗（計數沿用 reserved_for_creator_store 這個鍵，names.json 的 dropped 不改名）
+     reserved_words, reserved_readings = set(), set()
+-    for path in (creators_tsv, stores_tsv):
++    for path in (creators_tsv, stores_tsv, schools_tsv):
+         if path:
+             for _, line in creator_lines(path):
+                 fields = line.split("\t")
+@@ -1409,7 +1410,7 @@ def build(api, nsi_commit, manual_tsv=MANUAL, readings_tsv=READINGS_TSV, collisi
+                     reserved_words.add(fields[0])
+                     reserved_readings.add("-".join(fields[1].split()))
+ 
+-    # 去重：字串在既有 8 份檔的任何讀音下就不收；既有 creator/store 字串也讓位
++    # 去重：字串在既有 8 份檔的任何讀音下就不收；既有 creator/store/school-list 字串也讓位
+     in_lexicon = set(cands) & have
+     dropped["in_lexicon"] = len(in_lexicon)
+     excluded, decided = bap.read_collisions(collisions_tsv)
+@@ -1541,7 +1542,7 @@ def main():
+     ap.add_argument("--append-creators", action="store_true")
+     a = ap.parse_args()
+     if a.append_creators:
+-        print(f"{append_creators()} creator and store words in names-add.tsv")
++        print(f"{append_creators()} creator, store and school-list words in names-add.tsv")
+         return
+     if a.check:
+         check_committed()
+@@ -1552,11 +1553,11 @@ def main():
+     urllib.request.install_opener(urllib.request.build_opener(_Redirect(a.nsi_commit)))
+     files, manifest, col, unread, ldrop, check = build(NamesApi(a.cache, a.offline, a.nsi_commit), a.nsi_commit, open_data_dir=a.open_data_dir)
+     write_all(files, manifest, a.out)
+-    if creator_lines(CREATORS) or creator_lines(STORES):         # 重建 = 重建 + 追加：不讓 creator、store 列在重建時消失
++    if creator_lines(CREATORS) or creator_lines(STORES) or creator_lines(SCHOOLS):         # 重建 = 重建 + 追加：不讓 creator、store、school-list 列在重建時消失
+         if os.path.abspath(a.out) == os.path.abspath(LEX):
+-            print(f"{append_creators(a.out)} creator and store words appended")
++            print(f"{append_creators(a.out)} creator, store and school-list words appended")
+         else:                           # append_creators reads the base and layers from its lex_dir: another --out has none of them
+-            print(f"NOTE: --out {a.out} is not {LEX}: creator and store rows NOT appended; run --append-creators on the real lexicon directory")
++            print(f"NOTE: --out {a.out} is not {LEX}: creator, store and school-list rows NOT appended; run --append-creators on the real lexicon directory")
+     os.makedirs(a.report, exist_ok=True)
+     for name, text in (("collisions.txt", collisions_text(col, ldrop)), ("unreadable.txt", "".join(w + "\n" for w in unread)), ("check-readings.txt", "".join(check))):
+         with open(os.path.join(a.report, name), "w", encoding="utf-8") as f:
+diff --git a/tools/test_build_names.py b/tools/test_build_names.py
+index 000a429..972bf6e 100644
+--- a/tools/test_build_names.py
++++ b/tools/test_build_names.py
+@@ -24,7 +24,7 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
+ 
+ 
+ def put(path, text):
+-    with open(path, "w", encoding="utf-8") as f:
++    with open(path, "w", encoding="utf-8", newline="\n") as f:
+         f.write(text)
+ 
+ 
+@@ -322,7 +322,7 @@ class Build(unittest.TestCase):
+ 
+     def write(self, name, text):
+         p = os.path.join(self.tmp, name)
+-        with open(p, "w", encoding="utf-8") as f:
++        with open(p, "w", encoding="utf-8", newline="\n") as f:
+             f.write(text)
+         return p
+ 
+@@ -331,6 +331,7 @@ class Build(unittest.TestCase):
+         before = [get(p) for p in inputs]
+         kw.setdefault("creators_tsv", None)
+         kw.setdefault("stores_tsv", None)
++        kw.setdefault("schools_tsv", None)
+         kw.setdefault("kept_c_tsv", None)
+         files, manifest, col, unread, ldrop, check = B.build(
+             api or FakeApi(), COMMIT, manual_tsv=inputs[0], readings_tsv=inputs[1], collisions_tsv=inputs[2],
+@@ -609,18 +610,19 @@ class AppendCreators(unittest.TestCase):
+         put(os.path.join(self.d, "names.json"), json.dumps(self.manifest, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+         self.creators = os.path.join(self.d, "names-creators.tsv")
+         self.stores = os.path.join(self.d, "names-stores.tsv")
++        self.schools = os.path.join(self.d, "names-schools.tsv")
+         self.meme = os.path.join(self.d, "meme.tsv")
+ 
+-    def run_append(self, text, stores=None):
+-        """text／stores 是 None 就沒有那個來源檔（刪掉舊的）。"""
+-        for path, t in ((self.creators, text), (self.stores, stores)):
++    def run_append(self, text, stores=None, schools=None):
++        """text／stores／schools 是 None 就沒有那個來源檔（刪掉舊的）。"""
++        for path, t in ((self.creators, text), (self.stores, stores), (self.schools, schools)):
+             if t is None:
+                 if os.path.exists(path):
+                     os.remove(path)
+             else:
+                 put(path, t)
+         with contextlib.redirect_stderr(io.StringIO()) as err:
+-            n = B.append_creators(self.d, self.creators, os.path.join(self.d, "acg.tsv"), os.path.join(self.d, "it.tsv"), scores=self.SCORES, stores=self.stores, meme_add=self.meme)
++            n = B.append_creators(self.d, self.creators, os.path.join(self.d, "acg.tsv"), os.path.join(self.d, "it.tsv"), scores=self.SCORES, stores=self.stores, schools=self.schools, meme_add=self.meme)
+         self.err = err.getvalue()
+         return n
+ 
+@@ -740,6 +742,71 @@ class AppendCreators(unittest.TestCase):
+         # the rival of the blocked store is the creator that holds the reading (詭詭, the first row)
+         self.assertEqual([r[1] for r in self.rows()[:2]], ["酷澎", "爸爸"])
+ 
++    CREATORS_TXT = "鬼鬼\tㄍㄨㄟˇ ㄍㄨㄟˇ\t論壇 A 5\n"
++    STORES_TXT = "動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\t論壇 A 9\n"
++    SCHOOLS_TXT = "# h\n神國\tㄕㄣˊ ㄍㄨㄛˊ\t論壇 A 7\n"
++
++    def three_files(self):
++        return {n: get(os.path.join(self.d, n)) for n in ("names-add.tsv", "names-sources.tsv", "names.json")}
++
++    def test_school_list_rows_come_last_and_without_them_the_three_outputs_are_the_same(self):
++        self.run_append(self.CREATORS_TXT, self.STORES_TXT)
++        without = self.three_files()
++        n = self.run_append(self.CREATORS_TXT, self.STORES_TXT, self.SCHOOLS_TXT)
++        self.assertEqual(n, 3)
++        with_rows = self.three_files()
++        self.assertEqual(B.TAGS, ("names", "creator", "store", "school-list"))
++        self.assertEqual([r[3] for r in self.rows()], ["names", "names", "creator", "store", "school-list"])
++        self.assertEqual(with_rows["names-add.tsv"].decode()[len(without["names-add.tsv"].decode()):], "ㄕㄣˊ-ㄍㄨㄛˊ\t神國\t-5.0\tschool-list\n")
++        self.assertEqual(with_rows["names-sources.tsv"].decode()[len(without["names-sources.tsv"].decode()):], "神國\tschool-list\t論壇 A 7\t\t\n")
++        strip = lambda raw, col: "".join(l for l in B._lines(raw.decode()) if l.split("\t")[col].rstrip("\n") != "school-list")
++        self.assertEqual((strip(with_rows["names-add.tsv"], 3), strip(with_rows["names-sources.tsv"], 1)), (without["names-add.tsv"].decode(), without["names-sources.tsv"].decode()), "byte for byte")
++        m, m0 = json.loads(with_rows["names.json"]), json.loads(without["names.json"])
++        self.assertEqual((m["sources"].pop("school-list"), m["words"], m["rows"]), (1, m0["words"] + 1, m0["rows"] + 1))
++        self.assertEqual(m["sources"], m0["sources"], "the sources of names.json without the school-list key")
++        self.run_append(self.CREATORS_TXT, self.STORES_TXT)     # the file gone again: the school-list rows go, the outputs are the earlier ones
++        self.assertEqual(self.three_files(), without)
++
++    def test_school_list_is_not_an_existing_source_kind(self):
++        kinds = {"nsi", "nsi-wikipedia", "category", "school", "school-abbr", "opendata", "hospital-abbr", "manual"}
++        self.assertNotIn(B.SCHOOL, kinds | set(B.TAGS[:3]))
++        self.assertEqual(len(set(B.TAGS)), len(B.TAGS))
++        with open(os.path.join(B.LEX, "names-sources.tsv"), encoding="utf-8") as f:
++            seen = {l.split("\t")[1] for l in f.read().splitlines()[1:]}
++        self.assertIn("school", seen, "the kind the new tag must not collide with is really in use")
++
++    def test_only_a_school_list_file(self):
++        self.assertEqual(self.run_append(None, None, self.SCHOOLS_TXT), 1)
++        self.assertEqual([r[3] for r in self.rows()], ["names", "names", "school-list"])
++        self.assertEqual(json.loads(get(os.path.join(self.d, "names.json")))["sources"], {"category": 1, "manual": 1, "school-list": 1})
++
++    def test_a_school_list_row_with_the_reading_of_a_store_creator_or_names_row_is_not_admitted(self):
++        n = self.run_append(self.CREATORS_TXT, self.STORES_TXT, "洞國\tㄉㄨㄥˋ ㄍㄨㄛˊ\ta\n詭詭\tㄍㄨㄟˇ ㄍㄨㄟˇ\tb\n巴巴\tㄅㄚ ㄅㄚ\tc\n神國\tㄕㄣˊ ㄍㄨㄛˊ\td\n")
++        self.assertEqual((n, [r[1] for r in self.rows()]), (3, ["酷澎", "爸爸", "鬼鬼", "動國", "神國"]))
++        for w, rival, why in (("洞國", "動國", "store"), ("詭詭", "鬼鬼", "creator"), ("巴巴", "爸爸", "names-layer")):
++            self.assertRegex(self.err, rf"{w}\t[^\t]+\t{rival}\tsame reading as a {why}")
++        self.assertEqual(self.err.count("blocked"), 3)
++        # the store's own row is not touched by the school-list row that lost to it
++        self.assertEqual([(r[1], r[2], r[3]) for r in self.rows()][3], ("動國", "-5.0", "store"))
++
++    def test_school_list_rows_of_one_reading_are_demoted_like_the_other_tags_and_a_word_does_not_cross_tags(self):
++        self.run_append("", None, "動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\ta\n洞國\tㄉㄨㄥˋ ㄍㄨㄛˊ\tb\n")
++        self.assertEqual([(r[1], float(r[2])) for r in self.rows()[2:]], [("動國", -5.0), ("洞國", -5.0 - B.SLANG_BEHIND)])
++        with self.assertRaises(SystemExit) as cm:      # a store word again under another reading (the neutral tone), and a creator word
++            self.run_append("國動\tㄍㄨㄛˊ ㄉㄨㄥˋ\ta\n", "動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\ta\n", "動國\tㄉㄨㄥ˙ ㄍㄨㄛˊ\tb\n")
++        self.assertRegex(str(cm.exception), r"names-schools\.tsv:1: bad school-list row")
++        with self.assertRaises(SystemExit):
++            self.run_append("國動\tㄍㄨㄛˊ ㄉㄨㄥˋ\ta\n", None, "國動\tㄍㄨㄛˊ ㄉㄨㄥ˙\tb\n")
++
++    def test_school_list_rows_share_no_string_with_any_layer(self):
++        put(self.meme, "ㄕㄣˊ-ㄍㄨㄛˊ\t神國\t-5.0\tmeme\n")
++        for text, why in (("酷澎\tㄎㄨˋ ㄆㄥˊ\ta\n", "names-add.tsv"), ("八八\tㄅㄚ ㄅㄚ\ta\n", "overlay-add.tsv"), ("神鬼\tㄕㄣˊ ㄍㄨㄟˇ\ta\n", "acg pack"), ("統神神\tㄊㄨㄥˇ ㄕㄣˊ ㄕㄣˊ\ta\n", "it pack")):
++            with self.subTest(why), self.assertRaises(SystemExit):
++                self.run_append("", None, text)
++        n = self.run_append("", None, "神國\tㄕㄣˊ ㄍㄨㄛˊ\ta\n洞國\tㄉㄨㄥˋ ㄍㄨㄛˊ\tb\n")      # 神國 is in the meme pack: printed, not fatal
++        self.assertEqual((n, [r[1] for r in self.rows()[2:]]), (1, ["洞國"]))
++        self.assertIn("神國\tㄕㄣˊ ㄍㄨㄛˊ\tmeme-add.tsv\talready in the meme pack", self.err)
++
+     def test_a_string_in_the_meme_pack_is_not_taken_and_the_rest_still_is(self):
+         put(self.meme, "ㄍㄨㄟˇ-ㄕㄣˊ\t鬼神\t-5.0\tmeme\n")
+         n = self.run_append("鬼鬼\tㄍㄨㄟˇ ㄍㄨㄟˇ\t論壇 A 5\n", "鬼神\tㄍㄨㄟˇ ㄕㄣˊ\t論壇 A 5\n動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\t論壇 A 9\n")
+@@ -793,7 +860,7 @@ class AppendCreators(unittest.TestCase):
+             self.assertEqual(self.run_append(text), 0)
+             self.assertEqual(before, {n: get(os.path.join(self.d, n)) for n in before})
+         B.append_creators(self.d, os.path.join(self.d, "absent.tsv"), os.path.join(self.d, "acg.tsv"), os.path.join(self.d, "it.tsv"), scores=self.SCORES,
+-                          stores=os.path.join(self.d, "absent-stores.tsv"))        # not the repository's names-stores.tsv
++                          stores=os.path.join(self.d, "absent-stores.tsv"), schools=os.path.join(self.d, "absent-schools.tsv"))        # not the repository's names-stores.tsv
+         self.assertEqual(before, {n: get(os.path.join(self.d, n)) for n in before})
+ 
+     def test_on_copies_of_the_committed_files_an_absent_or_empty_creators_file_changes_nothing(self):
+@@ -806,12 +873,12 @@ class AppendCreators(unittest.TestCase):
+         self.assertEqual(before, {n: get(os.path.join(B.LEX, n)) for n in names})
+         for creators in (os.path.join(d, "absent.tsv"), os.path.join(d, "empty.tsv")):
+             put(os.path.join(d, "empty.tsv"), "")
+-            B.append_creators(d, creators, B.ACG_ADD, stores=os.path.join(d, "absent-stores.tsv"))   # both sources absent or empty
++            B.append_creators(d, creators, B.ACG_ADD, stores=os.path.join(d, "absent-stores.tsv"), schools=os.path.join(d, "absent-schools.tsv"))   # all sources absent or empty
+             self.assertEqual(before, {n: get(os.path.join(d, n)) for n in names}, creators)
+         self.assertEqual(hashlib.sha256(before["names-add.tsv"]).hexdigest(), json.loads(before["names.json"])["files"]["names-add.tsv"]["sha256"])
+         with open(os.path.join(B.LEX, "names-add.tsv"), encoding="utf-8", newline="") as f:
+-            kept = "".join(l for l in B._lines(f.read()) if l.split("\t")[3].rstrip("\n") not in ("creator", "store"))
+-        self.assertEqual(hashlib.sha256(kept.encode()).hexdigest(), PRE_APPEND_NAMES_ADD_SHA256, "the rows other than creator and store are the pre-append file, byte for byte")
++            kept = "".join(l for l in B._lines(f.read()) if l.split("\t")[3].rstrip("\n") not in B.TAGS[1:])
++        self.assertEqual(hashlib.sha256(kept.encode()).hexdigest(), PRE_APPEND_NAMES_ADD_SHA256, "the rows other than creator, store and school-list are the pre-append file, byte for byte")
+         if os.path.exists(B.CREATORS):      # once the real file exists, the committed names-add.tsv must carry exactly its words, creator rows last
+             tags = [l.split("\t")[3].rstrip("\n") for l in get(os.path.join(B.LEX, "names-add.tsv")).decode().splitlines()]
+             self.assertEqual(tags, sorted(tags, key=B.TAGS.index))
+@@ -820,7 +887,7 @@ class AppendCreators(unittest.TestCase):
+ class MainRebuild(unittest.TestCase):
+     """A full rebuild is rebuild + append: the creator rows must not vanish."""
+ 
+-    def run_main(self, creators_text, out_is_lex=True, stores_text=None):
++    def run_main(self, creators_text, out_is_lex=True, stores_text=None, schools_text=None):
+         d = tempfile.mkdtemp()
+         self.addCleanup(__import__("shutil").rmtree, d, True)
+         creators = os.path.join(d, "names-creators.tsv")
+@@ -829,8 +896,11 @@ class MainRebuild(unittest.TestCase):
+         stores = os.path.join(d, "names-stores.tsv")
+         if stores_text is not None:
+             put(stores, stores_text)
++        schools = os.path.join(d, "names-schools.tsv")
++        if schools_text is not None:
++            put(schools, schools_text)
+         argv = ["build_names.py", "--nsi-commit", "a" * 40, "--out", d, "--report", d]
+-        with mock.patch.object(B, "LEX", d if out_is_lex else os.path.join(d, "lexicon")), mock.patch.object(B, "CREATORS", creators), mock.patch.object(B, "STORES", stores), mock.patch.object(B, "NamesApi"), mock.patch.object(B.urllib.request, "install_opener"), \
++        with mock.patch.object(B, "LEX", d if out_is_lex else os.path.join(d, "lexicon")), mock.patch.object(B, "CREATORS", creators), mock.patch.object(B, "STORES", stores), mock.patch.object(B, "SCHOOLS", schools), mock.patch.object(B, "NamesApi"), mock.patch.object(B.urllib.request, "install_opener"), \
+                 mock.patch.object(B, "build", return_value=({}, {}, [], [], [], [])), mock.patch.object(B, "write_all"), \
+                 mock.patch.object(B, "append_creators", return_value=0) as app, mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+             B.main()
+@@ -842,6 +912,7 @@ class MainRebuild(unittest.TestCase):
+         for text in (None, "", "# only a header\n"):
+             self.run_main(text).assert_not_called()
+         self.run_main(None, stores_text="動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\ta\n").assert_called_once()     # a store file alone is enough
++        self.run_main(None, schools_text="動國\tㄉㄨㄥˋ ㄍㄨㄛˊ\ta\n").assert_called_once()    # so is a school-list file
+ 
+ 
+ class TwTitle(unittest.TestCase):
+@@ -921,7 +992,7 @@ class OpenData(unittest.TestCase):
+                     FakeApi(), COMMIT, manual_tsv=manual, readings_tsv=readings, collisions_tsv=collisions,
+                     have=set(), decode=identity_decode(), decode_acg=identity_decode(), acg_add=acg,
+                     readings=fake_readings(), nsi_categories=[], wiki_categories=[], moe_files={},
+-                    open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None,
++                    open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None, schools_tsv=None,
+                     kept_c_tsv=None, hospital_redirects=True,
+                 )
+         finally:
+@@ -1036,12 +1107,12 @@ class OpenData(unittest.TestCase):
+             f1, m1, *_ = B.build(FakeApi(), COMMIT, manual_tsv=manual, readings_tsv=readings, collisions_tsv=collisions,
+                                  have=set(), decode=identity_decode(), decode_acg=identity_decode(), acg_add=acg,
+                                  readings=fake_readings(), nsi_categories=[], wiki_categories=[], moe_files={},
+-                                 open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None,
++                                 open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None, schools_tsv=None,
+                                  hospital_redirects=False)
+             f2, m2, *_ = B.build(FakeApi(), COMMIT, manual_tsv=manual, readings_tsv=readings, collisions_tsv=collisions,
+                                  have=set(), decode=identity_decode(), decode_acg=identity_decode(), acg_add=acg,
+                                  readings=fake_readings(), nsi_categories=[], wiki_categories=[], moe_files={},
+-                                 open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None,
++                                 open_data_specs=specs, open_data_dir=self.OD_DIR, creators_tsv=None, stores_tsv=None, schools_tsv=None,
+                                  hospital_redirects=False)
+         self.assertEqual(f1, f2)
+         self.assertEqual(m1, m2)
+@@ -1081,7 +1152,7 @@ class WikiDepthAndBioFilter(unittest.TestCase):
+                     have=set(), decode=identity_decode(), decode_acg=identity_decode(), acg_add=acg,
+                     readings=fake_readings(), nsi_categories=[],
+                     wiki_categories=[("Category:測試醫院母類", 1), ("Category:測試直屬類", 0)],
+-                    moe_files={}, creators_tsv=None, stores_tsv=None,
++                    moe_files={}, creators_tsv=None, stores_tsv=None, schools_tsv=None,
+                 )
+         finally:
+             CATEGORY.clear()
+@@ -1121,6 +1192,25 @@ class CreatorStoreReservation(unittest.TestCase):
+         self.assertEqual(manifest["dropped"]["reserved_for_creator_store"], 3)
+ 
+ 
++    def test_existing_school_list_words_and_readings_are_protected_and_counted(self):
++        tmp = tempfile.mkdtemp()
++        self.addCleanup(__import__("shutil").rmtree, tmp, True)
++        paths = {n: os.path.join(tmp, n) for n in ("manual", "readings", "collisions", "acg", "creators", "stores", "schools")}
++        put(paths["manual"], "凱渥\t備註\tㄎㄞˇ ㄨㄛˋ\n凱臥\t備註\tㄎㄞˇ ㄨㄛˋ\n北藝大\t備註\tㄅㄟˇ ㄧˋ ㄉㄚˋ\n保留\t備註\tㄅㄠˇ ㄌㄧㄡˊ\n")
++        put(paths["schools"], "北藝大\tㄅㄟˇ ㄧˋ ㄉㄚˋ\tnote\n凱渥\tㄎㄞˇ ㄨㄛˋ\tnote\n")
++        for n in ("readings", "collisions", "acg", "creators", "stores"):
++            put(paths[n], "")
++        with tiny_simplified():
++            files, manifest, *_ = B.build(
++                FakeApi(), COMMIT, manual_tsv=paths["manual"], readings_tsv=paths["readings"], collisions_tsv=paths["collisions"],
++                have=set(), decode=identity_decode(), decode_acg=identity_decode(), acg_add=paths["acg"],
++                readings=fake_readings(), nsi_categories=[], wiki_categories=[], moe_files={},
++                creators_tsv=paths["creators"], stores_tsv=paths["stores"], schools_tsv=paths["schools"],
++            )
++        self.assertEqual({l.split("\t")[1] for l in files["names-add.tsv"].splitlines()}, {"保留"})
++        self.assertEqual(manifest["dropped"]["reserved_for_creator_store"], 3, "北藝大 and 凱渥 by string, 凱臥 by the reading of 凱渥")
++
++
+ class NineFileDisjointness(unittest.TestCase):
+     def test_known_words_and_check_committed_cover_all_nine_files(self):
+         d = tempfile.mkdtemp()
+@@ -1330,7 +1420,7 @@ class KeptC(unittest.TestCase):
+                 FakeApi(), COMMIT, manual_tsv=manual, readings_tsv=readings, collisions_tsv=collisions,
+                 have={"供茶", "凱臥"}, decode=dec, decode_acg=dec, acg_add=acg,
+                 readings=fake_readings(), nsi_categories=[], wiki_categories=[], moe_files={},
+-                creators_tsv=None, stores_tsv=None, kept_c_tsv=kept_c,
++                creators_tsv=None, stores_tsv=None, schools_tsv=None, kept_c_tsv=kept_c,
+             )
+         words = {l.split("\t")[1] for l in files["names-add.tsv"].splitlines()}
+         self.assertIn("甲甲", words, "exempted by kept-c")
+diff --git a/scripts/build-app.sh b/scripts/build-app.sh
+index 309f507..e13d9c1 100644
+--- a/scripts/build-app.sh
++++ b/scripts/build-app.sh
+@@ -350,6 +350,16 @@ names-add.tsv: common proper nouns (brands, shops, companies, transit stations,
+         * 新北市政府地政局：〈新北市公辦市地重劃成果〉（資料集 125432）、〈新北市自辦市地重劃成果〉（資料集 123714）
+       上述開放資料依政府資料開放授權條款第 1 版 (Open Government Data License) 進行公眾釋出，
+       使用者於遵守本條款各項規定之前提下，得利用之（https://data.gov.tw/license ）。
++  Courtesy note on the school names (rows of names-add.tsv tagged school-list): the candidate school names and
++  abbreviations were drawn with reference to the school-name list of VanguardLexicon
++  (https://github.com/vChewing/vChewing-VanguardLexicon , phrases-custom-schoolnames-cht.txt, commit
++  d2b587032607cbfb483e807c68ac551d298a521c). Only the names themselves were taken, not its frequencies, readings or
++  arrangement; full names are checked against the official school directories listed above (abbreviations have no
++  official directory). Its copyright notice,
++  as in its LICENSE files:
++      © 2021-2022 vChewing Project, Maintained by Shiki Suen.
++      © 2021-2022 vChewing Project (唯音專案). 先鋒語料庫維護：孫志貴 (Shiki Suen)。
++  Its license is 木蘭寬鬆許可證第 2 版 (Mulan Permissive Software License, Version 2, http://license.coscl.org.cn/MulanPSL2 ).
+ demote.tsv: written for this project; no third-party data.
+ variant-order.tsv: written for this project and dedicated to the public domain (CC0 1.0); no third-party data. It is not part of the CC BY-SA list above.
+ rerank-protect.tsv: written for this project and dedicated to the public domain (CC0 1.0); no third-party data. The words the semantic rerank may not
