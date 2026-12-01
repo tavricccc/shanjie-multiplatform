@@ -1280,6 +1280,25 @@ impl Engine {
                 && self.mixed_raw.contains('.')
                 && self.mixed_raw.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.')
             {
+                // A closing tone may complete real Zhuyin (2.3 = ㄉㄡˇ).
+                // Otherwise retain the decimal, including a leading tone key in 3.14.
+                if let Some(reading) = self.layout.tone_of(key.ch)
+                    .filter(|_| !self.mixed_explicit_english)
+                    .and_then(|tone| self.mixed_reading_order(&self.mixed_raw, false)
+                        .filter(|reading| {
+                            let syllable = format!("{reading}{}", TONE_MARKS[tone]);
+                            self.lex.entries(&[syllable]).iter().any(|(word, _)| !windows_reading_text(word))
+                        }))
+                {
+                    let mut typed = std::mem::take(&mut self.mixed_raw);
+                    typed.push(key.ch);
+                    self.mixed_latin = false;
+                    let out = self.replay_mixed_reading(&reading, key)?;
+                    if let Some(index) = self.cursor.checked_sub(1).filter(|&i| i < self.syls.len()) {
+                        self.typed_literals.insert(index, typed);
+                    }
+                    return Ok(out);
+                }
                 self.mixed_raw.push(key.ch);
                 return self.handled();
             }
