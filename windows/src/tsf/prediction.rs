@@ -54,6 +54,14 @@ impl Data {
             let caret = unsafe { range(selection(&context, cookie)?) };
             unsafe { data.present_candidates(&context, cookie, &caret, snapshot, waiting.selected, health_changed) }
         });
-        if result.is_err() && self.prediction_ticket.get() == waiting.ticket { self.watch_prediction(false, false); }
+        if result.is_err() && self.prediction_ticket.get() == waiting.ticket {
+            let retry = {
+                let mut state = self.state.borrow_mut();
+                state.engine.failure() == Some(crate::engine::Failure::Busy)
+                    || (state.engine.recovery_pending() && state.engine.prediction_ready())
+            };
+            // Keep the original deadline for a busy lock or a recoverable row-only reply.
+            if !retry { self.watch_prediction(false, false); }
+        }
     }
 }

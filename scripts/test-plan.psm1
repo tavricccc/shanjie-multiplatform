@@ -295,6 +295,7 @@ function Get-HarnessCasePlan([object[]]$Rows) {
                     $parameters=@{architecture=$architecture;keyboard=$keyboard;mode=$mode;mix=if($case.Count -gt 3){$case[3]}else{1};keys=$case[1];expected=$case[2]}
                     if($mode -eq 'async-keys'){$parameters.interaction=if($case.Count -gt 4){$case[4]}else{'windows'}}
                     if($mode -like 'abbreviation-*' -or $mode -like 'prediction-*'){$parameters.interaction=$case[4];$parameters.ranking=$case[5]}
+                    if($mode -like 'prediction-*'){$parameters.learning=$true}
                     [pscustomobject]@{
                         name="$($row.name)/keyboard$keyboard-case$index"
                         parent=$row.name; preset=$row.preset; category='submission.case'

@@ -210,7 +210,8 @@ impl Client {
 }
 impl Client {
     pub fn prediction_ready(&mut self) -> bool {
-        if self.outstanding.is_some() || self.failure.is_some() {
+        // A Busy acknowledgement leaves the operation unprocessed and the pipe usable.
+        if self.outstanding.is_some() || self.failure.is_some_and(|f| f != Failure::Busy) {
             return self.outstanding == Some(Op::PredictionApply) && self.failure != Some(Failure::Ambiguous);
         }
         let Some(pipe) = &self.pipe else { return false; };

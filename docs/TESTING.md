@@ -12,7 +12,7 @@ Windows 語意校正排程實驗使用預設關閉的 `rerank-timing` Cargo feat
 
 Windows 測試由 CMake／CTest 統一列出、選擇與排程；Rust 仍由 Cargo 編譯和執行。Visual Studio 2026 的 x64、x86 Preset 使用不同 build 目錄與產物，不能共用架構相異的 harness。
 
-`full.core.prediction.x64`／`release.core.prediction.x86` 驗證獨立 Prediction Worker 的同步對照、最新結果、與語意 Worker 的兩種套用順序，以及斷線、重啟、恰好一次提交。`submission.prediction-local`／`prediction-pipe` 另在私人桌面以標準／倚天、Chat／Formal、兩種混打驗證候選完成、翻頁、選字、取消與後續輸入。這些案例自己開啟隔離的非同步原型；一般設定仍同步。縮寫、英文第二次 Tab、Shift、組字與重建可在相同測試環境補驗，不代表前景 App 或實體鍵盤驗收。效能比較須分開記錄 Key API 與候選實際繪製完成時間，保留原始樣本及刻意取代的工作數；不能將計時記錄遺失當成輸入延遲。
+`full.core.prediction.x64`／`release.core.prediction.x86` 驗證獨立 Prediction Worker 的同步對照、最新結果、與語意 Worker 的兩種套用順序，以及斷線、重啟、恰好一次提交；`prediction-learning` 另驗證學習鎖忙碌時保留完成結果、放開後重試與一般選字保存。`submission.prediction-local`／`prediction-pipe` 在私人桌面以標準／倚天、Chat／Formal、兩種混打與啟用學習驗證候選完成、翻頁、選字、取消與後續輸入；Local 上游混打案例另以同步事件持有學習鎖，確認候選能自行恢復。這些案例自己開啟隔離的非同步原型；一般設定仍同步。縮寫、英文第二次 Tab、Shift、組字與重建可在相同測試環境補驗，不代表前景 App 或實體鍵盤驗收。效能比較須分開記錄 Key API 與候選實際繪製完成時間，保留原始樣本及刻意取代的工作數；不能將計時記錄遺失當成輸入延遲。
 
 ## 常用指令
 

@@ -15,6 +15,7 @@ fn main() {
         "prediction" => broker::verification::prediction_worker(data, &args[3]),
         "prediction-fault" => broker::verification::prediction_reply_recovery(data, false),
         "prediction-unknown" => broker::verification::prediction_reply_recovery(data, true),
+        "prediction-learning" => broker::verification::prediction_learning(data, &args[3]),
         "privacy-lost" => broker::verification::privacy_lost(data),
         "outstanding" => broker::verification::outstanding_other(data),
         "busy" => broker::verification::busy_learning(data),

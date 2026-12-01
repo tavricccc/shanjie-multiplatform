@@ -446,34 +446,40 @@ impl Engine {
         }
     }
     fn apply_prediction(&mut self) -> Option<Snapshot> {
-        let finished = self.predictions.as_ref().and_then(|r| r.take());
-        let Some((job, code)) = finished else {
-            let mut out = self.last.clone();
-            out.commit.clear();
-            return Some(out);
-        };
-        if code != 0 {
-            // A failed job owns no result. Future input uses the core's synchronous catch-up.
-            self.prediction_async = false;
-            unsafe { shanjie_engine_set_pred_async(self.handle, 0); }
-            self.predictions.as_ref().unwrap().discard();
-            self.last.prediction_pending = false;
-            let mut out = self.last.clone();
-            out.commit.clear();
-            return Some(out);
-        }
-        let mut raw = ptr::null_mut();
-        let code = unsafe { shanjie_engine_pred_apply(self.handle, job.0, &mut raw) };
-        #[cfg(any(test, feature = "input-diagnostics"))]
-        self.predictions.as_ref().unwrap().applied(code == 0);
-        if code == SHANJIE_NO_CHANGE {
-            let mut out = self.last.clone();
-            out.commit.clear();
-            self.queue_prediction(&mut out);
-            self.last.prediction_pending = out.prediction_pending;
-            return Some(out);
-        }
-        self.operation(|_, out| { unsafe { *out = raw; } code })
+        // Acquire/reload learning before taking the job or mutating the engine.
+        if !self.begin(250) { return None; }
+        let result = (|| {
+            let finished = self.predictions.as_ref().and_then(|r| r.take());
+            let Some((job, code)) = finished else {
+                let mut out = self.last.clone();
+                out.commit.clear();
+                return Some(out);
+            };
+            if code != 0 {
+                // A failed job owns no result. Future input uses the core's synchronous catch-up.
+                self.prediction_async = false;
+                unsafe { shanjie_engine_set_pred_async(self.handle, 0); }
+                self.predictions.as_ref().unwrap().discard();
+                self.last.prediction_pending = false;
+                let mut out = self.last.clone();
+                out.commit.clear();
+                return Some(out);
+            }
+            let mut raw = ptr::null_mut();
+            let code = unsafe { shanjie_engine_pred_apply(self.handle, job.0, &mut raw) };
+            #[cfg(any(test, feature = "input-diagnostics"))]
+            self.predictions.as_ref().unwrap().applied(code == 0);
+            if code == SHANJIE_NO_CHANGE {
+                let mut out = self.last.clone();
+                out.commit.clear();
+                self.queue_prediction(&mut out);
+                self.last.prediction_pending = out.prediction_pending;
+                return Some(out);
+            }
+            self.invoke(|_, out| { unsafe { *out = raw; } code })
+        })();
+        self.end();
+        result
     }
     #[cfg(feature = "input-diagnostics")]
     pub fn prediction_stats(&self) -> serde_json::Value {

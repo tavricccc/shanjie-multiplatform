@@ -78,7 +78,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
      $testContent=$testContent -replace '(?m)^abbreviation=.*','abbreviation=1' -replace '(?m)^prediction=.*','prediction=0' -replace '(?m)^ranking=.*',"ranking=$($case[5])"
     }
     $env:SHANJIE_TEST_PRED_ASYNC=if($case[0] -like 'prediction-*'){'1'}else{$saved['SHANJIE_TEST_PRED_ASYNC']}
-    if($case[0] -like 'prediction-*'){$testContent=$testContent -replace '(?m)^ranking=.*',"ranking=$($case[5])"}
+    if($case[0] -like 'prediction-*'){$testContent=$testContent -replace '(?m)^ranking=.*',"ranking=$($case[5])" -replace '(?m)^learning=.*','learning=1'}
     if($case[0] -eq 'async-keys'){
      $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction" -replace '(?m)^right_action=.*','right_action=none' -replace '(?m)^prediction=.*','prediction=0'
     }
@@ -110,6 +110,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     foreach($entry in $group){$start.ArgumentList.Add($entry[1]);$start.ArgumentList.Add($entry[2])}
     $identity=@{architecture=$arch;keyboard=$keyboard;mode=$case[0];mix=if($case.Count -gt 3){$case[3]}else{1};interaction=$interaction}
     if($case[0] -like 'abbreviation-*' -or $case[0] -like 'prediction-*'){$identity.ranking=$case[5]}
+    if($case[0] -like 'prediction-*'){$identity.learning=$true}
     if($digitBatch){
      $caseStage=Start-TestStage -Name "Submission digit batch $arch/$name" -Category 'submission.batch' -Details ($identity+@{cases=$group.Count})
     }else{

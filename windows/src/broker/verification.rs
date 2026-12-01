@@ -307,6 +307,67 @@ pub fn prediction_reply_recovery(data: &Path, restart: bool) {
     assert_eq!(reference.perform(Op::Reset(false)).unwrap().commit, commit);
     println!("PASS prediction reply recovery restart={restart}: lost/delayed row completion, replay, next key and exactly-once commit");
 }
+pub fn prediction_learning(data: &Path, route: &str) {
+    use windows::{core::PCWSTR, Win32::{Foundation::*, System::Threading::*}};
+    if route == "pipe" { start_fixture(data); }
+    let cfg = Config { learning: true, prediction: true, rerank: false, ..Config::default() };
+    let options = crate::profile::load(&crate::profile::path()).unwrap().input_options();
+    let mut reference = Engine::open(data, &cfg).unwrap();
+    reference.perform(Op::Options(options)).unwrap();
+    let expected = reference.perform(key('s')).unwrap();
+    let mut engine = Engine::open(data, &cfg).unwrap();
+    engine.perform(Op::Options(options)).unwrap();
+    engine.perform(Op::PredictionAsync(true)).unwrap();
+    assert!(engine.perform(key('s')).unwrap().prediction_pending);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !engine.prediction_ready() {
+        assert!(Instant::now() < deadline, "learning prediction did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let folder = crate::profile::folder();
+    let name = crate::wide(&format!("Local\\ShanjieLearning-{}", folder.to_str().unwrap().to_uppercase().replace('\\', "_")));
+    let (locked, ready) = std::sync::mpsc::channel();
+    let (release, unlock) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || unsafe {
+        let mutex = CreateMutexW(None, false, PCWSTR(name.as_ptr())).unwrap();
+        assert_eq!(WaitForSingleObject(mutex, 1000), WAIT_OBJECT_0);
+        locked.send(()).unwrap();
+        let released = unlock.recv_timeout(Duration::from_secs(5));
+        ReleaseMutex(mutex).unwrap();
+        CloseHandle(mutex).unwrap();
+        released.unwrap();
+    });
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    let first = engine.perform(Op::PredictionApply);
+    let second = engine.perform(Op::PredictionApply);
+    let retained = engine.prediction_ready();
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    let failure = if first.is_some() || second.is_some() {
+        Some("busy learning lock cannot consume or apply the finished prediction")
+    } else if !retained {
+        Some("finished prediction must survive busy learning attempts")
+    } else { None };
+    if let Some(reason) = failure {
+        drop(engine); drop(reference);
+        panic!("{reason}");
+    }
+    let actual = engine.perform(Op::PredictionApply).expect("retry after releasing learning lock");
+    assert!(!actual.prediction_pending, "completed prediction cannot be stranded after contention");
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+    engine.reset(true).unwrap();
+    // A passive prediction completion is not the ordinary homophone selection being checked here.
+    engine.perform(Op::Prediction(false)).unwrap();
+    let before = std::fs::read(folder.join("learning.tsv")).ok();
+    engine.perform(Op::Context("普通前文".into())).unwrap();
+    for ch in "su3".chars() { engine.perform(key(ch)).unwrap(); }
+    engine.perform(Op::Key { kind: 10, ch: 0, modifiers: 0, latin: None }).unwrap();
+    engine.perform(Op::Pick(1)).unwrap();
+    assert!(!engine.reset(false).unwrap().commit.is_empty());
+    assert_eq!(engine.reset(false).unwrap().commit, "");
+    assert_ne!(std::fs::read(folder.join("learning.tsv")).ok(), before, "confirmed picks still persist learning");
+    println!("PASS prediction learning {route}: busy result retained, retry equals sync, pick persists and commits once");
+}
 fn key(ch: char) -> Op {
     Op::Key {
         kind: 1,

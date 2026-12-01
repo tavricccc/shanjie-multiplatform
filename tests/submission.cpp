@@ -674,7 +674,36 @@ int wmain(int argc,wchar_t** argv) {
    require(store->text==expected&&store->endedText==expected,423);
    store->text.clear();store->endedText.clear();store->externalCaret(0);
    // Complete a row without another key, then navigate and pick through real TSF callbacks.
+   wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,430);
+   const auto profile=std::wstring(local)+L"\\Shanjie\\profile.ini";
+   const bool blockLearning=mode==L"prediction-local"&&GetPrivateProfileIntW(L"input",L"mixed_input",0,profile.c_str())==0;
+   if(blockLearning){MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}}
    press(sequence.front());
+   if(blockLearning){
+     std::wstring name=std::wstring(local)+L"\\Shanjie";
+     std::transform(name.begin(),name.end(),name.begin(),[](wchar_t ch){return (wchar_t)std::towupper(ch);});
+     std::replace(name.begin(),name.end(),L'\\',L'_');name=L"Local\\ShanjieLearning-"+name;
+     HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr),release=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+     require(ready&&release,431);
+     std::thread holder([&]{
+       HANDLE mutex=CreateMutexW(nullptr,FALSE,name.c_str());require(mutex&&WaitForSingleObject(mutex,1000)==WAIT_OBJECT_0,432);
+       SetEvent(ready);auto released=WaitForSingleObject(release,15000);
+       ReleaseMutex(mutex);CloseHandle(mutex);require(released==WAIT_OBJECT_0,433);
+     });
+     require(WaitForSingleObject(ready,5000)==WAIT_OBJECT_0,434);
+     const auto completed=RegisterWindowMessageW(L"Shanjie.PredictionReady.v1");
+     bool delivered=false;const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+     while(!delivered&&std::chrono::steady_clock::now()<deadline){
+       MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
+         TranslateMessage(&message);DispatchMessageW(&message);
+         if(message.message==completed){delivered=true;break;}
+       }
+       if(!delivered)MsgWaitForMultipleObjectsEx(0,nullptr,10,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+     }
+     SetEvent(release);holder.join();CloseHandle(ready);CloseHandle(release);
+     require(delivered,435);
+     std::puts("PREDICTION busy callback delivered; learning lock released");
+   }
    wait([&]{auto list=row();UINT count=0;return list&&SUCCEEDED(list->GetCount(&count))&&count>0;});
    press(VK_ESCAPE);
    for(wchar_t vk:sequence)press(vk);
