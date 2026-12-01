@@ -121,6 +121,12 @@ pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
 - 全域 `~/.cargo/config.toml` 已設定：registry 快取每日自動 GC、dev/test 只留行號除錯資訊、相依套件 `opt-level = 1`。不要在 repo 裡設 `target-dir`（腳本寫死 `windows/target`）。
 - 清掉 30 天沒用的 target：`pwsh -File ~/.cargo/clean-stale-targets.ps1 -WhatIf` 先預覽。
 
+## 工作副本、快取與產物清理
+
+- **集中管理、減少副本：** 專案相關工作副本及產物集中在本專案內；額外工作副本放在 ignored 的 `build/worktrees/`。優先重用現有開發與整合工作副本，只為必要的隔離、版本比較或並行工作新增副本。不要為每個任務複製整包 `build/`、`target/`、`dist/`。
+- **簽章安裝檔只留最新一份：** 保留最新且完整驗證通過的單檔安裝程式，以及對應的 GPG 簽章、SHA-256、公鑰／公開憑證與必要建置資訊。新版完成完整性與驗章檢查後，才清掉舊版和重複包。個人簽章產物仍與上游 PR／CI 產物分開；私人金鑰不進專案。
+- **任務結束主動整理：** 在使用者已授權的範圍內，清理確定不再使用且可重建的舊 `target`、`ui/bin`／`ui/obj`、舊 `dist`、`.deleted_files`、測試用 runtime／payload、模型測試副本、重複候選包／解壓副本，以及舊快取封裝。保留必要的 JSON、JUnit 與日誌；用途不明、仍在使用或使用者指定保留的檔案先留下，不對整個 `build/` 一次刪除。
+
 ## 多餘的驗證（不要做）
 
 以下都是過去 commit 做過、後來刪掉或證明沒有用的：
