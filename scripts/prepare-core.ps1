@@ -20,7 +20,7 @@ $cacheInputs = @('UPSTREAM.json','MODEL-SOURCES.json','platform','scripts/export
 $cacheValues = @($pin.commit,$englishHash)
 $key = Get-ContentFingerprint -Root $root -Paths $cacheInputs -Values $cacheValues
 $cacheManifest = Join-Path $output '.prepare-cache.json'
-$cachePaths = @('src','Cargo.toml')
+$cachePaths = @('src','include','Cargo.toml')
 $cacheCheck = Start-TestStage -Name 'Validate prepared core cache' -Category 'core.cache'
 try {
     $cacheHit = Test-ContentCache -Root $output -ManifestPath $cacheManifest -Key $key -Paths $cachePaths
@@ -45,8 +45,9 @@ foreach ($relative in $cachePaths) {
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $source = Join-Path $output 'upstream'
 if (Test-Path -LiteralPath $source) { Preserve-Output $source }
-Export-Upstream $source @('core/src') -WithCoreBackport
+Export-Upstream $source @('core/src','core/include') -WithCoreBackport
 Copy-Item (Join-Path $source 'core/src') $output -Recurse -Force
+Copy-Item (Join-Path $source 'core/include') $output -Recurse -Force
 # Keep upstream's compiled-in official spellings in the standalone source cache.
 Copy-Item "$upstream/data/english-extra.txt","$upstream/data/lexicon/names-english.txt" "$output/src" -Force
 $engineFile = Join-Path $output 'src/engine.rs'

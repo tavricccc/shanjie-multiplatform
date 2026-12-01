@@ -14,6 +14,7 @@ $upstreamCoreBackports = @(
     'platform/upstream/predict-index.patch'
     'platform/upstream/pack-layer.patch'
     'platform/upstream/prefix-kv.patch'
+    'platform/upstream/pred-async.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {

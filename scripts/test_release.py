@@ -1544,10 +1544,10 @@ class ReleaseEvidenceTests(unittest.TestCase):
             'memory_total_bytes':16*1024**3, 'memory_available_bytes':10*1024**3,
             'background_cpu_percent':8, 'timing_runner_class':None,
         }
-        names = ['core','engine_cap','engine_lm','engine_replay','engine_newword','kn_tiny'] + [f'suite_{i}' for i in range(33)]
+        names = ['core','engine_pred_async','engine_cap','engine_lm','engine_replay','engine_newword','kn_tiny'] + [f'suite_{i}' for i in range(33)]
         binaries = [{'name': n, 'executable': f'test/core/{n}.exe', 'cases': [n+'::case']} for n in names]
         shards = [{'id':'cap','tests':['engine_cap']},
-                  {'id':'mixed','tests':['core'] + [n for n in names if n.startswith('suite_')]},
+                  {'id':'mixed','tests':['core','engine_pred_async'] + [n for n in names if n.startswith('suite_')]},
                   {'id':'share','tests':['kn_tiny']},
                   {'id':'latency','tests':['engine_lm','engine_replay','engine_newword']}]
         self.bundle = dict(schema=1, commit=self.old_commit, source_fingerprint='f'*64,
@@ -1924,7 +1924,7 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_full_fallback_partitions_exact_coverage_and_keeps_local_fixture_and_latency_order(self):
         self.assertEqual(len(self.plan['core']),6)
-        self.assertEqual(sum(len(p['tests']) for p in self.plan['core']),39)
+        self.assertEqual(sum(len(p['tests']) for p in self.plan['core']),40)
         holders=[p for p in self.plan['core'] if set(ci.LATENCY_ORDER)&set(p['tests'])]
         self.assertEqual([p['tests'] for p in holders],[list(ci.LATENCY_ORDER)])
         part=next(p for p in self.plan['native'] if 'full.native.x64' in p['tests'])
@@ -1932,7 +1932,7 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),6)
         report=self.write_evidence()
         native,core=self.verify(report)
-        self.assertEqual(len(core),39)
+        self.assertEqual(len(core),40)
         self.assertEqual(len(report['subcases']),1)
         self.assertIn('windows-x64::fast.infrastructure',native)
         self.assertNotIn('windows-x64::release.ui.verify',native)
@@ -1956,7 +1956,7 @@ class PartitionedReleaseTests(unittest.TestCase):
     def test_reuse_keeps_binary_partition_nonempty_and_never_schedules_an_empty_job(self):
         names={b['name'] for b in self.bundle['binaries']}
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names-ci.TIMING_CORE})
-        self.assertEqual(len(names-ci.TIMING_CORE),31)
+        self.assertEqual(len(names-ci.TIMING_CORE),32)
         self.assertCountEqual([n for p in plans['core'] for n in p['tests']],ci.TIMING_CORE)
         self.assertLess(len(plans['core']),6)
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names})
@@ -2020,7 +2020,7 @@ class PartitionedReleaseTests(unittest.TestCase):
             for path,data in files.items():archive.writestr(path,data)
             archive.writestr('attestation.json',json.dumps(att))
         restored=ev.validate_archive(buffer.getvalue())
-        self.assertEqual(len(restored[2]),39)
+        self.assertEqual(len(restored[2]),40)
         self.assertIn('Windows Release / CTest x86 3',restored[0]['required_jobs'])
 
 if __name__ == '__main__':

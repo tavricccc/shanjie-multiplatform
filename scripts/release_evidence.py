@@ -214,8 +214,8 @@ def validate_archive(raw):
                     raise ValueError('Missing or duplicate original Core assertion')
             seen.add(name)
             core_results[name] = (row, receipt, key, logs)
-    if len(binaries) != 39 or seen != set(binaries):
-        raise ValueError('All 39 original Core binaries are mandatory')
+    if len(binaries) != 40 or seen != set(binaries):
+        raise ValueError('All 40 original Core binaries are mandatory')
     return att, bundle, core_results, files
 
 def create(root, snapshot_id, output):

@@ -256,6 +256,63 @@ mod windows_pack_cache_tests {
         assert!(weak_a_lm.upgrade().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn failed_cached_model_load_catches_up_and_retires_prediction_result() {
+        let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\nㄋㄧˇ 妳 -1\nㄏㄠˇ 好 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -2\n").unwrap());
+        let lm = Arc::new(Lm::parse(&synthetic_sjlm(100, 1)).unwrap());
+        let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
+        for extension in ["sjlm", "winmap", "sjtl"] {
+            let mut engine = Engine::with_lexicon(lex.clone(), Layout::Standard);
+            engine.set_lm(lm.clone(), capped.clone());
+            engine.set_prediction(true).unwrap();
+            engine.set_pred_async(true);
+            engine.key(Key::ch('s', 0)).unwrap();
+            assert!(engine.pred_pending(), "{extension}: row must be owed before the load");
+            let result = engine.take_pred_job().unwrap().run();
+            let path = std::env::temp_dir().join(format!(
+                "shanjie-absent-pred-model-{}-{}.{}",
+                std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+                extension
+            ));
+            let loaded = if extension == "sjtl" { engine.load_tinylm(&path) } else { engine.load_lm(&path) };
+            assert!(loaded.is_err(), "missing {extension} must fail");
+            assert!(!engine.pred_pending(), "{extension}: failed load still catches up the owed row");
+            assert!(!engine.pred.is_empty(), "{extension}: computed row is preserved");
+            assert!(engine.apply_pred_job(result).unwrap().is_none(), "{extension}: old result is stale");
+        }
+    }
+
+    #[test]
+    fn prediction_job_keeps_the_existing_model_mapping_alive_after_engine_drop() {
+        let dir = std::env::temp_dir().join(format!("shanjie-pred-map-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bigram.winmap");
+        let raw = synthetic_sjlm(100, 1);
+        Lm::parse(&raw).unwrap().write_windows_map(&path, &raw, None).unwrap();
+        let lm = Arc::new(Lm::load(&path).unwrap());
+        let weak = Arc::downgrade(&lm);
+        let lex = Arc::new(Lexicon::parse("ㄋㄧˇ 你 -1\nㄋㄧˇ 妳 -1\nㄏㄠˇ 好 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -2\n").unwrap());
+        let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
+        let mut engine = Engine::with_lexicon(lex, Layout::Standard);
+        engine.set_lm(lm.clone(), capped);
+        engine.set_prediction(true).unwrap();
+        engine.set_pred_async(true);
+        engine.key(Key::ch('s', 0)).unwrap();
+        let job = engine.take_pred_job().unwrap();
+        drop(lm);
+        drop(engine);
+        assert!(weak.upgrade().is_some(), "prediction owns the mapped model after the engine closes");
+        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&path).is_err(), "a live job prevents in-place truncation");
+        let result = job.run();
+        drop(result);
+        drop(job);
+        assert!(weak.upgrade().is_none(), "last prediction owner releases the mapping");
+        drop(std::fs::OpenOptions::new().write(true).truncate(true).open(&path).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 type FileStamp = Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>;
@@ -495,6 +552,7 @@ impl Engine {
         Ok(e)
     }
     fn load_lm_with_shared(&mut self, path: &Path, shared: Option<&Shared>) -> Result<(), EngineError> {
+        self.catch_up_pred();
         // Test fixture binary models keep their original behavior.
         if path.extension().is_none_or(|x| x != "winmap") {
             return self.load_lm_uncached(path);
@@ -650,6 +708,7 @@ impl Engine {
 }
 impl Engine{
     pub fn load_tinylm(&mut self,path:&Path)->Result<(),EngineError>{
+        self.catch_up_pred();
         type CachedTiny=(std::path::PathBuf,u64,Option<std::time::SystemTime>,String,Option<[u8;32]>,Weak<TinyLm>);
         static CACHE:OnceLock<Mutex<Vec<CachedTiny>>>=OnceLock::new();
         let lm=self.lm.as_ref().ok_or(EngineError::LoadFailed)?;

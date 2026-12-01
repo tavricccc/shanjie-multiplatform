@@ -39,6 +39,7 @@
     "engine_vertical": 2.9934,
     "kn_tiny": 0.0382,
     "pack_layer": 25.0,
+    "engine_pred_async": 2.6,
     "pack_oov": 0.0342,
     "reading_decode": 15.4714,
     "reading_mass": 0.6461,
