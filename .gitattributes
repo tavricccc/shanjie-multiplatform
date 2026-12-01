@@ -5,3 +5,5 @@
 *.res binary
 *.bin binary
 *.sjtl binary
+data/*.patch whitespace=-blank-at-eol
+platform/upstream/*.patch whitespace=-blank-at-eol

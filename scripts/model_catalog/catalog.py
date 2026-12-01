@@ -150,7 +150,7 @@ def discover(out):
                                 "size":a["size"],"digest":a["digest"]})
             except Exception as e:
                 pending.append({"release":r["tag_name"],"filename":a["name"],"state":"unsupported" if isinstance(e,NotImplementedError) else "unverified","reason":str(e)[:600]})
-    candidates=[];baseline=None
+    candidates=[]
     # The model files decide; license notices ride along with their release and are not part of the identity.
     files=lambda assets:{a["sha256"] for a in assets if a["role"] not in ("license","attribution")}
     builtin=files(read(ROOT/"MODEL-SOURCES.json")["builtin"]["assets"])
@@ -181,9 +181,8 @@ def discover(out):
             if colloquial:assets+=[colloquial]+legal_of(colloquial["release"])
         if len(assets)>len([b])+(1 if default else 0)+len(legal_of(b["release"])):
             candidates.append(model(assets," ＋ ".join(dict.fromkeys(a["release"] for a in assets))))
-        for m in candidates:
-            if files(m["assets"])==builtin:baseline=m["id"]
     candidates=list({m["id"]:m for m in candidates}.values())
+    baseline=next((m["id"] for m in reversed(candidates) if files(m["assets"])==builtin),None)
     used={a["sha256"] for m in candidates for a in m["assets"]}
     for x in found:
         if x["asset"]["sha256"] not in used:

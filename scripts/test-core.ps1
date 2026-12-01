@@ -268,10 +268,10 @@ try {
     $tree = Join-Path $base 'core'
     $resources = Join-Path $root "build/test-resources/$upstreamPin"
     # engine_mixed verifies the English collision table against the pinned spec.
-    $resourceExports = @('data','eval','docs/spec/english-mixed.md')
-    $resourceKey = Get-ContentFingerprint -Root $root -Paths (@('UPSTREAM.json','scripts/export-upstream.ps1') + $upstreamLexiconBackports) -Values (@($upstreamPin) + $resourceExports)
+    $resourceExports = @('data','eval','docs/spec/english-mixed.md','core/tests')
+    $resourceKey = Get-ContentFingerprint -Root $root -Paths (@('UPSTREAM.json','scripts/export-upstream.ps1') + $upstreamLexiconBackports + $upstreamCoreBackports) -Values (@($upstreamPin) + $resourceExports)
     $resourceManifest = Join-Path $resources '.source-cache.json'
-    $resourcePaths = @('data','eval','docs')
+    $resourcePaths = @('data','eval','docs','core/tests')
     $resourceCheck = Start-TestStage -Name 'Validate upstream core fixture cache' -Category 'core.cache'
     try {
         $resourceCacheHit = Test-ContentCache -Root $resources -ManifestPath $resourceManifest -Key $resourceKey -Paths $resourcePaths
@@ -284,7 +284,7 @@ try {
         if (Test-Path -LiteralPath $resources) { Preserve-Output $resources }
         New-Item -ItemType Directory -Path $resources -Force | Out-Null
         Invoke-Timed -Name 'Export upstream core fixtures' -Category 'core.prepare' -Details @{ cache='miss'; upstream_commit=$upstreamPin } -Action {
-            Export-Upstream $resources $resourceExports -WithLexiconBackport
+            Export-Upstream $resources $resourceExports -WithLexiconBackport -WithCoreBackport
         }
         Save-ContentCache -Root $resources -ManifestPath $resourceManifest -Key $resourceKey -Paths $resourcePaths
     } else { Write-Host "Core fixture cache hit: upstream $upstreamPin, contents verified." }
@@ -302,7 +302,7 @@ try {
         Move-Item -LiteralPath $lmLink -Destination (Join-Path $archive ('legacy-lm-link-' + [guid]::NewGuid().ToString('N')))
         New-Item -ItemType Junction -Path $lmLink -Target $modelFixture | Out-Null
     }
-    foreach ($name in $resourcePaths) {
+    foreach ($name in @('data','eval','docs')) {
         $link = Join-Path $base $name
         $target = Join-Path $resources $name
         $linkItem = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
@@ -326,7 +326,7 @@ try {
     $rustVersion = (& rustc --version --verbose 2>&1 | Out-String).Trim()
     $cargoVersion = (& cargo --version 2>&1 | Out-String).Trim()
     $testKey = Get-ContentFingerprint -Root $root -Paths @(
-        'build/core/src','build/core/Cargo.toml','upstream/shanjie/core/tests','upstream/shanjie/core/Cargo.toml',
+        'build/core/src','build/core/Cargo.toml',"build/test-resources/$upstreamPin/core/tests",'upstream/shanjie/core/Cargo.toml',
         'scripts/test-core.ps1','MODEL-SOURCES.json','.cargo/config.toml'
     ) -Values @($upstreamPin,$rustVersion,$cargoVersion,$env:RUSTFLAGS,$env:CARGO_ENCODED_RUSTFLAGS)
     $testManifest = Join-Path $tree '.source-cache.json'
@@ -346,7 +346,7 @@ try {
             $tree=Join-Path $base ('.stage-'+[guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $tree -Force | Out-Null
             Copy-Item "$root/build/core/src","$root/build/core/Cargo.toml" $tree -Recurse -Force
-            Copy-Item "$upstream/core/tests" $tree -Recurse -Force
+            Copy-Item "$resources/core/tests" $tree -Recurse -Force
             # Unprivileged Windows cannot make symlinks. An existing source is copied; a missing one (upstream's
             # "dangling symlink" cases) becomes a directory, which is the same "exists but cannot be read" case.
             Add-Content "$tree/src/lib.rs" @'

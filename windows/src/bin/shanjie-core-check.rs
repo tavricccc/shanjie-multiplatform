@@ -148,14 +148,55 @@ fn main() {
     assert_eq!(status.lexicon_loads, 1);
     assert_eq!(status.model_loads, 1);
     // verify-update.ps1 installs the public model-v6-classes-v4 bundle as a user model.
-    for model in ["model-v6-classes-v4", shanjie_shell::profile::BUILTIN] {
-        let mut alternate=broker::Client::open(&data,Config { model:model.into(),..config.clone() },None).expect("selected model opens");
-        for ch in "su3".chars() {
-            alternate.perform(Op::Key {kind:1,ch:ch as u32,modifiers:0,latin:None}).unwrap();
+    let user_model_path = shanjie_windows::model_store::resolve(&data, "model-v6-classes-v4");
+    assert_ne!(
+        user_model_path,
+        shanjie_shell::models::builtin(&data),
+        "model-v6-classes-v4 fixture must be installed in LOCALAPPDATA (run Initialize-TestModels) before running shanjie-core-check"
+    );
+    let run_phrase = |client: &mut broker::Client, keys: &str| -> (String, bool) {
+        let mut any_rerank = false;
+        for ch in keys.chars() {
+            let snap = client.perform(Op::Key { kind: 1, ch: ch as u32, modifiers: 0, latin: None }).unwrap();
+            if snap.rerank {
+                any_rerank = true;
+                let until = Instant::now() + std::time::Duration::from_secs(10);
+                while !client.rerank_ready() {
+                    assert!(Instant::now() < until, "rerank did not finish");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let ranked = client.perform(Op::Rerank).unwrap();
+                assert!(ranked.commit.is_empty() && !ranked.rerank);
+            }
         }
-        assert_eq!(alternate.perform(Op::Reset(false)).unwrap().commit,"你");
+        let commit = client.perform(Op::Reset(false)).unwrap().commit;
+        (commit, any_rerank)
+    };
+    let mut user_session = broker::Client::open(&data, Config { model: "model-v6-classes-v4".into(), ..config.clone() }, None).expect("user model opens");
+    let mut builtin_session = broker::Client::open(&data, Config { model: shanjie_shell::profile::BUILTIN.into(), ..config.clone() }, None).expect("built-in model opens");
+    assert_eq!(broker::control(&data, false).unwrap().model_loads, 2, "the user model was loaded beside the built-in one");
+    // Concurrent same-model pack switch reuses the user model; cross-model source stays isolated from built-in.
+    let mut user_diff_pack = broker::Client::open(&data, Config { model: "model-v6-classes-v4".into(), acg: false, ..config.clone() }, None).expect("user model with different pack opens");
+    let mut user_from_builtin_source = broker::Client::open(&data, Config { model: "model-v6-classes-v4".into(), ..config.clone() }, Some(builtin_session.id().to_owned())).expect("cross-model source opens isolated user model");
+    assert_eq!(broker::control(&data, false).unwrap().model_loads, 2, "coexisting user model sessions must not reload the model");
+    for session in [&mut user_session, &mut builtin_session] {
+        for ch in "su3".chars() {
+            session.perform(Op::Key { kind: 1, ch: ch as u32, modifiers: 0, latin: None }).unwrap();
+        }
+        assert_eq!(session.perform(Op::Reset(false)).unwrap().commit, "你");
     }
-    assert_eq!(broker::control(&data,false).unwrap().model_loads,2,"the user model was loaded beside the built-in one");
+    let (builtin_text, builtin_rerank) = run_phrase(&mut builtin_session, "jp6vu06g42u3");
+    let (user_text, user_rerank) = run_phrase(&mut user_session, "jp6vu06g42u3");
+    let (user_diff_text, user_diff_rerank) = run_phrase(&mut user_diff_pack, "jp6vu06g42u3");
+    let (cross_text, cross_rerank) = run_phrase(&mut user_from_builtin_source, "jp6vu06g42u3");
+    assert!(builtin_rerank, "built-in model must keep TinyLM rerank active while user model coexists");
+    assert!(!user_rerank && !user_diff_rerank && !cross_rerank, "model-v6-classes-v4 has no TinyLM and must not inherit built-in rerank");
+    assert_eq!(builtin_text, "文賢是底");
+    assert_eq!(user_text, "聞賢士底");
+    assert_eq!(user_diff_text, user_text);
+    assert_eq!(cross_text, user_text);
+    assert_ne!(builtin_text, user_text, "coexisting built-in and user engines must decode with their own models");
+    drop((user_session, user_diff_pack, user_from_builtin_source, builtin_session));
     println!("PASS built-in and user model through resident IPC");
     // Simultaneous first sessions after stopping the broker own one endpoint.
     drop(a);

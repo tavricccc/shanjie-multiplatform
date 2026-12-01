@@ -113,6 +113,37 @@ mod windows_selection_learning_tests {
     }
 
     #[test]
+    fn one_symbol_choices_keep_canonical_readings_for_learning() {
+        let lm = engine().lm.as_ref().unwrap().lm.clone();
+        let lex = Arc::new(Lexicon::parse("ㄨㄛˇ 我 -1\nㄒㄧㄤˇ 想 -1\nㄒㄧㄠˇ 小 -2\nㄑㄩˋ 去 -1\n").unwrap());
+        let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
+        for right in [false, true] {
+            let mut e = Engine::with_lexicon(lex.clone(), Layout::Standard);
+            e.set_lm(lm.clone(), capped.clone());
+            e.set_windows_input_options(1 << 23);
+            e.set_candidate_anchor(right);
+            e.set_learning(true);
+            e.set_today(Some(20_000));
+            e.set_fuzzy(32).unwrap();
+            // A single-character choice requires two Han characters of context.
+            e.set_left_context("測試");
+            type_keys(&mut e, "ji3vuo3fm4");
+            e.key(Key::new(KeyKind::Home)).unwrap();
+            e.key(Key::new(KeyKind::Right)).unwrap();
+            if !right { e.key(Key::new(KeyKind::Right)).unwrap(); }
+            let opened = e.key(Key::new(KeyKind::Down)).unwrap();
+            let index = opened.candidates.iter().position(|word| word == "小").unwrap();
+            e.pick(index).unwrap().unwrap();
+            assert_eq!(e.syls, ["ㄨㄛˇ", "ㄒㄧㄠˇ", "ㄑㄩˋ"]);
+            assert!(e.fixed.iter().any(|fixed| fixed.word == "小" && fixed.pre.as_deref() == Some("想")));
+            e.key(Key::new(KeyKind::End)).unwrap();
+            e.key(Key::new(KeyKind::Enter)).unwrap();
+            let records: Vec<_> = e.learner.records().iter().map(|record| (&record.reading, &record.word)).collect();
+            assert!(records.iter().any(|(_, word)| word.as_str() == "小"), "right={right} records={records:?}");
+        }
+    }
+
+    #[test]
     fn number_enter_and_mouse_picks_learn_once_across_partial_enters() {
         for source in 0..3 {
             let mut e = engine();

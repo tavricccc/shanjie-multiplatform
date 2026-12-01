@@ -118,8 +118,8 @@ impl Client {
             self.perform(old)?;
         }
         // A rerank left unanswered goes first: the core may have applied it, and its sequence comes before this one.
-        if self.outstanding == Some(Op::Rerank) && op != Op::Rerank {
-            self.perform(Op::Rerank)?;
+        if let Some(pending @ (Op::Rerank | Op::PredictionApply)) = self.outstanding.clone().filter(|old| old != &op) {
+            self.perform(pending)?;
         }
         if self.outstanding.as_ref().is_some_and(|old| old != &op) {
             self.failure = Some(Failure::Ambiguous);
@@ -183,7 +183,7 @@ impl Client {
             self.last_rerank_job_id = result.rerank_job_id;
         }
         match &op {
-            Op::Options(_) | Op::HalfPunct(_) | Op::Mixed(_) | Op::English(_) | Op::Tolerance(_)
+            Op::Options(_) | Op::HalfPunct(_) | Op::Mixed(_) | Op::English(_) | Op::Tolerance(_) | Op::PredictionAsync(_) | Op::PredictionNotify(_)
             | Op::MixedEnglishWriting(_) | Op::Prediction(_) | Op::Demote(_) | Op::Privacy(_) => {
                 self.settings
                     .retain(|old| std::mem::discriminant(old) != std::mem::discriminant(&op));
@@ -209,9 +209,21 @@ impl Client {
     }
 }
 impl Client {
+    pub fn prediction_ready(&mut self) -> bool {
+        // A Busy acknowledgement leaves the operation unprocessed and the pipe usable.
+        if self.outstanding.is_some() || self.failure.is_some_and(|f| f != Failure::Busy) {
+            return self.outstanding == Some(Op::PredictionApply) && self.failure != Some(Failure::Ambiguous);
+        }
+        let Some(pipe) = &self.pipe else { return false; };
+        let deadline = Instant::now() + Duration::from_millis(5);
+        match pipe.send(&Request::PredictionReady, deadline).and_then(|()| pipe.receive::<Reply>(deadline)) {
+            Ok(reply) => reply.prediction_ready,
+            Err(error) => { crate::runtime_log::io("client.prediction_ready", &error); self.pipe = None; false }
+        }
+    }
     /// An operation whose result is unknown and which cannot simply be sent again.
     pub fn key_outstanding(&self) -> bool {
-        self.outstanding.as_ref().is_some_and(|op| !matches!(op, Op::Privacy(_)))
+        self.outstanding.as_ref().is_some_and(|op| !matches!(op, Op::Privacy(_) | Op::PredictionApply))
     }
     /// Whether the core finished reranking the last output. Unsequenced, so it changes nothing there; an unanswered
     /// `Op::Rerank` counts as ready, to be sent again.

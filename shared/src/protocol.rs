@@ -26,6 +26,9 @@ pub struct Snapshot {
     /// The core is reranking this output in the background; `Op::Rerank` applies the result once it is ready.
     #[serde(default)]
     pub rerank: bool,
+    /// A prediction row is being computed for the current composition.
+    #[serde(default)]
+    pub prediction_pending: bool,
     /// Last learning-file rewrite failed; input itself remains usable.
     #[serde(default)]
     pub learning_unavailable: bool,
@@ -64,9 +67,11 @@ pub struct Config {
     /// shanjie_engine_set_rerank_level: 0 conservative, 1 standard, 2 aggressive.
     #[serde(default = "standard")]
     pub rerank_level: u32,
-    /// shanjie_engine_set_fuzzy bits: the four sound pairs, then adjacent keys.
+    /// shanjie_engine_set_fuzzy bits: the four sound pairs, adjacent keys, then a one-symbol typo.
     #[serde(default)]
     pub fuzzy: u32,
+    #[serde(default)]
+    pub abbreviation: bool,
     /// shanjie_engine_set_tone3: third-tone sandhi, default on as upstream.
     #[serde(default = "on")]
     pub tone3: bool,
@@ -98,6 +103,7 @@ impl Default for Config {
             rerank: true,
             rerank_level: standard(),
             fuzzy: 0,
+            abbreviation: false,
             tone3: true,
             quotes: false,
         }
@@ -116,14 +122,15 @@ impl Config {
             right: p.get("candidates", "anchor", "right") == "right",
             learning: p.flag("input", "learning", true),
             dictionary: p.get("input", "dictionary", "dictionary.tsv").to_owned(),
-            prediction: p.flag("engine", "prediction", true),
+            prediction: p.flag("engine", "prediction", true) || p.abbreviation(),
             acg: p.flag("engine", "acg_pack", true),
             it: p.flag("engine", "it_pack", true),
             beauty: p.flag("engine", "beauty_pack", true),
             meme: p.flag("engine", "meme_pack", true),
             rerank: p.flag("engine", "rerank", true),
             rerank_level: crate::profile::RERANK_LEVELS.iter().position(|l| *l == p.get("engine", "rerank_level", "standard")).unwrap_or(1) as u32,
-            fuzzy: p.fuzzy(),
+            fuzzy: if p.number("input", "keyboard", 0) < 3 { p.fuzzy() } else { p.fuzzy() & 31 },
+            abbreviation: p.abbreviation(),
             tone3: p.flag("engine", "tone3_sandhi", true),
             quotes: p.flag("engine", "quote_pack", false),
         }
@@ -144,6 +151,10 @@ pub enum Op {
     Associate(String),
     Reading,
     Prediction(bool),
+    /// Per-engine prediction worker opt-in. Older callers keep synchronous prediction.
+    PredictionAsync(bool),
+    /// Window in the requesting process, for a registered prediction-completion message.
+    PredictionNotify(u64),
     Demote(bool),
     Punctuation(String),
     Cycle,
@@ -162,6 +173,8 @@ pub enum Op {
     /// Applies the rerank of the last output, waiting for it if it is still running. The shell sends it only once the
     /// core says the job is done, so replaying it after a restart gives what was shown.
     Rerank,
+    /// Applies a completed prediction result, guarded by the core's prediction generation.
+    PredictionApply,
 }
 
 #[cfg(test)]
@@ -179,6 +192,12 @@ mod pack_tests {
         for allowed in [false,true] {
             assert!(serde_json::from_str::<Op>(&serde_json::to_string(&Op::Privacy(allowed)).unwrap()).unwrap()==Op::Privacy(allowed));
         }
+        let state = Snapshot { prediction_pending: true, ..Snapshot::default() };
+        let mut old = serde_json::to_value(&state).unwrap();
+        assert!(serde_json::from_value::<Snapshot>(old.clone()).unwrap().prediction_pending);
+        old.as_object_mut().unwrap().remove("prediction_pending");
+        assert!(!serde_json::from_value::<Snapshot>(old).unwrap().prediction_pending);
+        assert!(serde_json::from_str::<Op>(&serde_json::to_string(&Op::PredictionAsync(true)).unwrap()).unwrap() == Op::PredictionAsync(true));
     }
 
     #[test]
@@ -214,5 +233,35 @@ mod pack_tests {
         let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
         legacy.as_object_mut().unwrap().remove("tone3");
         assert!(serde_json::from_value::<Config>(legacy).unwrap().tone3);
+    }
+    #[test]
+    fn abbreviation_defaults_off_and_restores_the_stored_mixing_and_prediction() {
+        let mut profile = crate::profile::Document::parse(
+            "[profile]\nschema=9\n[engine]\nprediction=0\n[input]\nmixed_input=1\nupstream_english=1\n"
+        ).unwrap();
+        assert!(!Config::from_profile(&profile, 0).abbreviation);
+        assert!(profile.raw_key_mixing());
+        profile.set("engine", "abbreviation", 1);
+        let active = Config::from_profile(&profile, 0);
+        assert!(active.abbreviation && active.prediction);
+        assert!(!profile.raw_key_mixing());
+        assert!(profile.flag("input", "mixed_input", false));
+        for keyboard in [3, 4] {
+            profile.set("input", "keyboard", keyboard);
+            assert!(!Config::from_profile(&profile, 0).abbreviation);
+        }
+        profile.set("input", "keyboard", 0);
+        profile.set("input", "zhuyin_only", 1);
+        assert!(!Config::from_profile(&profile, 0).abbreviation);
+        profile.set("input", "zhuyin_only", 0);
+        let exported = crate::profile::export_preset(&profile.content(), "縮寫").unwrap();
+        let imported = crate::profile::import_preset("[profile]\nschema=9\n", &exported).unwrap();
+        assert!(crate::profile::Document::parse(&imported).unwrap().abbreviation());
+        profile.set("engine", "abbreviation", 0);
+        let inactive = Config::from_profile(&profile, 0);
+        assert!(!inactive.abbreviation && !inactive.prediction && profile.raw_key_mixing());
+        let mut legacy = serde_json::to_value(active).unwrap();
+        legacy.as_object_mut().unwrap().remove("abbreviation");
+        assert!(!serde_json::from_value::<Config>(legacy).unwrap().abbreviation);
     }
 }

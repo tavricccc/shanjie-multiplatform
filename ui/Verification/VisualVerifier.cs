@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Shanjie_UI.Interop;
 using Windows.Graphics;
@@ -287,18 +288,106 @@ internal static class VisualVerifier
         settings.ShowSection(MainWindow.Pages.General);
     }
 
+    private static async Task VerifyPunctuationPage(MainWindow settings, string output)
+    {
+        var heading = (TextBlock)settings.FindName("PunctuationStyleHeading");
+        var card = (Controls.SettingCard)settings.FindName("PunctuationStyleCard");
+        var toggle = (Controls.SettingToggle)settings.FindName("HalfPunctuationToggle");
+        var options = (Expander)settings.FindName("HalfPunctuationOptions");
+        var keys = (ItemsControl)settings.FindName("HalfPunctuationKeys");
+        var vm = settings.Vm;
+        var original = (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.HasChanges, settings.AppWindow.Size);
+
+        vm.Keyboard = 0;
+        vm.HalfPunct = false;
+        vm.Theme = 2;
+        settings.AppWindow.Resize(new SizeInt32(840, 860));
+        settings.ShowSection(MainWindow.Pages.Punctuation);
+        await Task.Delay(120);
+        settings.CaptureElement.UpdateLayout();
+        if (heading.ActualHeight <= 0 || heading.TransformToVisual(card).TransformPoint(default).Y >= 0
+            || !ReferenceEquals(options.Parent, card) || options.Visibility != Visibility.Collapsed)
+            throw new InvalidDataException("The punctuation heading and closed half-width options must belong to the same section");
+        await Capture(settings.CaptureElement, Path.Combine(output, "punctuation-off.png"));
+
+        toggle.SetToggleForVerification(true);
+        await Task.Delay(100);
+        if (!vm.HalfPunct || options.Visibility != Visibility.Visible || options.IsExpanded)
+            throw new InvalidDataException("Half-width punctuation options must appear collapsed when enabled");
+        options.IsExpanded = true;
+        await Task.Delay(180);
+        settings.CaptureElement.UpdateLayout();
+        var bounds = options.TransformToVisual(card).TransformBounds(new Windows.Foundation.Rect(0, 0, options.ActualWidth, options.ActualHeight));
+        if (keys.Items.Count != 27 || keys.ActualHeight <= 0 || bounds.Left < 0 || bounds.Right > card.ActualWidth + 1)
+            throw new InvalidDataException("The half-width punctuation grid must fit the settings card");
+        await Capture(settings.CaptureElement, Path.Combine(output, "punctuation-expanded.png"));
+
+        vm.Keyboard = 3;
+        await Task.Delay(80);
+        if (toggle.IsEnabled || options.Visibility != Visibility.Collapsed || !vm.HalfPunct)
+            throw new InvalidDataException("Pinyin must hide the Zhuyin-only options and retain the setting");
+        options.IsExpanded = false;
+        (vm.Keyboard, vm.HalfPunct, vm.Theme, vm.HasChanges) = (original.Keyboard, original.HalfPunct, original.Theme, original.HasChanges);
+        settings.AppWindow.Resize(original.Size);
+        settings.ShowSection(MainWindow.Pages.General);
+    }
+
     public static async Task Run(MainWindow settings, string output, string? feature = null)
     {
         // Keep verification away from the user's windows and never activate the test surfaces.
         settings.AppWindow.Move(new PointInt32(-12000, -12000)); settings.AppWindow.Show(false);
         await Task.Delay(500);
         Directory.CreateDirectory(Path.GetDirectoryName(Models.ProfileStore.Path)!);
+        if (feature is null or "punctuation") await VerifyPunctuationPage(settings, output);
+        if (feature == "punctuation") { settings.Close(); return; }
         if (feature is null or "disabled-settings") await VerifyDisabledSettings(settings, output);
         if (feature == "disabled-settings") { settings.Close(); return; }
         if (feature is null or "zhuyin-mode") await VerifyZhuyinMode(settings, output);
         if (feature == "zhuyin-mode") { settings.Close(); return; }
         if (feature is null or "mixed-english-writing") await VerifyMixedEnglishWriting(settings, output);
         if (feature == "mixed-english-writing") { settings.Close(); return; }
+        var oneSymbolToggle = (Controls.SettingToggle)settings.FindName("FuzzyOneSymToggle");
+        foreach (bool windows in new[] { true, false })
+        {
+            settings.LoadProfile(windows);
+            if (settings.Vm.FuzzyOneSym) throw new InvalidDataException("One-symbol tolerance must default off");
+            oneSymbolToggle.SetToggleForVerification(true);
+            settings.Vm.Save(); settings.Vm.Load();
+            if (!settings.Vm.FuzzyOneSym || !oneSymbolToggle.IsOn)
+                throw new InvalidDataException("One-symbol tolerance did not survive save and reload");
+            settings.Vm.Keyboard = 3; await Task.Delay(60);
+            if (oneSymbolToggle.IsEnabled || !settings.Vm.FuzzyOneSym)
+                throw new InvalidDataException("Pinyin must disable one-symbol tolerance while retaining its value");
+            settings.Vm.Keyboard = 0; await Task.Delay(60);
+            if (!oneSymbolToggle.IsEnabled) throw new InvalidDataException("Zhuyin must restore one-symbol tolerance");
+            oneSymbolToggle.SetToggleForVerification(false);
+            settings.Vm.Save();
+        }
+        var abbreviationToggle = (Controls.SettingToggle)settings.FindName("AbbreviationToggle");
+        var mixedSelector = (ComboBox)settings.FindName("MixedModeSelector");
+        foreach (bool windows in new[] { true, false })
+        {
+            settings.LoadProfile(windows);
+            if (settings.Vm.Abbreviation) throw new InvalidDataException("Abbreviation must default off");
+            settings.Vm.MixedMode = 1;
+            abbreviationToggle.SetToggleForVerification(true);
+            settings.Vm.Save(); settings.Vm.Load(); await Task.Delay(80);
+            if (!settings.Vm.Abbreviation || mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
+                throw new InvalidDataException("Abbreviation must retain the raw-mixing choice and disable its selector");
+            if (!settings.Vm.PredictionShown || settings.Vm.CanChoosePrediction)
+                throw new InvalidDataException("Abbreviation must show its effective prediction row");
+            string abbreviationPreset = settings.Vm.ExportPreset("縮寫輸入");
+            if (!abbreviationPreset.Contains("abbreviation=1"))
+                throw new InvalidDataException("Abbreviation was lost from the shared preset");
+            settings.Vm.Keyboard = 3; await Task.Delay(60);
+            if (abbreviationToggle.IsEnabled || settings.Vm.AbbreviationEnabled || !settings.Vm.Abbreviation)
+                throw new InvalidDataException("Pinyin must retain and deactivate abbreviation");
+            settings.Vm.Keyboard = 0;
+            abbreviationToggle.SetToggleForVerification(false); await Task.Delay(60);
+            if (!mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
+                throw new InvalidDataException("Disabling abbreviation must restore the selected mixing mode");
+            settings.Vm.Save();
+        }
         if (feature is "about-models" or "contributors" or "model-picker")
         {
             settings.Vm.Save();

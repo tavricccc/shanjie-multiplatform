@@ -40,6 +40,7 @@ impl Data {
         s.engine.set_privacy_allowed(allowed).ok_or(E_FAIL)?;
         if !allowed {
             s.spacing_prev = None;
+            s.snapshot.prediction_pending = false;
             self.ascii_spacing_continuation.set(false);
         }
         // The core closed its candidates with the pause; do not leave the old list on screen.
@@ -51,6 +52,8 @@ impl Data {
             s.snapshot.first = 0;
             if let Some(c) = &s.candidates { c.data.close(); }
         }
+        drop(s);
+        if previous && !allowed { self.watch_prediction(false, false); }
         Ok(())
     }
 }

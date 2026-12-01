@@ -1,0 +1,1832 @@
+diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+--- a/core/include/shanjie.h
++++ b/core/include/shanjie.h
+@@ -10,17 +10,20 @@
+  *    (shanjie_engine_new*, shanjie_engine_new_shared) and the shanjie_engine_load_* calls may be done on another thread, then the
+  *    whole handle is given to the thread that uses it; the first thread does not touch it afterwards. shanjie_engine_free may be called
+  *    on any thread when no other call is using the handle. The calls that take no engine may run on any thread: shanjie_rerank_run
+- *    and shanjie_rerank_free (S7c-2a, below), and shanjie_engine_new_shared and shanjie_shared_free (parts shared between engines, below).
++ *    and shanjie_rerank_free (S7c-2a, below), shanjie_pred_run and shanjie_pred_free (the prediction row's job, below), and
++ *    shanjie_engine_new_shared and shanjie_shared_free (parts shared between engines, below).
+  *  - Any non-zero return of shanjie_engine_key / shanjie_engine_pick: treat the key as not handled (pass it
+- *    through) and do not record it. The non-zero codes of shanjie_engine_rerank_take, shanjie_rerank_run and
+- *    shanjie_engine_rerank_apply do NOT mean pass-through: they have no key.
++ *    through) and do not record it. The non-zero codes of shanjie_engine_rerank_take, shanjie_rerank_run,
++ *    shanjie_engine_rerank_apply and the prediction row's shanjie_engine_pred_take, shanjie_pred_run, shanjie_engine_pred_apply do NOT
++ *    mean pass-through: they have no key.
+  *
+  * Return codes: 0 success, 1 a required pointer is NULL, 2 invalid input (data_dir or LM path not
+  * UTF-8, ch not a Unicode scalar, kind / layout / mode / profile / rerank level out of range, fuzzy flags with an undefined bit), 3 data load failed
+  * (including an unreadable or malformed LM file, and since S2k a missing or mismatching classes.sjc beside
+  * it), 4 internal error (caught panic or decode/encode
+- * error; the engine has already been reset in discard mode; exception: shanjie_rerank_run has no engine and
+- * resets nothing), 5 SHANJIE_NO_CHANGE (shanjie_engine_rerank_apply only). shanjie_engine_load_lm failing leaves the
++ * error; the engine has already been reset in discard mode; exception: shanjie_rerank_run and shanjie_pred_run have no engine and
++ * reset nothing, and neither do the read-only shanjie_engine_pred_pending and shanjie_engine_pred_catch_ups), 5 SHANJIE_NO_CHANGE
++ * (shanjie_engine_rerank_apply and shanjie_engine_pred_apply only). shanjie_engine_load_lm failing leaves the
+  * LM state as it was (no LM, or the previously loaded one).
+  *
+  * Memory and lifetime:
+@@ -570,6 +573,49 @@
+ //   out, and using one job from two threads at once (apply or free while run is still running).
+ void    shanjie_rerank_free(ShanjieRerankJob *job);
+ 
++// The prediction row off the key path (docs/spec/prediction.md §12), in the shape of the rerank group above: a plan on the key path, the
++//   queries on any thread, the result applied back on the engine's thread. Opt-in per engine; off (the default) nothing here is used and the row is
++//   computed inside the key, the pick and the rerank apply, as before.
++typedef struct ShanjiePredJob ShanjiePredJob;
++// set_pred_async: on 1 shanjie_engine_key, shanjie_engine_pick and shanjie_engine_rerank_apply plan the row and leave it to a job: the output of
++//   that call carries an empty row (candidate_count 0, as when there is none) and the row is OWED until the job is applied. 0 (the default) computes
++//   it inside the call. 2 for any other value (state unchanged), 1 when engine is NULL. Changes nothing the row has now (no output): a row that is
++//   owed stays owed and a job already taken stays valid, whichever way the setting is turned.
++int32_t shanjie_engine_set_pred_async(ShanjieEngine *engine, uint32_t on);
++// pred_take: hands out the job of the last plan, once; 0 with *job NULL when there is none (nothing was planned, the row needed no query, the job
++//   was taken, or the row was cleared, computed or planned again since). 1 when engine or job is NULL (*job is set to NULL first whenever job is
++//   non-NULL); 4 internal (the engine is reset in discard mode, *job NULL). Every job handed out must be freed exactly once with shanjie_pred_free.
++int32_t shanjie_engine_pred_take(ShanjieEngine *engine, ShanjiePredJob **job);
++// pred_run: the queries of the job; keeps the result in the job. Callable on any thread; it needs no engine and the job does not borrow one, so it
++//   may run (or be freed) after shanjie_engine_free. It cannot be cancelled. 0 success, 1 job NULL, 4 caught panic: no engine is touched and no result
++//   is kept, not even an earlier run's (a later apply returns SHANJIE_NO_CHANGE).
++int32_t shanjie_pred_run(ShanjiePredJob *job);
++// pred_apply: on the engine's thread, after run returned. Takes the job's result: 0 and a snapshot (handled 1, commit "") that carries the row,
++//   when the row was still owed for this job. SHANJIE_NO_CHANGE with *out NULL (nothing changes) when there is no result (not run, or run returned
++//   4), or the row is no longer owed for this job: something it reads changed, a key or setting needed the row and computed it, it was cleared or
++//   planned again, or this job was applied before (a second apply of the same job never changes anything). The shell then draws nothing for it:
++//   what is on screen is decided by the output of the call that made it stale. Does not free the job. 1 when engine, job or out is NULL (*out NULL); 4
++//   internal (the engine is reset in discard mode, *out NULL).
++int32_t shanjie_engine_pred_apply(ShanjieEngine *engine, ShanjiePredJob *job, ShanjieOutput **out);
++// pred_free(NULL) does nothing. Like run, it may be called on any thread, once run has returned (never while run is running on the same job).
++//   Undefined behaviour: freeing a job twice, run or apply after free, freeing a pointer pred_take did not hand out, and using one job from two
++//   threads at once.
++void    shanjie_pred_free(ShanjiePredJob *job);
++// pred_pending: *pending is 1 while the row is owed (planned, and neither applied, computed by a key, pick or setting that needed it, nor cleared), else 0.
++//   Reads only: 0 success, 1 engine or pending NULL, 4 caught panic (nothing is reset). The shell reads it after a call whose output took no new job, to
++//   tell "the row I am waiting for is still coming" (1) from "there is no row coming" (0).
++int32_t shanjie_engine_pred_pending(ShanjieEngine *engine, uint32_t *pending);
++// pred_catch_ups (diagnostics): *count is how many times a key, a pick or a setting computed an owed row itself since the engine was made: the price of the
++//   next call arriving before the job was applied. Reads only; codes like pred_pending.
++int32_t shanjie_engine_pred_catch_ups(ShanjieEngine *engine, uint64_t *count);
++// Owed rows and what reads them: every key that gets past the keys of an entered row (Tab entering the row, Down and Space opening the window with the row's items first,
++//   a key that does nothing and so gives the row back, any key that changes the composition) and shanjie_engine_pick with the window closed compute an owed row first, from
++//   the state the last call left, then go on as without set_pred_async; the job in hand is then stale. So do the settings that change what the row reads while keeping the
++//   row (set_english, set_abbreviation, set_candidate_length_cap, set_left_context, learning_open / clear, set_today, load_lm, load_tinylm, ...). Pass-through keys (rule 1
++//   modifiers, Page Up and Down outside a vertical window) and the keys the engine eats (rule 1o) leave it owed. Every call that clears the row (set_prediction, set_profile,
++//   set_demote, set_rerank, set_fuzzy, a commit, ...) ends it. The row's content, order and learning are those of the synchronous mode.
++// Logging: a job and its result hold typed text. Never log them or their pointers (the rules at the top).
++
+ // Parts shared between engines (docs/spec/c-abi.md §5.4): a pack switch builds a new engine without reading the model files again.
+ //   A ShanjieShared owns only data: the loaded n-gram model (the two trigram tables inside it are memory maps), the small model, the
+ //   colloquial table, the digit table, the English follower table and the reading table when it can be reused (no enabled pack of
+diff --git a/core/src/engine.rs b/core/src/engine.rs
+--- a/core/src/engine.rs
++++ b/core/src/engine.rs
+@@ -9,7 +9,7 @@
+     Mode, Unit,
+ };
+ use crate::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL, FUZZY_ONE_SYM};
+-use crate::lm::{decode_segment_fuzzy, history, pool_order, rerank_pool, fuzzy_path, CappedLexicon, DecodedWord, Demote, End, Learn, Lm, Profile, RecurGrams, Scored, Sinit, SinitLayer};
++use crate::lm::{decode_segment_fuzzy, history, pool_order, rerank_pool, fuzzy_path, CappedLexicon, DecodedWord, Demote, End, Learn, Lm, Profile, RecurGrams, Scored, Scoring, Sinit, SinitLayer};
+ use crate::trigram::TriMemo;
+ use crate::digits::DigitTable;
+ use crate::english_next::EnglishTable;
+@@ -319,8 +319,118 @@
+         sync::<TinyLm>();
+         send::<RerankJob>();
+         send::<RerankResult>();
++        // docs/spec/prediction.md §12.1: the prediction row's job runs on another thread, so it holds only what is `Send`.
++        send::<PredJob>();
++        send::<PredResult>();
+     }
+ };
++
++// ---- docs/spec/prediction.md §12: the prediction row off the key path ----
++
++/// Which part of the row a query feeds (docs/spec/prediction.md §3.1, §3.3): the long starts, the cursor start, one cut of the abbreviation composer's
++/// cursor start (the cuts are merged, docs/spec/prediction.md §6), or a position inside a word.
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum PGroup {
++    Long,
++    Cursor,
++    Cut,
++    Mid,
++}
++
++/// What a query calls: the general `predict_capped` (with the history word), the digit context's `predict_digits_capped` (with its history word), or
++/// `predict_english_capped` for the English token `word` (its follower list is found again in the job's table) and the history word.
++enum PCall {
++    General(String),
++    Digits(String),
++    English(String, String),
++}
++
++/// One start's query: everything `recompute_pred` decided about it on the main thread, up to the call of `predict_*_capped`. Owned data only.
++struct PQuery {
++    group: PGroup,
++    /// `Pred::start` of its items.
++    start: usize,
++    /// The start's context key (`Pred::key`).
++    key: String,
++    /// The text the start's span shows now: an item that spells it is no prediction (docs/spec/prediction.md §3.3 step 1). Empty for a cut.
++    shown: String,
++    /// Whether a record of the learner can match this start (`PREDICT_SCAN` instead of `PREDICT_MAX`); decides whether items are weighed.
++    gate: bool,
++    call: PCall,
++    units: Vec<Unit>,
++    mode: Mode,
++    limit: usize,
++    max_chars: Option<usize>,
++}
++
++/// The queries of one plan, in the order `recompute_pred` runs them: long starts, the cursor start, positions inside words.
++struct PredPlan {
++    qs: Vec<PQuery>,
++}
++
++/// One entry a `predict_*_capped` call returned. `score` and `is_succ` mean something for a general query only: the cuts of the abbreviation composer
++/// are merged by them.
++struct PHit {
++    word: String,
++    score: f64,
++    is_succ: bool,
++    reading: Vec<String>,
++}
++
++/// What the prediction row needs from a background thread (docs/spec/prediction.md §12.1): only owned data and `Arc`s, never a borrow of the engine,
++/// so it can run on another thread and outlive the engine. Holds input text, so no `Debug`.
++pub struct PredJob {
++    generation: u64,
++    st: LmState,
++    cfg: Scoring,
++    dtable: Option<Arc<DigitTable>>,
++    dcache: Option<Arc<DigitCache>>,
++    etable: Option<Arc<EnglishTable>>,
++    ecache: Option<Arc<EnWords>>,
++    plan: Arc<PredPlan>,
++}
++
++/// The output of `PredJob::run`, for `Engine::apply_pred_job`. Holds input text, so no `Debug`.
++pub struct PredResult {
++    generation: u64,
++    plan: Arc<PredPlan>,
++    hits: Vec<Vec<PHit>>,
++}
++
++impl PredJob {
++    /// docs/spec/prediction.md §12.1: every query's `predict_*_capped`, its entries handed back as they came. Touches no engine; the prediction index was
++    /// built when the job was planned, so this never builds it.
++    pub fn run(&self) -> PredResult {
++        let idx = self.st.capped.predict_index(&self.st.lm);
++        let lm = &self.st.lm;
++        let hit3 = |(word, _, reading): (String, f64, Vec<String>)| PHit { word, score: 0.0, is_succ: false, reading };
++        let mut hits = Vec::with_capacity(self.plan.qs.len());
++        for q in &self.plan.qs {
++            let h: Vec<PHit> = match &q.call {
++                PCall::Digits(dv) => match (self.dtable.as_deref(), self.dcache.as_deref()) {
++                    (Some(t), Some(c)) => predict_digits_capped(idx, lm, t, &c.words, self.cfg, dv, &q.units, q.limit, q.max_chars).into_iter().map(hit3).collect(),
++                    _ => Vec::new(),
++                },
++                PCall::English(word, v) => match (self.etable.as_deref().and_then(|t| t.get(word)), self.ecache.as_deref()) {
++                    (Some(f), Some(c)) => predict_english_capped(idx, lm, f, &c.words, self.cfg, v, &q.units, q.mode, q.limit, q.max_chars).into_iter().map(hit3).collect(),
++                    _ => Vec::new(),
++                },
++                PCall::General(v) => predict_capped(idx, lm, self.cfg, v, &q.units, q.mode, q.limit, q.max_chars)
++                    .into_iter()
++                    .map(|(word, score, is_succ, reading)| PHit { word, score, is_succ, reading })
++                    .collect(),
++            };
++            hits.push(h);
++        }
++        PredResult { generation: self.generation, plan: self.plan.clone(), hits }
++    }
++
++    /// Test hook (the FFI panic test): every query's context key and shown text, so an injected panic payload carries input text.
++    #[cfg(test)]
++    pub(crate) fn texts(&self) -> String {
++        self.plan.qs.iter().map(|q| format!("{}{}", q.key, q.shown)).collect()
++    }
++}
+ 
+ pub const MOD_SHIFT: u32 = 1;
+ pub const MOD_CONTROL: u32 = 2;
+@@ -912,6 +1022,16 @@
+     scan_gate: bool,
+     /// Set by the key rules that recompute the row; `key` recomputes after the rule ran.
+     pred_dirty: bool,
++    /// docs/spec/prediction.md §12: the row is planned on the key path and computed elsewhere (`set_pred_async`, default off).
++    pred_async: bool,
++    /// docs/spec/prediction.md §12.3: renewed (from the process-wide counter, like `generation`) whenever something the row reads changes or the row is cleared, planned or applied.
++    pred_gen: u64,
++    /// docs/spec/prediction.md §12.3: a job was planned for the current `pred_gen` and the row has not been applied, caught up or cleared since. While set, `pred` is empty and `pred_sel` is `None`.
++    pred_owed: bool,
++    /// The job of the last plan, until `take_pred_job` or the next change.
++    pred_job: Option<PredJob>,
++    /// How many times a key, a pick or a setting had to compute an owed row itself (docs/spec/prediction.md §12.4); only counted, never read by the engine.
++    pred_catch_ups: u64,
+     /// S4: the Han tail (≤ 2 chars) of the text before the insertion point, from `set_left_context`.
+     left: String,
+     /// docs/spec/semantic-rerank.md §5.2: only what the small model or the English table can use, from the same text: its last L characters
+@@ -1519,6 +1639,11 @@
+             cand_len_cap: false,
+             scan_gate: true,
+             pred_dirty: false,
++            pred_async: false,
++            pred_gen: next_generation(),
++            pred_owed: false,
++            pred_job: None,
++            pred_catch_ups: 0,
+             left: String::new(),
+             left_full: String::new(),
+             left_cut: false,
+@@ -1643,6 +1768,7 @@
+     /// docs/spec/models.md §3.5, §8.1). A pairing check, not an integrity check of the `.sjtl`. Leaves the rerank switch and the display as
+     /// they are.
+     pub fn load_tinylm(&mut self, path: &Path) -> Result<(), EngineError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `set_tinylm` clears `left_full`, which the row reads; an owed row is computed first
+         self.invalidate();
+         let st = self.lm.as_ref().ok_or(EngineError::LoadFailed)?;
+         let model = TinyLm::load_paired(path, &st.lm).map_err(|_| EngineError::LoadFailed)?;
+@@ -1809,6 +1935,9 @@
+         if changes.is_empty() {
+             return Ok(None);
+         }
++        // docs/spec/prediction.md §12.4: a row still owed is computed from the path as it is now, before the path changes, so the test below (is there a
++        // row to recompute) answers as it does without `set_pred_async`.
++        self.catch_up_pred();
+         // Right to left, so the earlier ranges still point at their words.
+         for c in changes.into_iter().rev() {
+             self.path.splice(c.at..c.at + c.expect.len(), c.words.into_iter().map(|(word, lp, delta, syllables, sinit, mixed)| PathWord { word, lp, sinit, is_punct: false, delta, syllables, mixed }));
+@@ -1817,8 +1946,45 @@
+         self.display = self.path.iter().map(|p| p.word.as_str()).collect();
+         self.mixed_sync(); // docs/spec/english-mixed.md §4.4: the token's writing follows the path the rerank chose
+         if !self.pred.is_empty() {
+-            self.recompute_pred();
+-        }
++            self.refresh_pred();
++        }
++        self.handled().map(Some)
++    }
++
++    // ---- docs/spec/prediction.md §12: the prediction row off the key path ----
++
++    /// Whether `key`, `pick` and `apply_rerank` leave the prediction row to `take_pred_job`, `PredJob::run` and `apply_pred_job` (default off: the row is
++    /// computed inside the call, as it always was). It changes nothing the row has now: a row that is owed stays owed and a job already made stays valid.
++    pub fn set_pred_async(&mut self, on: bool) {
++        self.pred_async = on;
++    }
++
++    /// The job of the last plan, once. `None` when the last row needed none (it is empty, an English run's, or was computed inside the call) or the job was taken.
++    pub fn take_pred_job(&mut self) -> Option<PredJob> {
++        self.pred_job.take()
++    }
++
++    /// docs/spec/prediction.md §12.3: whether the row is owed: planned, and neither applied, computed by a key or setting that needed it, nor cleared since.
++    /// While it is, the output carries an empty row. Reads only.
++    pub fn pred_pending(&self) -> bool {
++        self.pred_owed
++    }
++
++    /// How many times a key, a pick or a setting computed an owed row itself (docs/spec/prediction.md §12.4). Reads only.
++    pub fn pred_catch_ups(&self) -> u64 {
++        self.pred_catch_ups
++    }
++
++    /// docs/spec/prediction.md §12.3: puts the row `r` computed into the engine and returns the snapshot with it. `None` (nothing changes) when the row is no
++    /// longer owed for this plan: something it reads changed, a key or setting computed or cleared it, or this result was applied already.
++    pub fn apply_pred_job(&mut self, r: PredResult) -> Result<Option<Output>, EngineError> {
++        if r.generation != self.pred_gen || !self.pred_owed {
++            return Ok(None);
++        }
++        self.pred_owed = false;
++        self.pred_job = None;
++        self.pred_gen = next_generation();
++        self.finish_pred(r);
+         self.handled().map(Some)
+     }
+ 
+@@ -1830,6 +1996,7 @@
+     /// The C ABI passes "" for NULL and for text that is not UTF-8, so all three leave every one of them empty. A key that starts a composition on
+     /// an empty one without this call first clears them (`key`).
+     pub fn set_left_context(&mut self, text: &str) {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: changes `left` and `left_full`, which the row reads and keeps; an owed row is computed first
+         let k = context_key(text);
+         self.left = if k == crate::learn::SENTINEL { String::new() } else { k };
+         (self.left_full, self.left_cut) = match self.tinylm.as_ref().and_then(|m| m.left_len()) {
+@@ -1902,6 +2069,7 @@
+     /// is always a full rewrite). On error the previous learner and store stay. `must_rewrite` and
+     /// bit0 are left as they are: only a successful full rewrite or clear clears them.
+     pub fn learning_open(&mut self, dir: &Path) -> Result<Opened, StoreError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: replaces the learner, which the row reads and keeps; an owed row is computed first
+         self.invalidate();
+         let (store, records, opened) = LearnStore::open(dir)?;
+         self.learner = Learner::from_records(records);
+@@ -1916,6 +2084,7 @@
+     /// deleting the files fails. Without a store (no successful `learning_open`) it is an error: there
+     /// is no file it could have deleted, and the shell must not show the clear as done.
+     pub fn learning_clear(&mut self) -> Result<(), StoreError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: empties the learner, which the row reads and keeps; an owed row is computed first
+         self.invalidate();
+         if self.store.is_some() {
+             self.must_rewrite = true;
+@@ -1947,6 +2116,7 @@
+ 
+     /// Test hook (docs/spec/prediction.md §3.3 step 1): false turns the "could a record match" gate off.
+     pub fn set_scan_gate(&mut self, on: bool) {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `scan_gate` is read by the row's plan, which keeps the row; an owed row is computed first
+         self.scan_gate = on;
+     }
+ 
+@@ -1968,6 +2138,7 @@
+ 
+     /// Test-purpose clock: day number to use instead of the local day.
+     pub fn set_today(&mut self, day: Option<i64>) {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `today` is read by the row's apply, which keeps the row; an owed row is computed first
+         self.today = day;
+     }
+ 
+@@ -2244,6 +2415,7 @@
+     /// Failure leaves the previous state. The composition display is not recomputed;
+     /// the next change to it decodes with the new model.
+     pub fn load_lm(&mut self, path: &Path) -> Result<(), EngineError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: a new model changes what the row queries and keeps the row; an owed row is computed first
+         self.invalidate();
+         if self.data_dir.is_none() {
+             return Err(EngineError::LoadFailed);
+@@ -2353,6 +2525,7 @@
+     /// Test-purpose injection for `with_lexicon` engines: a prebuilt model and its capped lexicon
+     /// (built by `CappedLexicon::new` from this engine's lexicon).
+     pub fn set_lm(&mut self, lm: Arc<Lm>, capped: Arc<CappedLexicon>) {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: as `load_lm`
+         self.setting_changed();
+         self.invalidate();
+         self.lm = Some(LmState { lm, capped });
+@@ -2410,6 +2583,7 @@
+     /// Whether a non-advancing symbol opens a new unfinished unit (default off, docs/spec/prediction.md §6).
+     /// Turning it off with two or more units drops them all (as Esc does); otherwise nothing changes. Returns the snapshot.
+     pub fn set_abbreviation(&mut self, on: bool) -> Result<Output, EngineError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `abbr` is read by the row (`digits_active`, the cuts) and the row may stay; an owed row is computed first
+         self.setting_changed();
+         self.abbr = on;
+         if !on {
+@@ -2427,6 +2601,7 @@
+     /// docs/spec/prediction.md §3.3, §7). Recomputes the prediction row when the composition is non-empty and prediction is
+     /// on; otherwise only remembers `on`. Returns the snapshot.
+     pub fn set_candidate_length_cap(&mut self, on: bool) -> Result<Output, EngineError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `cand_len_cap` is read by the row and the row may stay; an owed row is computed first
+         self.setting_changed();
+         self.cand_len_cap = on;
+         if !self.composition_empty() && self.predict_on {
+@@ -2439,6 +2614,7 @@
+     /// abbreviation composer off (`shadow_on`). Off clears the shadow and
+     /// keeps an open English run as a token. Returns the snapshot.
+     pub fn set_english(&mut self, on: bool) -> Result<Output, EngineError> {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: `english` is read by the row (`digits_active`, so `digit_pred_v`) and the row may stay; an owed row is computed first
+         self.english = on;
+         self.setting_changed();
+         if !on {
+@@ -3570,7 +3746,7 @@
+         match &mut r {
+             Err(_) => self.clear_all(),
+             Ok(o) if std::mem::take(&mut self.pred_dirty) => {
+-                self.recompute_pred();
++                self.refresh_pred(); // docs/spec/prediction.md §12.5: the one call site that is the point of `set_pred_async`
+                 (o.candidates, o.selected, o.total) = self.pred_view();
+                 o.vertical = self.pred_vertical();
+             }
+@@ -3689,9 +3865,14 @@
+         any
+     }
+ 
++    /// Every place that empties the row comes through here. docs/spec/prediction.md §12.3: it also ends what was owed (the job in the shell's hands goes
++    /// stale) and renews `pred_gen`.
+     fn clear_pred(&mut self) {
+         self.pred.clear();
+         self.pred_sel = None;
++        self.pred_owed = false;
++        self.pred_job = None;
++        self.pred_gen = next_generation();
+     }
+ 
+     /// docs/spec/macos-shell.md §8.6.4: the output value of a prediction row, 2 when the setting is vertical and
+@@ -3749,17 +3930,50 @@
+     }
+ 
+     /// docs/spec/prediction.md §3.1, §3.3: one `predict` per start (decoded word starts, positions inside words,
+-    /// the cursor), merged and reordered by what was learned.
++    /// the cursor), merged and reordered by what was learned. Plan, compute and apply in this call: the way every call site that
++    /// stays synchronous gets its row (docs/spec/prediction.md §12.5).
+     /// Empty while off, without a model, when the cursor is not at the end, the candidate window is open or an English run is
+     /// open (docs/spec/english-mixed.md §4.1: Tab then ends the run first, there is no row to enter).
+     fn recompute_pred(&mut self) {
++        if let Some(job) = self.plan_pred() {
++            let r = job.run();
++            self.finish_pred(r);
++        }
++    }
++
++    /// The call sites that may leave the row to a background thread (docs/spec/prediction.md §12.5: `key`, `pick`, `apply_rerank`): with `set_pred_async`
++    /// the row is planned now and owed until `apply_pred_job`, else it is computed now, as `recompute_pred` does.
++    fn refresh_pred(&mut self) {
++        if !self.pred_async {
++            return self.recompute_pred();
++        }
++        if let Some(job) = self.plan_pred() {
++            self.pred_owed = true;
++            self.pred_job = Some(job);
++        }
++    }
++
++    /// docs/spec/prediction.md §12.4: a row that is still owed is computed now, before anything reads it or changes what it reads. `recompute_pred`
++    /// clears the owed flag and renews `pred_gen`, so the job in the shell's hands goes stale.
++    fn catch_up_pred(&mut self) {
++        if !self.pred_owed {
++            return;
++        }
++        self.pred_catch_ups += 1;
++        self.recompute_pred();
++    }
++
++    /// docs/spec/prediction.md §12.1, the plan: everything `recompute_pred` does on the main thread, up to the `predict_*_capped` calls. Clears the row
++    /// first (as it always did) and returns the queries as a job, or `None` when there is none to run: the row is then final (empty, or an English run's).
++    fn plan_pred(&mut self) -> Option<PredJob> {
+         self.clear_pred();
+         if !self.run.is_empty() {
+             self.pred = self.run_row(); // docs/spec/prediction.md §3.5
+-            return;
++            return None;
+         }
+         let n = self.syls.len();
+-        let (Some(st), true) = (self.lm.clone(), self.predict_on && self.cursor == n && self.cands.is_none() && self.run.is_empty()) else { return };
++        let (Some(st), true) = (self.lm.clone(), self.predict_on && self.cursor == n && self.cands.is_none() && self.run.is_empty()) else { return None };
++        // Built here, on the key path, as before: the job's thread never builds it.
+         let idx = st.capped.predict_index(&st.lm);
+         let cfg = st.lm.scoring(self.profile);
+         // docs/spec/english-mixed.md §7.6: right behind digits (tokens, or buffered keys that show as digits) the cursor start is read in the digit
+@@ -3792,30 +4006,35 @@
+             .collect();
+         let disp: Vec<char> = self.display.chars().collect();
+         let off = |i: usize| (0..i).map(|j| self.token_width(j)).sum::<usize>().min(disp.len());
+-        let (learned, today) = (!self.learner.is_empty(), self.today());
+-        let query = |s: usize| -> Vec<Pred> {
++        let learned = !self.learner.is_empty();
++        // One start's query, made now (the gate reads the learner, which only the main thread changes); `None` where the start gives no row.
++        let query = |s: usize, group: PGroup| -> Option<PQuery> {
+             if (s..n).any(|i| self.is_punct(i)) {
+-                return Vec::new();
++                return None;
+             }
+             let mut units: Vec<Unit> = self.syls[s..n].iter().filter_map(|y| unit_of_syllable(y)).collect();
+             if units.len() != n - s {
+-                return Vec::new();
++                return None;
+             }
+             units.extend(pending.iter().map(|chars| Unit { chars: chars.clone(), done: false, tone: None }));
+             let digits_here = s == n && dv.is_some() && dcache.is_some() && dtable.is_some();
+             // docs/spec/semantic-rerank.md §5.2: the English word before the composition gives no row of its own on an empty composition
+             // (today the same start returns nothing below: no units and no English token).
+             if s == 0 && units.is_empty() && !digits_here {
+-                return Vec::new();
++                return None;
+             }
+             // The digit context goes first (docs/spec/english-mixed.md §8).
+-            let english = etable.as_deref().zip(ecache.as_deref()).filter(|_| !digits_here).and_then(|(t, c)| Some((t.get(&self.english_before(s)?)?, &c.words)));
++            let english = etable.as_deref().zip(ecache.as_deref()).filter(|_| !digits_here).and_then(|(t, _)| {
++                let w = self.english_before(s)?;
++                t.get(&w)?;
++                Some(w)
++            });
+             if units.is_empty() && !digits_here && english.is_none() {
+-                return Vec::new();
++                return None;
+             }
+             let before: String = disp[..off(s)].iter().collect();
+             let key = context_key(&format!("{}{before}", self.left));
+-            let v = history(if key == crate::learn::SENTINEL { "" } else { &key }, &st.lm);
++            let v = history(if key == crate::learn::SENTINEL { "" } else { &key }, &st.lm).to_string();
+             let shown: String = disp[off(s)..off(n)].iter().collect();
+             // A start no record can match scans 9 and weighs nothing: its row is the slice-1 one, cheaper.
+             // New-word records are no context record (docs/spec/learning.md §8.3): they never open the wider scan.
+@@ -3824,64 +4043,32 @@
+                     || self.learner.records().iter().any(|r| r.context != NEWWORD && !r.context.starts_with(EN_PREFIX) && reading_matches_in(&units, &r.reading, mode)));
+             let limit = if gate { PREDICT_SCAN } else { PREDICT_MAX };
+             let max_chars = self.cand_len_cap.then_some(units.len());
+-            let hits: Vec<(String, Vec<String>)> = match (&dv, &dcache, &dtable, english) {
+-                (Some(dv), Some(c), Some(t), _) if digits_here => {
+-                    predict_digits_capped(idx, &st.lm, t, &c.words, cfg, dv, &units, limit, max_chars)
+-                        .into_iter()
+-                        .map(|(w, _, r)| (w, r))
+-                        .collect()
+-                }
+-                (_, _, _, Some((f, w))) => {
+-                    predict_english_capped(idx, &st.lm, f, w, cfg, v, &units, mode, limit, max_chars)
+-                        .into_iter()
+-                        .map(|(w, _, r)| (w, r))
+-                        .collect()
+-                }
+-                _ => predict_capped(idx, &st.lm, cfg, v, &units, mode, limit, max_chars).into_iter().map(|(w, _, _, r)| (w, r)).collect(),
++            let call = match english {
++                _ if digits_here => PCall::Digits(dv.clone().unwrap_or_default()),
++                Some(word) => PCall::English(word, v),
++                None => PCall::General(v),
+             };
+-            hits.into_iter()
+-                .enumerate()
+-                .filter_map(|(i, (word, reading))| {
+-                    // Step 2: keep the slice-1 window and anything learned; the index counts before step 3 filters.
+-                    let weight = if gate { self.learned_weight(&key, None, &reading, &word, today) } else { 0.0 };
+-                    (i < PREDICT_MAX || weight > 0.0).then_some(Pred { word, reading, start: s, key: key.clone(), weight })
+-                })
+-                .filter(|p| p.word != shown)
+-                .collect()
++            Some(PQuery { group, start: s, key, shown, gate, call, units, mode, limit, max_chars })
+         };
+         // Path starts are strictly increasing (every token is at least one position wide), so no start repeats.
+-        let mut long: Vec<Pred> = long_starts.into_iter().flat_map(&query).collect();
+-        // Step 4: L keeps the first position of a word and the largest weight of its copies.
+-        let mut best: HashMap<String, f64> = HashMap::new();
+-        for p in &long {
+-            let w = best.entry(p.word.clone()).or_insert(0.0);
+-            *w = w.max(p.weight);
+-        }
+-        let mut words = HashSet::new();
+-        long.retain(|p| words.insert(p.word.clone()));
+-        long.iter_mut().for_each(|p| p.weight = best[&p.word]);
+-        // Step 5: learned items are exempt from the cap of 3 positions; the order inside head and tail is L's, and the
+-        // stable sort below puts the learned ones first, so a partition gives the same row as "learned, then L[0..3]".
+-        let (head, tail): (Vec<_>, Vec<_>) = long.into_iter().enumerate().partition(|(i, p)| p.weight > 0.0 || *i < PREDICT_LONG_CAP);
+-        let (head, tail) = (head.into_iter().map(|x| x.1), tail.into_iter().map(|x| x.1));
+-        let cursor_items = if pending.is_empty() && dv.is_none() && etable.is_none() {
+-            Vec::new()
++        let mut qs: Vec<PQuery> = long_starts.into_iter().filter_map(|s| query(s, PGroup::Long)).collect();
++        if pending.is_empty() && dv.is_none() && etable.is_none() {
++            // no cursor start
+         } else if self.abbr && !pending.is_empty() {
+             let digits_here = dv.is_some() && dcache.is_some() && dtable.is_some();
+             let english_here = !digits_here
+                 && etable.as_deref().zip(ecache.as_deref()).and_then(|(t, _)| self.english_before(n).and_then(|w| t.get(&w))).is_some();
+             if digits_here || english_here {
+-                query(n)
++                qs.extend(query(n, PGroup::Cursor));
+             } else {
+                 let symbols: Vec<char> = pending.iter().flatten().copied().collect();
+                 let (cuts, _) = abbr_cuts(&symbols, n, ABBR_MAX_UNITS, MAX_SYLLABLES, |s| idx.has_toneless_syllable(s));
+                 if cuts.len() <= 1 {
+-                    query(n)
++                    qs.extend(query(n, PGroup::Cursor));
+                 } else {
+                     let before: String = disp[..off(n)].iter().collect();
+                     let key = context_key(&format!("{}{before}", self.left));
+-                    let v = history(if key == crate::learn::SENTINEL { "" } else { &key }, &st.lm);
+-                    let mut best: HashMap<String, (Pred, f64, bool)> = HashMap::new();
++                    let v = history(if key == crate::learn::SENTINEL { "" } else { &key }, &st.lm).to_string();
+                     for cut in &cuts {
+                         let units: Vec<Unit> = cut.iter().map(|c| Unit { chars: c.chars().collect(), done: false, tone: None }).collect();
+                         let mode_c = if units.len() > 1 { Mode::PA } else { Mode::P };
+@@ -3892,34 +4079,75 @@
+                                     r.context != NEWWORD && !r.context.starts_with(EN_PREFIX) && reading_matches_in(&units, &r.reading, mode_c)
+                                 }));
+                         let limit = if gate { PREDICT_SCAN } else { PREDICT_MAX };
+-                        for (i, (word, score, is_succ, reading)) in
+-                            predict_capped(idx, &st.lm, cfg, v, &units, mode_c, limit, max_chars).into_iter().enumerate()
+-                        {
+-                            let weight = if gate { self.learned_weight(&key, None, &reading, &word, today) } else { 0.0 };
+-                            if (i < PREDICT_MAX || weight > 0.0) && !word.is_empty() {
+-                                let better = |o: &(Pred, f64, bool)| (is_succ && !o.2) || (is_succ == o.2 && score > o.1);
+-                                if best.get(&word).is_none_or(better) {
+-                                    best.insert(word.clone(), (Pred { word, reading, start: n, key: key.clone(), weight }, score, is_succ));
+-                                }
++                        qs.push(PQuery { group: PGroup::Cut, start: n, key: key.clone(), shown: String::new(), gate, call: PCall::General(v.clone()), units, mode: mode_c, limit, max_chars });
++                    }
++                }
++            }
++        } else {
++            qs.extend(query(n, PGroup::Cursor));
++        }
++        // docs/spec/prediction.md §3.1: the positions inside words come last, far to near.
++        qs.extend(mid.into_iter().filter_map(|s| query(s, PGroup::Mid)));
++        if qs.is_empty() {
++            return None;
++        }
++        Some(PredJob { generation: self.pred_gen, st, cfg, dtable, dcache, etable, ecache, plan: Arc::new(PredPlan { qs }) })
++    }
++
++    /// docs/spec/prediction.md §12.1, the apply: steps 2 to 7 of docs/spec/prediction.md §3.3 on what the queries returned, which set `self.pred`.
++    /// Everything that reads the learner stays here, so the job carries none of it.
++    fn finish_pred(&mut self, r: PredResult) {
++        let today = self.today();
++        // Step 2: keep the slice-1 window and anything learned; the index counts before step 3 filters.
++        let weigh = |q: &PQuery, i: usize, h: &PHit| -> Option<Pred> {
++            let weight = if q.gate { self.learned_weight(&q.key, None, &h.reading, &h.word, today) } else { 0.0 };
++            (i < PREDICT_MAX || weight > 0.0).then(|| Pred { word: h.word.clone(), reading: h.reading.clone(), start: q.start, key: q.key.clone(), weight })
++        };
++        let items = |q: &PQuery, hits: &[PHit]| -> Vec<Pred> {
++            hits.iter().enumerate().filter_map(|(i, h)| weigh(q, i, h)).filter(|p| p.word != q.shown).collect()
++        };
++        let (mut long, mut cursor_items, mut mid_items) = (Vec::new(), Vec::new(), Vec::new());
++        let mut cuts: HashMap<String, (Pred, f64, bool)> = HashMap::new();
++        for (q, hits) in r.plan.qs.iter().zip(&r.hits) {
++            match q.group {
++                PGroup::Long => long.extend(items(q, hits)),
++                PGroup::Cursor => cursor_items.extend(items(q, hits)),
++                PGroup::Mid => mid_items.extend(items(q, hits)),
++                // docs/spec/prediction.md §6: the abbreviation's cuts merge, a word kept once, a successor-class hit before a plain one, then by score.
++                PGroup::Cut => {
++                    for (i, h) in hits.iter().enumerate() {
++                        if let Some(p) = weigh(q, i, h).filter(|p| !p.word.is_empty()) {
++                            let better = |o: &(Pred, f64, bool)| (h.is_succ && !o.2) || (h.is_succ == o.2 && h.score > o.1);
++                            if cuts.get(&h.word).is_none_or(better) {
++                                cuts.insert(h.word.clone(), (p, h.score, h.is_succ));
+                             }
+                         }
+                     }
+-                    let mut mixed: Vec<(Pred, f64, bool)> = best.into_values().collect();
+-                    mixed.sort_by(|a, b| {
+-                        b.2.cmp(&a.2)
+-                            .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+-                            .then_with(|| a.0.word.chars().count().cmp(&b.0.word.chars().count()))
+-                            .then_with(|| a.0.reading.join("-").cmp(&b.0.reading.join("-")))
+-                            .then_with(|| a.0.word.cmp(&b.0.word))
+-                    });
+-                    mixed.into_iter().map(|(p, _, _)| p).collect()
+                 }
+             }
+-        } else {
+-            query(n)
+-        };
+-        // docs/spec/prediction.md §3.1: the positions inside words come last, far to near.
+-        let mid_items = mid.into_iter().flat_map(&query);
++        }
++        let mut mixed: Vec<(Pred, f64, bool)> = cuts.into_values().collect();
++        mixed.sort_by(|a, b| {
++            b.2.cmp(&a.2)
++                .then(b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
++                .then_with(|| a.0.word.chars().count().cmp(&b.0.word.chars().count()))
++                .then_with(|| a.0.reading.join("-").cmp(&b.0.reading.join("-")))
++                .then_with(|| a.0.word.cmp(&b.0.word))
++        });
++        cursor_items.extend(mixed.into_iter().map(|(p, _, _)| p));
++        // Step 4: L keeps the first position of a word and the largest weight of its copies.
++        let mut best: HashMap<String, f64> = HashMap::new();
++        for p in &long {
++            let w = best.entry(p.word.clone()).or_insert(0.0);
++            *w = w.max(p.weight);
++        }
++        let mut words = HashSet::new();
++        long.retain(|p| words.insert(p.word.clone()));
++        long.iter_mut().for_each(|p| p.weight = best[&p.word]);
++        // Step 5: learned items are exempt from the cap of 3 positions; the order inside head and tail is L's, and the
++        // stable sort below puts the learned ones first, so a partition gives the same row as "learned, then L[0..3]".
++        let (head, tail): (Vec<_>, Vec<_>) = long.into_iter().enumerate().partition(|(i, p)| p.weight > 0.0 || *i < PREDICT_LONG_CAP);
++        let (head, tail) = (head.into_iter().map(|x| x.1), tail.into_iter().map(|x| x.1));
+         let mut all: Vec<Pred> = head.chain(cursor_items).chain(tail).chain(mid_items).collect();
+         all.sort_by(|a, b| b.weight.total_cmp(&a.weight)); // step 6: stable
+         let mut words = HashSet::new();
+@@ -4558,6 +4786,9 @@
+                 return self.handled();
+             }
+         }
++        // docs/spec/prediction.md §12.4 (catch-up point 1): every path from here on reads the row (`old`) or gives it back, so an owed row is computed first,
++        // with the state the previous key left. The paths above return before this line and leave the owed row as it is (docs/spec/prediction.md §12.3).
++        self.catch_up_pred();
+         // Every other change clears the row; the rules below that recompute or keep it say so.
+         let old = std::mem::take(&mut self.pred);
+         if k.kind == KeyKind::Tab && m == 0 && !old.is_empty() && self.cands.is_none() {
+@@ -4975,9 +5206,13 @@
+     pub fn pick(&mut self, index: usize) -> Result<Option<Output>, EngineError> {
+         self.cap_snapshot();
+         let Some(c) = &self.cands else {
++            // docs/spec/prediction.md §12.4 (catch-up point 2): with the window closed the click reads the row, so an owed row is computed first.
++            let owed = self.pred_owed;
++            self.catch_up_pred();
+             // docs/spec/prediction.md §1.1: a click on the prediction row selects at once, entered or not.
+             if index >= self.pred.len() {
+-                return Ok(None);
++                // Nothing to pick; but when the catch-up just made the row, the output the click came from is out of date: send the new one (§12.4).
++                return if owed { self.handled().map(Some) } else { Ok(None) };
+             }
+             self.last_digits = None; // docs/spec/english-mixed.md §7.7: the next state-changing key clears the other reading of the syllable that closed
+             self.last_short = None;
+@@ -5000,7 +5235,7 @@
+         if r.is_err() {
+             self.clear_all();
+         } else if std::mem::take(&mut self.pred_dirty) {
+-            self.recompute_pred(); // an item that changed the composition without a key: a short word's English token, a row item, a digit alternative
++            self.refresh_pred(); // an item that changed the composition without a key: a short word's English token, a row item, a digit alternative
+             if let Ok(o) = &mut r {
+                 (o.candidates, o.selected, o.total) = self.pred_view();
+                 o.vertical = self.pred_vertical();
+diff --git a/core/src/engine/digit_layer.rs b/core/src/engine/digit_layer.rs
+--- a/core/src/engine/digit_layer.rs
++++ b/core/src/engine/digit_layer.rs
+@@ -112,6 +112,7 @@
+     /// Test and tool hook: the table (shared across engines), or none.
+     #[doc(hidden)]
+     pub fn set_digit_table(&mut self, table: Option<Arc<DigitTable>>) {
++        self.catch_up_pred(); // docs/spec/prediction.md §12.4: the digit table is read by the row (`digits_active`, the digit queries) and the row stays; an owed row is computed first
+         self.digit_table = table;
+         self.digit_cache = None;
+     }
+diff --git a/core/src/ffi.rs b/core/src/ffi.rs
+--- a/core/src/ffi.rs
++++ b/core/src/ffi.rs
+@@ -5,7 +5,7 @@
+ #[cfg(panic = "abort")]
+ compile_error!("C ABI requires panic=unwind");
+ 
+-use crate::engine::{Engine, EngineError, Key, KeyKind, Layout, Output, RerankJob, RerankResult, ResetMode, Shared, PACK_ALL};
++use crate::engine::{Engine, EngineError, Key, KeyKind, Layout, Output, PredJob, PredResult, RerankJob, RerankResult, ResetMode, Shared, PACK_ALL};
+ use crate::lm::Profile;
+ use crate::tinylm::RerankLevel;
+ use std::ffi::{c_char, CStr, CString};
+@@ -19,7 +19,8 @@
+ pub const SHANJIE_ERR_INVALID: i32 = 2;
+ pub const SHANJIE_ERR_LOAD: i32 = 3;
+ pub const SHANJIE_ERR_INTERNAL: i32 = 4;
+-/// docs/spec/semantic-rerank.md §7: `shanjie_engine_rerank_apply` changed nothing (stale, not run, already applied, every stretch kept its first).
++/// docs/spec/semantic-rerank.md §7: `shanjie_engine_rerank_apply` changed nothing (stale, not run, already applied, every stretch kept its first);
++/// docs/spec/prediction.md §12.3: so does `shanjie_engine_pred_apply` (stale, not run, already applied, the row not owed any more).
+ pub const SHANJIE_NO_CHANGE: i32 = 5;
+ 
+ /// Holds a typed character, so no `Debug` (R2).
+@@ -68,8 +69,16 @@
+     #[allow(dead_code)]
+     fn assertion() {
+         send_sync::<ShanjieRerankJob>();
++        send_sync::<ShanjiePredJob>();
+     }
+ };
++
++/// Opaque to C (docs/spec/prediction.md §12.6): a prediction row's job and the result `shanjie_pred_run` leaves in it, taken by the first apply. Owned data
++/// only, like `ShanjieRerankJob`, so the job outlives the engine; holds typed text: no `Debug`.
++pub struct ShanjiePredJob {
++    job: PredJob,
++    result: Mutex<Option<PredResult>>,
++}
+ 
+ /// Opaque to C (docs/spec/c-abi.md §5.4): the parts of an engine a new engine can reuse (`shanjie_engine_share`, `shanjie_engine_new_shared`).
+ /// Owned data only (no engine borrow, no user input), never changed after it is made, so it outlives the engine and several `new_shared`
+@@ -1373,6 +1382,164 @@
+     });
+ }
+ 
++// docs/spec/prediction.md §12.6: the prediction row off the key path, in the shape of the rerank group above (take, run on any thread, apply, free).
++
++/// docs/spec/prediction.md §12.2: with `on` 1 `shanjie_engine_key`, `shanjie_engine_pick` and `shanjie_engine_rerank_apply` leave the row to a job (the output
++/// carries an empty row until it is applied); 0 (the default) computes it inside the call. 2 for any other value, state unchanged. Changes nothing the row
++/// has now, so there is no output.
++///
++/// # Safety
++/// `engine` is NULL or a live handle.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_engine_set_pred_async(engine: *mut ShanjieEngine, on: u32) -> i32 {
++    let rc = guard(|| {
++        if engine.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        if on > 1 {
++            return SHANJIE_ERR_INVALID;
++        }
++        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1).
++        unsafe { &mut (*engine).0 }.set_pred_async(on == 1);
++        SHANJIE_OK
++    });
++    if rc == SHANJIE_ERR_INTERNAL {
++        // SAFETY: forwarded caller contract.
++        unsafe { discard(engine) };
++    }
++    rc
++}
++
++/// # Safety
++/// `engine` is NULL or a live handle; `job` is NULL or valid for one pointer write.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_engine_pred_take(engine: *mut ShanjieEngine, job: *mut *mut ShanjiePredJob) -> i32 {
++    let rc = guard(|| {
++        // SAFETY: forwarded caller contract.
++        if !unsafe { clear_out(job) } || engine.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1).
++        if let Some(j) = unsafe { &mut (*engine).0 }.take_pred_job() {
++            // SAFETY: `job` checked non-NULL above.
++            unsafe { *job = Box::into_raw(Box::new(ShanjiePredJob { job: j, result: Mutex::new(None) })) };
++        }
++        SHANJIE_OK
++    });
++    if rc == SHANJIE_ERR_INTERNAL {
++        // SAFETY: forwarded caller contract.
++        unsafe { discard(engine) };
++    }
++    rc
++}
++
++/// No engine is touched: a 4 here resets nothing and leaves no result (an earlier run's result is cleared first).
++///
++/// # Safety
++/// `job` is NULL or a job from `shanjie_engine_pred_take` not yet freed, not in use by another call.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_pred_run(job: *mut ShanjiePredJob) -> i32 {
++    guard(|| {
++        if job.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        // SAFETY: live job per the caller contract; shared reference only.
++        let j = unsafe { &*job };
++        // A run that panics leaves no result, not even one of an earlier run of this job.
++        *j.result.lock().unwrap_or_else(PoisonError::into_inner) = None;
++        #[cfg(test)]
++        tests::inject_pred_run(&j.job);
++        let r = j.job.run();
++        *j.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
++        SHANJIE_OK
++    })
++}
++
++/// # Safety
++/// `engine` is NULL or a live handle; `job` is NULL or a job from `shanjie_engine_pred_take` not yet freed, not in use by
++/// another call; `out` is NULL or valid for one pointer write.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_engine_pred_apply(
++    engine: *mut ShanjieEngine,
++    job: *mut ShanjiePredJob,
++    out: *mut *mut ShanjieOutput,
++) -> i32 {
++    let rc = guard(|| {
++        // SAFETY: forwarded caller contract.
++        if !unsafe { clear_out(out) } || engine.is_null() || job.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        // SAFETY: live job per the caller contract; shared reference only. Taking the result makes a second apply a no-op.
++        let Some(r) = unsafe { &*job }.result.lock().unwrap_or_else(PoisonError::into_inner).take() else {
++            return SHANJIE_NO_CHANGE;
++        };
++        // SAFETY: live handle, single-threaded use (docs/spec/c-abi.md §1).
++        let e = unsafe { &mut (*engine).0 };
++        match e.apply_pred_job(r) {
++            Ok(Some(o)) => {
++                #[cfg(test)]
++                tests::inject(&o);
++                // SAFETY: `out` checked non-NULL above.
++                unsafe { emit(o, out) }
++            }
++            Ok(None) => SHANJIE_NO_CHANGE,
++            Err(_) => SHANJIE_ERR_INTERNAL,
++        }
++    });
++    if rc == SHANJIE_ERR_INTERNAL {
++        // SAFETY: forwarded caller contract.
++        unsafe { discard(engine) };
++    }
++    rc
++}
++
++/// # Safety
++/// `job` is NULL or a job from `shanjie_engine_pred_take` not yet freed, not in use by another call.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_pred_free(job: *mut ShanjiePredJob) {
++    guard(|| {
++        if !job.is_null() {
++            // SAFETY: allocated by `Box::into_raw` in `shanjie_engine_pred_take`, freed once (header).
++            drop(unsafe { Box::from_raw(job) });
++        }
++        SHANJIE_OK
++    });
++}
++
++/// docs/spec/prediction.md §12.3: `*pending` is 1 while the prediction row is owed (planned, not applied, not computed by a key or setting that needed
++/// it, not cleared), else 0. Like `learning_status` it changes nothing, so a 4 resets nothing.
++///
++/// # Safety
++/// `engine` is NULL or a live handle; `pending` is NULL or writable.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_engine_pred_pending(engine: *mut ShanjieEngine, pending: *mut u32) -> i32 {
++    guard(|| {
++        if engine.is_null() || pending.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        // SAFETY: live handle; `pending` non-NULL and writable per the caller contract.
++        unsafe { *pending = u32::from((*engine).0.pred_pending()) };
++        SHANJIE_OK
++    })
++}
++
++/// docs/spec/prediction.md §12.4 (diagnostics): `*count` is how many times a key, a pick or a setting computed an owed row itself since the engine
++/// was made. Changes nothing, so a 4 resets nothing.
++///
++/// # Safety
++/// `engine` is NULL or a live handle; `count` is NULL or writable.
++#[no_mangle]
++pub unsafe extern "C" fn shanjie_engine_pred_catch_ups(engine: *mut ShanjieEngine, count: *mut u64) -> i32 {
++    guard(|| {
++        if engine.is_null() || count.is_null() {
++            return SHANJIE_ERR_NULL;
++        }
++        // SAFETY: live handle; `count` non-NULL and writable per the caller contract.
++        unsafe { *count = (*engine).0.pred_catch_ups() };
++        SHANJIE_OK
++    })
++}
++
+ /// # Safety
+ /// `output` is NULL or an output from this library not yet freed.
+ #[no_mangle]
+@@ -1421,6 +1588,15 @@
+ 
+     /// Injection point in `shanjie_rerank_run`: when armed, panic once with the job's candidate text in the payload.
+     pub(super) fn inject_run(j: &RerankJob) {
++        if ARMED.with(|a| a.replace(false)) {
++            let msg = format!("injected panic: {}", j.texts());
++            PAYLOAD.with(|p| *p.borrow_mut() = msg.clone());
++            std::panic::panic_any(msg);
++        }
++    }
++
++    /// Injection point in `shanjie_pred_run`: when armed, panic once with the job's typed text in the payload.
++    pub(super) fn inject_pred_run(j: &PredJob) {
+         if ARMED.with(|a| a.replace(false)) {
+             let msg = format!("injected panic: {}", j.texts());
+             PAYLOAD.with(|p| *p.borrow_mut() = msg.clone());
+@@ -3027,6 +3203,181 @@
+         assert!(!out.contains("shanjie-ffi-") && !err.contains("shanjie-ffi-"), "a path leaked");
+     }
+ 
++    // ---- docs/spec/prediction.md §12: the prediction row off the key path (set_pred_async, pred_take, pred_run, pred_apply, pred_free, pred_pending) ----
++
++    const TAB: u32 = 13;
++
++    /// The real lexicon and n-gram model, the prediction row on (the default).
++    fn pred_engine() -> *mut ShanjieEngine {
++        let e = new_engine(&root().join("data/lexicon"), 0);
++        let lm = CString::new(root().join("data/lm/bigram.sjlm").to_str().unwrap()).unwrap();
++        assert!(unsafe { shanjie_engine_load_lm(e, lm.as_ptr()) } == 0, "load_lm");
++        e
++    }
++
++    /// ㄋㄧˇ ㄏㄠˇ: two syllables, the cursor at the end, so the row has items.
++    fn pred_keys() -> Vec<ShanjieKey> {
++        ["ㄋㄧˇ", "ㄏㄠˇ"].iter().flat_map(|s| keys_of(Layout::Standard, s)).collect()
++    }
++
++    fn pred_take(e: *mut ShanjieEngine) -> (i32, *mut ShanjiePredJob) {
++        let mut j: *mut ShanjiePredJob = sentinel();
++        let rc = unsafe { shanjie_engine_pred_take(e, &mut j) };
++        (rc, j)
++    }
++
++    /// apply; (code, the row the output carries when 0). `*out` is NULL on every non-zero code.
++    fn pred_apply(e: *mut ShanjieEngine, j: *mut ShanjiePredJob) -> (i32, Vec<String>) {
++        let mut o: *mut ShanjieOutput = sentinel();
++        let rc = unsafe { shanjie_engine_pred_apply(e, j, &mut o) };
++        if rc != 0 {
++            assert!(o.is_null(), "*out NULL on a non-zero code");
++            return (rc, Vec::new());
++        }
++        let row = read_out(o).0;
++        unsafe { shanjie_output_free(o) };
++        (rc, row)
++    }
++
++    fn pred_pending(e: *mut ShanjieEngine) -> u32 {
++        let mut p = 7u32;
++        assert!(unsafe { shanjie_engine_pred_pending(e, &mut p) } == 0, "pending");
++        p
++    }
++
++    fn pred_catch_ups(e: *mut ShanjieEngine) -> u64 {
++        let mut n = 7u64;
++        assert!(unsafe { shanjie_engine_pred_catch_ups(e, &mut n) } == 0, "catch_ups");
++        n
++    }
++
++    fn set_pred_async(e: *mut ShanjieEngine, on: u32) -> i32 {
++        unsafe { shanjie_engine_set_pred_async(e, on) }
++    }
++
++    #[test]
++    fn child_pred() {
++        if !is_child("child_pred") {
++            return;
++        }
++        let e = pred_engine();
++        let keys = pred_keys();
++        unsafe { shanjie_pred_free(ptr::null_mut()) };
++
++        // NULL and range codes.
++        let mut j: *mut ShanjiePredJob = sentinel();
++        assert!(unsafe { shanjie_engine_pred_take(ptr::null_mut(), &mut j) } == 1 && j.is_null(), "take engine NULL");
++        assert!(unsafe { shanjie_engine_pred_take(e, ptr::null_mut()) } == 1, "take job NULL");
++        assert!(unsafe { shanjie_pred_run(ptr::null_mut()) } == 1, "run NULL");
++        assert!(pred_apply(ptr::null_mut(), sentinel()).0 == 1, "apply engine NULL");
++        assert!(pred_apply(e, ptr::null_mut()).0 == 1, "apply job NULL");
++        assert!(unsafe { shanjie_engine_pred_apply(e, sentinel(), ptr::null_mut()) } == 1, "apply out NULL");
++        let (mut p, mut n) = (0u32, 0u64);
++        assert!(unsafe { shanjie_engine_pred_pending(ptr::null_mut(), &mut p) } == 1 && unsafe { shanjie_engine_pred_pending(e, ptr::null_mut()) } == 1, "pending NULL");
++        assert!(unsafe { shanjie_engine_pred_catch_ups(ptr::null_mut(), &mut n) } == 1 && unsafe { shanjie_engine_pred_catch_ups(e, ptr::null_mut()) } == 1, "catch_ups NULL");
++        assert!(set_pred_async(ptr::null_mut(), 1) == 1, "set_pred_async engine NULL");
++        for v in [2, u32::MAX] {
++            assert!(set_pred_async(e, v) == 2, "set_pred_async out of range");
++        }
++
++        // Default off: the row comes with the key, no job, never pending.
++        let mut sync_row = Vec::new();
++        for &k in &keys {
++            sync_row = vkey(e, k).2;
++            let (rc, j) = pred_take(e);
++            assert!(rc == 0 && j.is_null() && pred_pending(e) == 0, "off: no job, nothing owed");
++        }
++        assert!(!sync_row.is_empty(), "premise: two syllables give a row");
++        assert!(send(e, key(ESC, '\0')).0 == 0);
++
++        // On: the key's output carries no row, a job is taken once, run, applied once, and its output is the row the synchronous mode shows.
++        assert!(set_pred_async(e, 1) == 0, "on");
++        let mut out_row = Vec::new();
++        for &k in &keys {
++            out_row = vkey(e, k).2;
++        }
++        assert!(out_row.is_empty() && pred_pending(e) == 1, "on: the output has no row and the row is owed");
++        let (rc, j) = pred_take(e);
++        assert!(rc == 0 && !j.is_null(), "a job");
++        assert!(pred_take(e).1.is_null(), "taken once");
++        assert!(pred_apply(e, j).0 == SHANJIE_NO_CHANGE, "apply before run");
++        assert!(unsafe { shanjie_pred_run(j) } == 0, "run");
++        let (rc, row) = pred_apply(e, j);
++        assert!(rc == 0 && row == sync_row && pred_pending(e) == 0, "applied: the synchronous row");
++        assert!(pred_apply(e, j).0 == SHANJIE_NO_CHANGE, "second apply");
++        assert!(unsafe { shanjie_pred_run(j) } == 0 && pred_apply(e, j).0 == SHANJIE_NO_CHANGE, "run again after the apply: not owed");
++        unsafe { shanjie_pred_free(j) };
++
++        // A key that needs the row computes it first (Tab enters the row), and the job in hand goes stale.
++        assert!(send(e, key(ESC, '\0')).0 == 0);
++        for &k in &keys {
++            send(e, k);
++        }
++        let (_, j) = pred_take(e);
++        assert!(unsafe { shanjie_pred_run(j) } == 0);
++        let before = pred_catch_ups(e);
++        let tab = vkey(e, key(TAB, '\0'));
++        assert!(tab.0 == 0 && tab.2 == sync_row && tab.3 == 0, "Tab entered the caught-up row");
++        assert!(pred_catch_ups(e) == before + 1 && pred_pending(e) == 0, "one catch-up");
++        assert!(pred_apply(e, j).0 == SHANJIE_NO_CHANGE, "stale after the catch-up");
++        unsafe { shanjie_pred_free(j) };
++
++        // A key that changes what the row reads makes the job stale too (Backspace re-plans: the old job is not the new row).
++        assert!(send(e, key(ESC, '\0')).0 == 0);
++        for &k in &keys {
++            send(e, k);
++        }
++        let (_, old) = pred_take(e);
++        assert!(unsafe { shanjie_pred_run(old) } == 0);
++        send(e, key(BACKSPACE, '\0'));
++        assert!(pred_apply(e, old).0 == SHANJIE_NO_CHANGE, "stale after another plan");
++        unsafe { shanjie_pred_free(old) };
++        assert!(send(e, key(ESC, '\0')).0 == 0);
++
++        // run code 4 (injected panic): no result, no engine touched; the next run is fine.
++        for &k in &keys {
++            send(e, k);
++        }
++        let (_, j) = pred_take(e);
++        ARMED.with(|a| a.set(true));
++        assert!(unsafe { shanjie_pred_run(j) } == 4, "run panic maps to 4");
++        assert!(PAYLOAD.with(|p| !p.borrow().is_empty()), "the payload carries the typed text");
++        assert!(pred_apply(e, j).0 == SHANJIE_NO_CHANGE, "no result after the panic");
++        assert!(unsafe { shanjie_pred_run(j) } == 0 && pred_apply(e, j).0 == 0, "the next run is fine");
++        unsafe { shanjie_pred_free(j) };
++        assert!(send(e, key(ESC, '\0')).0 == 0);
++
++        // apply code 4 (injected panic after the change): NULL out, composition discarded.
++        for &k in &keys {
++            send(e, k);
++        }
++        let (_, j) = pred_take(e);
++        assert!(unsafe { shanjie_pred_run(j) } == 0);
++        ARMED.with(|a| a.set(true));
++        assert!(pred_apply(e, j).0 == 4, "apply panic maps to 4");
++        let (rc, preedit, _) = send(e, key(LEFT, '\0'));
++        assert!(rc == 0 && preedit.is_empty(), "discarded after apply's 4");
++        unsafe { shanjie_pred_free(j) };
++
++        // A job outlives its engine: run and free after engine_free.
++        for &k in &keys {
++            send(e, k);
++        }
++        let (_, j) = pred_take(e);
++        assert!(!j.is_null());
++        unsafe { shanjie_engine_free(e) };
++        assert!(unsafe { shanjie_pred_run(j) } == 0, "run after engine_free");
++        unsafe { shanjie_pred_free(j) };
++    }
++
++    #[test]
++    fn pred_codes_through_the_c_abi() {
++        let (ok, out, err) = run_child("child_pred", false);
++        assert!(ok, "pred child failed: {out}{err}");
++        assert!(out.contains("1 passed"), "child test actually ran");
++        assert!(!out.contains("shanjie-ffi-") && !err.contains("shanjie-ffi-"), "a path leaked");
++    }
++
+     // ---- Rerank strength: set_rerank_level, rerank_levels (docs/spec/semantic-rerank.md §7, §10) ----
+ 
+     /// alpha 0: the fused score is the n-gram score, so the first always stays (`pick` moves only on a strictly higher score).
+diff --git a/core/tests/engine_pred_async.rs b/core/tests/engine_pred_async.rs
+new file mode 100644
+--- /dev/null
++++ b/core/tests/engine_pred_async.rs
+@@ -0,0 +1,698 @@
++//! docs/spec/prediction.md §12 (contract pred-latency-2 §3 items 2 to 4): the prediction row planned on the key path and computed elsewhere
++//! (`Engine::set_pred_async`). Every test feeds the same calls to two engines, one synchronous and one with the option on, and compares what they
++//! answer: the fields of every output, and the row wherever the async engine does not still owe it. The jobs are handled three ways: `Now` (taken, run and
++//! applied right after each call, the way `shanjie-replay --pred-async-now` does), `Drop` (taken and never applied: only the catch-ups remain) and `Raw` (left
++//! in the engine, for the tests that take them by hand). Real lexicon and n-gram model (data/lm), the toy small model of eval/golden/tinylm-tiny/ for the
++//! rerank; fails loudly without them, never skips.
++use core::engine::*;
++use core::eval::{parse_rows, usable};
++use core::lm::{CappedLexicon, Lm, Profile};
++use core::Lexicon;
++use core::Syls;
++use std::path::{Path, PathBuf};
++use std::sync::{Arc, OnceLock};
++
++#[path = "common/toy.rs"]
++mod toy;
++use toy::*;
++
++const DAY: i64 = 20_000;
++
++fn k(kind: KeyKind) -> Key {
++    Key::new(kind)
++}
++fn cmd_bs() -> Key {
++    Key { kind: KeyKind::Backspace, ch: '\0', modifiers: MOD_COMMAND }
++}
++fn digit(n: usize) -> Key {
++    Key::ch(char::from_digit(n as u32, 10).unwrap(), 0)
++}
++fn pend_keys(chars: &str) -> Vec<Key> {
++    chars.chars().map(|c| Key::ch(Layout::Standard.key_of_symbol(c).expect("symbol has a key"), 0)).collect()
++}
++
++fn engine(async_on: bool) -> Engine {
++    let s = shared();
++    let mut e = Engine::with_lexicon(s.lex.clone(), Layout::Standard);
++    e.set_lm(s.lm.clone(), s.capped.clone());
++    e.set_today(Some(DAY));
++    e.set_pred_async(async_on);
++    e
++}
++
++/// With the toy small model, the rerank on (it is off by default).
++fn rerank_engine(model: &Path, async_on: bool) -> Engine {
++    let mut e = engine(async_on);
++    e.load_tinylm(model).unwrap();
++    e.set_rerank(true).unwrap();
++    e
++}
++/// Lets the toy model's LLs decide, so that picks other than the first happen (core/tests/engine_rerank.rs).
++fn rerank_model() -> TempFile {
++    sjtl_for(100.0, f64::INFINITY, Some(&lm_path()))
++}
++
++/// The 302 rows of `--set dev --limit 302` as (sentence, reading), as engine_rerank.rs reads them.
++fn dev302() -> Vec<(String, Syls)> {
++    let lex = &shared().lex;
++    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join("eval/dev"))
++        .unwrap()
++        .filter_map(|e| e.ok().map(|e| e.path()))
++        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
++        .collect();
++    files.sort();
++    let mut rows = Vec::new();
++    for f in files {
++        rows.extend(parse_rows(&std::fs::read_to_string(f).unwrap()).unwrap());
++    }
++    let mut rows = usable(lex, rows);
++    rows.truncate(302);
++    assert!(rows.len() == 302, "dev set has 302 usable rows");
++    rows.into_iter()
++        .map(|r| {
++            let syls = r.reading.clone().unwrap_or_else(|| lex.to_syllables(&r.sent).expect("usable row"));
++            (r.sent, syls)
++        })
++        .collect()
++}
++
++// ---------- the pair ----------
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++enum Timing {
++    Now,
++    Drop,
++    Raw,
++}
++
++/// handled, commit, preedit, cursor, English run start and length: what no row decides.
++type Fields = (bool, String, String, u32, u32, u32);
++fn fields(o: &Output) -> Fields {
++    (o.handled, o.commit.clone(), o.preedit.clone(), o.cursor_utf16, o.english_run_utf16_start, o.english_run_utf16_len)
++}
++/// candidates, selected, columns, first, total, vertical: the row (or the window) an output shows.
++type RowFields = (Vec<String>, Option<usize>, u32, u32, u32, u32);
++fn row_of(o: &Output) -> RowFields {
++    (o.candidates.clone(), o.selected, o.columns, o.first, o.total, o.vertical)
++}
++
++/// A synchronous engine and one with `set_pred_async`, fed the same calls.
++struct Pair {
++    s: Engine,
++    a: Engine,
++    timing: Timing,
++    /// Outputs whose row was compared (the async engine did not owe it) and outputs that came with an owed, empty row.
++    compared: usize,
++    owed: usize,
++}
++
++impl Pair {
++    fn new(timing: Timing) -> Pair {
++        Pair { s: engine(false), a: engine(true), timing, compared: 0, owed: 0 }
++    }
++
++    /// The async engine's output once the timing has handled its job: `Now` takes, runs and applies it and the row it brings goes into the output as
++    /// `Engine::key` puts a row there; `Drop` takes it and never applies it; `Raw` leaves it.
++    fn settle(&mut self, o: Output) -> Output {
++        match self.timing {
++            Timing::Raw => o,
++            Timing::Drop => {
++                drop(self.a.take_pred_job());
++                o
++            }
++            Timing::Now => settle_now(&mut self.a, o),
++        }
++    }
++
++    /// The two answers agree: every field, and the row too unless the async engine still owes it, when its output has none.
++    fn same(&mut self, what: &str, so: &Output, ao: &Output) {
++        assert!(fields(so) == fields(ao), "{what}: handled, commit, preedit or cursor differ");
++        if self.a.pred_pending() {
++            assert!(ao.candidates.is_empty() && ao.selected.is_none() && ao.total == 0 && ao.vertical == 0, "{what}: an owed row is an empty row in the output");
++            self.owed += 1;
++        } else {
++            assert!(row_of(so) == row_of(ao), "{what}: the row (or the window) differs from the synchronous mode's");
++            self.compared += 1;
++        }
++    }
++
++    fn key(&mut self, what: &str, key: Key) -> (Output, Output) {
++        let so = self.s.key(key).unwrap();
++        let ao = self.a.key(key).unwrap();
++        let ao = self.settle(ao);
++        self.same(what, &so, &ao);
++        (so, ao)
++    }
++    fn keys(&mut self, what: &str, keys: Vec<Key>) {
++        for key in keys {
++            self.key(what, key);
++        }
++    }
++    fn syls(&mut self, syls: &[&str]) {
++        for s in syls {
++            self.keys("typing", keys_of(Layout::Standard, s));
++        }
++    }
++    fn pending(&mut self, chars: &str) {
++        self.keys("typing", pend_keys(chars));
++    }
++    fn pick(&mut self, what: &str, index: usize) -> Option<Output> {
++        let so = self.s.pick(index).unwrap();
++        let ao = self.a.pick(index).unwrap();
++        let ao = ao.map(|o| self.settle(o));
++        match (&so, &ao) {
++            (Some(so), Some(ao)) => self.same(what, so, ao),
++            (None, None) => {}
++            _ => panic!("{what}: one engine picked and the other did not"),
++        }
++        so
++    }
++    /// A call on the engines that is not a key (a setting); the outputs it has are compared.
++    fn call(&mut self, what: &str, f: impl Fn(&mut Engine) -> Option<Output>) -> Option<Output> {
++        let so = f(&mut self.s);
++        let ao = f(&mut self.a);
++        let ao = ao.map(|o| self.settle(o));
++        if let (Some(so), Some(ao)) = (&so, &ao) {
++            self.same(what, so, ao);
++        }
++        so
++    }
++    fn left(&mut self, text: &str) {
++        self.call("set_left_context", |e| {
++            e.set_left_context(text);
++            None
++        });
++    }
++}
++
++/// Takes the engine's row job, runs and applies it; the row it brings goes into `o` as `Engine::key` puts a row into its output.
++fn settle_now(e: &mut Engine, mut o: Output) -> Output {
++    if let Some(job) = e.take_pred_job() {
++        if let Some(done) = e.apply_pred_job(job.run()).unwrap() {
++            (o.candidates, o.selected, o.total, o.vertical) = (done.candidates, done.selected, done.total, done.vertical);
++        }
++    }
++    o
++}
++
++/// Left text 我想, ㄋㄧˇ ㄏㄠˇ typed: two syllables, the cursor at the end, a passive row (core/tests/engine_predict.rs `the_row_is_cleared_by_other_state_changes`).
++fn done_state(p: &mut Pair) {
++    p.left("我想");
++    p.syls(&["ㄋㄧˇ", "ㄏㄠˇ"]);
++}
++/// Left text 我想, ㄋㄧˇ typed and ㄏ pending (`with_row` of core/tests/engine_predict.rs).
++fn pending_state(p: &mut Pair) {
++    p.left("我想");
++    p.syls(&["ㄋㄧˇ"]);
++    p.pending("ㄏ");
++}
++/// Left text 我想喝一杯 and ㄋ pending: the row has 奶茶 and more (core/tests/engine_predict.rs state A).
++fn milk_state(p: &mut Pair) {
++    p.left("我想喝一杯");
++    p.pending("ㄋ");
++}
++
++// ---------- 1. the same as the synchronous mode when the job is always in time, and when it never is ----------
++
++type Script = (&'static str, fn(&mut Pair));
++fn sc(name: &'static str, f: fn(&mut Pair)) -> Script {
++    (name, f)
++}
++
++/// The keys that read the row, one script each (contract §3 item 3): Tab then a digit, Down, Down behind an unfinished syllable, Space, a mouse pick, ⌘⌫ on
++/// the entered row, `set_prediction(false)` with the window open, and the keys that give the row back (→ at the end, ↑, a syllable the lexicon lacks, Backspace
++/// that deletes nothing, ↑ of key scheme 1). Each runs under `Now` and under `Drop`.
++fn scripts() -> Vec<Script> {
++    vec![
++        sc("Tab, then a digit picks", |p| {
++            milk_state(p);
++            p.key("Tab", k(KeyKind::Tab));
++            p.key("digit 1", digit(1));
++            p.key("Enter", k(KeyKind::Enter));
++        }),
++        sc("Down opens the window with the row first", |p| {
++            done_state(p);
++            p.key("Down", k(KeyKind::Down));
++            p.key("Enter", k(KeyKind::Enter));
++        }),
++        sc("Down behind an unfinished syllable lists the row only", |p| {
++            pending_state(p);
++            p.key("Down", k(KeyKind::Down));
++            p.key("Enter", k(KeyKind::Enter));
++        }),
++        sc("Space opens the window", |p| {
++            done_state(p);
++            p.key("Space", k(KeyKind::Space));
++            p.key("Space (next page)", k(KeyKind::Space));
++            p.key("Esc", k(KeyKind::Esc));
++        }),
++        sc("a mouse pick on the passive row", |p| {
++            milk_state(p);
++            assert!(p.pick("pick 0", 0).is_some(), "the row has an item to pick");
++            p.key("Enter", k(KeyKind::Enter));
++        }),
++        sc("⌘⌫ on the entered row forgets the item", |p| {
++            milk_state(p);
++            p.key("Tab", k(KeyKind::Tab));
++            p.key("⌘⌫", cmd_bs());
++            p.key("Esc", k(KeyKind::Esc));
++        }),
++        sc("set_prediction(false) closes the window that carries the row", |p| {
++            done_state(p);
++            p.key("Down", k(KeyKind::Down));
++            p.call("set_prediction(false)", |e| Some(e.set_prediction(false).unwrap()));
++            p.call("set_prediction(true)", |e| Some(e.set_prediction(true).unwrap()));
++            p.key("Tab", k(KeyKind::Tab));
++        }),
++        sc("keys that do nothing give the row back", |p| {
++            done_state(p);
++            p.key("→ at the end", k(KeyKind::Right));
++            p.key("End at the end", k(KeyKind::End));
++            p.key("↑", k(KeyKind::Up));
++            p.key("Tab", k(KeyKind::Tab));
++            p.key("Esc", k(KeyKind::Esc));
++            pending_state(p);
++            p.key("→ behind an unfinished syllable", k(KeyKind::Right));
++            p.key("Tab", k(KeyKind::Tab));
++        }),
++        sc("a syllable the lexicon lacks gives the row back", |p| {
++            milk_state(p);
++            // ㄋ then the tone key 3 is ㄋˇ, which is no syllable: rule 10 returns early and the row stays.
++            p.key("ˇ", Key::ch('3', 0));
++            p.key("Tab", k(KeyKind::Tab));
++        }),
++        sc("Backspace that deletes nothing", |p| {
++            done_state(p);
++            p.key("Home", k(KeyKind::Home));
++            p.key("Backspace at the start", k(KeyKind::Backspace));
++            p.key("Down", k(KeyKind::Down));
++        }),
++        sc("key scheme 1: Up swaps the character before the cursor", |p| {
++            p.call("set_key_scheme(1)", |e| e.set_key_scheme(1).unwrap());
++            done_state(p);
++            for what in ["Up", "Up", "Up", "Up"] {
++                p.key(what, k(KeyKind::Up));
++            }
++            p.key("Tab", k(KeyKind::Tab));
++        }),
++    ]
++}
++
++#[test]
++fn a_job_applied_at_once_gives_the_synchronous_modes_outputs() {
++    for (name, script) in scripts() {
++        let mut p = Pair::new(Timing::Now);
++        script(&mut p);
++        assert!(p.compared > 0 && p.owed == 0, "{name}: every row is compared, none is owed under Now ({} compared, {} owed)", p.compared, p.owed);
++    }
++}
++
++#[test]
++fn a_job_never_applied_still_gives_the_synchronous_modes_outputs_for_every_key_that_reads_the_row() {
++    for (name, script) in scripts() {
++        let mut p = Pair::new(Timing::Drop);
++        script(&mut p);
++        assert!(p.owed > 0, "{name}: typing leaves the row owed");
++        assert!(p.compared > 0, "{name}: some outputs still carry a row to compare");
++        assert!(p.a.pred_catch_ups() > 0, "{name}: a key that reads the row computed it itself");
++    }
++}
++
++/// The default is the synchronous mode: the row comes with the key, there is never a job and nothing is owed.
++#[test]
++fn off_is_the_default_and_leaves_no_job() {
++    let s = shared();
++    let mut e = Engine::with_lexicon(s.lex.clone(), Layout::Standard);
++    e.set_lm(s.lm.clone(), s.capped.clone());
++    e.set_left_context("我想");
++    let mut last = None;
++    for key in ["ㄋㄧˇ", "ㄏㄠˇ"].iter().flat_map(|x| keys_of(Layout::Standard, x)) {
++        last = Some(e.key(key).unwrap());
++        assert!(e.take_pred_job().is_none() && !e.pred_pending(), "no job, nothing owed");
++    }
++    assert!(!last.unwrap().candidates.is_empty(), "premise: two syllables show a row");
++    assert_eq!(e.pred_catch_ups(), 0);
++}
++
++/// With the option on the key's output has no row and the job is taken once; applied, it brings the row the synchronous engine shows.
++#[test]
++fn the_output_has_no_row_until_the_job_is_applied() {
++    let (mut s, mut a) = (engine(false), engine(true));
++    for e in [&mut s, &mut a] {
++        e.set_left_context("我想");
++    }
++    let keys: Vec<Key> = ["ㄋㄧˇ", "ㄏㄠˇ"].iter().flat_map(|x| keys_of(Layout::Standard, x)).collect();
++    let (mut so, mut ao) = (None, None);
++    for &key in &keys {
++        so = Some(s.key(key).unwrap());
++        ao = Some(a.key(key).unwrap());
++    }
++    let (so, ao) = (so.unwrap(), ao.unwrap());
++    assert!(!so.candidates.is_empty(), "premise: the synchronous engine shows a row");
++    assert!(ao.candidates.is_empty() && ao.total == 0 && a.pred_pending(), "the async output has none, and the row is owed");
++    assert!(fields(&so) == fields(&ao));
++    let job = a.take_pred_job().expect("a job");
++    assert!(a.take_pred_job().is_none(), "taken once");
++    let done = a.apply_pred_job(job.run()).unwrap().expect("applied");
++    assert!(row_of(&done) == row_of(&so) && !a.pred_pending());
++}
++
++/// A pick the synchronous engine would refuse (outside the row) that found the row owed computes it, so the answer is the new output, not "nothing":
++/// the output the click came from is out of date. A second click outside the row, which nobody changed, is refused as ever.
++#[test]
++fn a_pick_outside_the_row_that_had_to_compute_it_answers_with_the_row() {
++    let mut a = engine(true);
++    a.set_left_context("我想喝一杯");
++    for key in pend_keys("ㄋ") {
++        a.key(key).unwrap();
++    }
++    assert!(a.pred_pending());
++    let o = a.pick(99).unwrap().expect("the catch-up made the row: the output the click came from is out of date");
++    assert!(!o.candidates.is_empty() && !a.pred_pending());
++    assert!(a.pick(99).unwrap().is_none(), "a click outside a row nobody changed: nothing");
++}
++
++// ---------- 2. an old job against everything that can happen to the row ----------
++
++type Act = fn(&mut Engine) -> Option<Output>;
++type Entry = (&'static str, fn(&mut Pair), Act);
++fn en(name: &'static str, state: fn(&mut Pair), act: Act) -> Entry {
++    (name, state, act)
++}
++
++/// An entry point called on both engines with the row owed and its job taken and run beforehand: whether the old result is stale after it, and that the
++/// next key that reads the row (`follow`) answers as the synchronous mode does.
++fn run_entry(name: &str, bumps: bool, state: fn(&mut Pair), act: Act, follow: KeyKind) {
++    let mut p = Pair::new(Timing::Raw);
++    state(&mut p);
++    assert!(p.a.pred_pending(), "{name}: premise: the row is owed");
++    let result = p.a.take_pred_job().expect("a job").run();
++    let (so, ao) = (act(&mut p.s), act(&mut p.a));
++    if let (Some(so), Some(ao)) = (&so, &ao) {
++        p.same(name, so, ao);
++    }
++    let applied = p.a.apply_pred_job(result).unwrap();
++    if bumps {
++        assert!(applied.is_none(), "{name}: the old result is stale");
++    } else {
++        let done = applied.unwrap_or_else(|| panic!("{name}: the old result is still good"));
++        if let Some(so) = &so {
++            assert!(row_of(&done) == row_of(so), "{name}: the applied row is the row of the synchronous engine");
++        }
++    }
++    p.key(name, k(follow));
++}
++
++/// The entry points of docs/spec/prediction.md §12.3 that renew the generation, in the three classes: the ones that clear the row, the ones that plan it
++/// again, the ones that compute an owed row first and keep it. Each is in a state where it really acts (a setting that would change nothing is no entry point).
++fn bumping() -> Vec<Entry> {
++    vec![
++        // clear
++        en("1o inserts a full-width mark", done_state, |e| Some(e.key(Key::ch('a', MOD_OPTION)).unwrap())),
++        en(
++            "Ctrl+, in key scheme 1",
++            |p| {
++                p.call("set_key_scheme(1)", |e| e.set_key_scheme(1).unwrap());
++                done_state(p);
++            },
++            |e| Some(e.key(Key::ch(',', MOD_CONTROL)).unwrap()),
++        ),
++        en("the ASCII state, then a character", done_state, |e| {
++            e.set_ascii(true).unwrap();
++            Some(e.key(Key::ch('a', 0)).unwrap())
++        }),
++        en("set_prediction(true)", done_state, |e| Some(e.set_prediction(true).unwrap())),
++        en("set_profile", done_state, |e| Some(e.set_profile(Profile::Formal).unwrap())),
++        en("set_demote", done_state, |e| Some(e.set_demote(true).unwrap())),
++        en("set_rerank", done_state, |e| Some(e.set_rerank(true).unwrap())),
++        en("set_fuzzy", done_state, |e| Some(e.set_fuzzy(0).unwrap())),
++        en("set_tone3", done_state, |e| Some(e.set_tone3(true).unwrap())),
++        en("set_candidate_length_cap", done_state, |e| Some(e.set_candidate_length_cap(true).unwrap())),
++        en("set_english_next", done_state, |e| {
++            e.set_english_next(None);
++            None
++        }),
++        en("Esc", done_state, |e| Some(e.key(k(KeyKind::Esc)).unwrap())),
++        // plan again
++        en("← moves the cursor", done_state, |e| Some(e.key(k(KeyKind::Left)).unwrap())),
++        en("Backspace deletes a syllable", done_state, |e| Some(e.key(k(KeyKind::Backspace)).unwrap())),
++        en("a new initial", done_state, |e| Some(e.key(Key::ch('s', 0)).unwrap())),
++        // compute the owed row first, keep it
++        en("set_left_context", done_state, |e| {
++            e.set_left_context("你好");
++            None
++        }),
++        en("learning_clear", done_state, |e| {
++            let _ = e.learning_clear(); // no store: an error, but the learner is emptied
++            None
++        }),
++        en("set_today", done_state, |e| {
++            e.set_today(Some(DAY + 1));
++            None
++        }),
++        en("set_scan_gate", done_state, |e| {
++            e.set_scan_gate(false);
++            None
++        }),
++        en("set_abbreviation(false)", done_state, |e| Some(e.set_abbreviation(false).unwrap())),
++        en("set_abbreviation(true)", done_state, |e| Some(e.set_abbreviation(true).unwrap())),
++        en("set_english(true) with nothing to flush", done_state, |e| Some(e.set_english(true).unwrap())),
++        en("set_english(false)", done_state, |e| Some(e.set_english(false).unwrap())),
++        en("set_digit_table", done_state, |e| {
++            e.set_digit_table(None);
++            None
++        }),
++        en("set_lm", done_state, |e| {
++            let s = shared();
++            e.set_lm(s.lm.clone(), s.capped.clone());
++            None
++        }),
++        en("load_lm (an engine without a data folder refuses it, after the catch-up)", done_state, |e| {
++            let _ = e.load_lm(Path::new("none.sjlm"));
++            None
++        }),
++        en("load_tinylm (a file that is not there is refused, after the catch-up)", done_state, |e| {
++            let _ = e.load_tinylm(Path::new("none.sjtl"));
++            None
++        }),
++    ]
++}
++
++/// ⌘C and Page Down pass through before the row is taken, 1o is eaten behind an unfinished syllable, and `set_candidate_vertical` changes only the look: none
++/// of them touches what the row reads, so the job in hand is still good.
++fn not_bumping() -> Vec<Entry> {
++    vec![
++        en("⌘C passes through", done_state, |e| Some(e.key(Key::ch('c', MOD_COMMAND)).unwrap())),
++        en("Page Down outside a vertical window passes through", done_state, |e| Some(e.key(k(KeyKind::PageDown)).unwrap())),
++        en("1o is eaten behind an unfinished syllable", pending_state, |e| Some(e.key(Key::ch('a', MOD_OPTION)).unwrap())),
++        en("set_candidate_vertical", done_state, |e| Some(e.set_candidate_vertical(true).unwrap())),
++    ]
++}
++
++#[test]
++fn an_old_result_is_stale_after_every_entry_point_that_renews_the_generation() {
++    for (name, state, act) in bumping() {
++        for follow in [KeyKind::Tab, KeyKind::Down] {
++            run_entry(name, true, state, act, follow);
++        }
++    }
++}
++
++#[test]
++fn an_old_result_survives_the_entry_points_that_read_nothing_the_row_reads() {
++    for (name, state, act) in not_bumping() {
++        for follow in [KeyKind::Tab, KeyKind::Down] {
++            run_entry(name, false, state, act, follow);
++        }
++    }
++}
++
++/// `set_english` with a digit token behind the cursor and the row owed, then Tab: `digit_pred_v` reads `english`, so the row computed after the setting is
++/// another row than the one the synchronous engine kept; the catch-up before the setting is what keeps the two the same.
++#[test]
++fn english_switched_behind_a_digit_token_then_tab() {
++    let table = core::digits::DigitTable::parse(&std::fs::read_to_string(root().join("data/lexicon/digits.tsv")).unwrap()).unwrap();
++    let table = std::sync::Arc::new(table);
++    for timing in [Timing::Raw, Timing::Drop] {
++        let mut p = Pair::new(timing);
++        for e in [&mut p.s, &mut p.a] {
++            e.set_digit_table(Some(table.clone()));
++            e.set_english(true).unwrap();
++        }
++        p.left("我今年");
++        // With English mixing on, the keys 2 0 2 6 open a digit run and Space ends it as tokens (docs/spec/english-mixed.md §7.4).
++        p.keys("digits", "2026".chars().map(|c| Key::ch(c, 0)).collect());
++        p.key("Space", k(KeyKind::Space));
++        p.call("set_english(false)", |e| Some(e.set_english(false).unwrap()));
++        p.call("set_english(true)", |e| Some(e.set_english(true).unwrap()));
++        p.key("Tab", k(KeyKind::Tab));
++        p.key("Down", k(KeyKind::Down));
++        p.key("Esc", k(KeyKind::Esc));
++    }
++}
++
++/// Two jobs applied the wrong way round: only the later plan's takes effect.
++#[test]
++fn only_the_latest_job_takes_effect() {
++    for newest_first in [true, false] {
++        let mut p = Pair::new(Timing::Raw);
++        p.left("我想");
++        p.syls(&["ㄋㄧˇ"]);
++        let old = p.a.take_pred_job().expect("a job for ㄋㄧˇ").run();
++        p.syls(&["ㄏㄠˇ"]);
++        let new = p.a.take_pred_job().expect("a job for ㄋㄧˇ ㄏㄠˇ").run();
++        let (first, second) = if newest_first { (new, old) } else { (old, new) };
++        let a = p.a.apply_pred_job(first).unwrap();
++        let b = p.a.apply_pred_job(second).unwrap();
++        // Whichever order, the older job is stale and the newest plan's result is the row the synchronous engine shows.
++        let (applied, stale) = if newest_first { (a, b) } else { (b, a) };
++        assert!(stale.is_none(), "the older job is stale in either order");
++        let so = p.s.set_prediction(true).unwrap();
++        assert!(row_of(&applied.expect("the newest job applies")) == row_of(&so));
++    }
++}
++
++// ---------- 3. the semantic correction and the row ----------
++
++/// One row typed on a synchronous and on an async engine with the toy model, the rerank result applied to both: the answers agree whichever of the two
++/// jobs (the rerank's, the row's) is applied first, and when the row's is never applied, the key that reads the row next (Tab) agrees too.
++/// `old_row_empty`: the row of the n-gram path is empty, so the apply of the rerank leaves the row empty and plans nothing (the synchronous engine recomputes only
++/// a row that is showing). `new_row_shows`: a recompute on the new path (`set_prediction(true)` right after the apply, on both engines) shows a row, so a row
++/// that was planned from the new path (what an engine that treated its owed, empty row as "no row" might do) would differ from the synchronous engine's empty one.
++fn rerank_case(make: &dyn Fn(bool) -> Engine, syls: &[String], pending: &str, old_row_empty: bool, new_row_shows: bool) {
++    let mut s = make(false);
++    let mut typed = type_syls(&mut s, syls);
++    for key in pend_keys(pending) {
++        typed = s.key(key).unwrap();
++    }
++    if old_row_empty {
++        assert!(typed.candidates.is_empty(), "premise: the row of the n-gram path is empty");
++    }
++    let rjob = s.take_rerank_job().expect("a rerank job");
++    let so = s.apply_rerank(rjob.run()).unwrap().expect("the rerank changes the display");
++    if old_row_empty {
++        // docs/spec/prediction.md §12.5: `apply_rerank` recomputes only a row that is showing, so the synchronous engine's output has no row here whatever the new path would show.
++        assert!(so.candidates.is_empty(), "the synchronous engine does not recompute an empty row");
++    }
++    let sp = s.set_prediction(true).unwrap();
++    assert!(!new_row_shows || !sp.candidates.is_empty(), "premise: a recompute on the new path shows a row");
++    let tab_s = s.key(k(KeyKind::Tab)).unwrap();
++    for order in ["the row first", "the rerank first", "the row never"] {
++        let mut a = make(true);
++        type_syls(&mut a, syls);
++        pend_keys(pending).into_iter().for_each(|key| drop(a.key(key).unwrap()));
++        if old_row_empty {
++            assert!(a.pred_pending(), "{order}: premise: a job was planned and its row is owed");
++        }
++        let pred = a.take_pred_job();
++        let rjob = a.take_rerank_job().expect("a rerank job");
++        let ao = if order == "the row first" {
++            if let Some(pj) = pred {
++                assert!(a.apply_pred_job(pj.run()).unwrap().is_some(), "{order}: the row is applied while it is owed");
++            }
++            a.apply_rerank(rjob.run()).unwrap().expect("the rerank changes the display")
++        } else {
++            let o = a.apply_rerank(rjob.run()).unwrap().expect("the rerank changes the display");
++            if let (Some(pj), "the rerank first") = (pred, order) {
++                assert!(a.apply_pred_job(pj.run()).unwrap().is_none(), "{order}: the row job of the n-gram path is stale after the apply");
++            }
++            o
++        };
++        assert!(fields(&ao) == fields(&so), "{order}: the display after the rerank");
++        if old_row_empty {
++            assert!(!a.pred_pending() && a.take_pred_job().is_none(), "{order}: the row of the old path was empty: nothing is planned");
++        }
++        if order == "the row never" {
++            drop(a.take_pred_job());
++        } else {
++            let ao = settle_now(&mut a, ao);
++            assert!(row_of(&ao) == row_of(&so), "{order}: the row after the rerank is the synchronous engine's");
++        }
++        let ap = a.set_prediction(true).unwrap();
++        assert!(fields(&ap) == fields(&sp) && row_of(&ap) == row_of(&sp), "{order}: a recompute on the new path");
++        let t = a.key(k(KeyKind::Tab)).unwrap();
++        assert!(fields(&t) == fields(&tab_s) && row_of(&t) == row_of(&tab_s), "{order}: the next key that reads the row");
++    }
++}
++
++/// dev302 row 12 (as core/tests/engine_rerank.rs counts it): the toy model changes its display.
++#[test]
++fn the_rerank_and_the_row_agree_in_every_order() {
++    let model = rerank_model();
++    let syls = dev302().swap_remove(11).1;
++    rerank_case(&|a| rerank_engine(&model, a), &syls, "", false, false);
++}
++
++/// The case docs/contracts/pred-latency-2.md §1.5 names: the n-gram path's row is empty and the rerank changes the path. The synchronous engine recomputes
++/// after the apply only a row that is showing, so the row stays empty; an async engine that planned a new row because its owed row was not showing would
++/// show one, and one that left the owed row alone would keep a job of the old path. dev302 has no syllable boundary where the row is empty and the toy rerank
++/// changes the path (searched when this test was written: every row after a syllable has items), so the case is built: rows 12 and 27 (the toy model changes
++/// both) typed whole, then the unfinished symbols ㄅ ㄩ, which no reading starts with. The queries are planned (the row is owed) and find nothing, and the
++/// keys do not re-decode, so the rerank job of the last syllable still applies. The path after the change gives an empty row too, so the test shows that
++/// nothing is planned and the answers agree; it cannot show a row appearing.
++#[test]
++fn a_rerank_that_changes_a_path_whose_row_was_empty_leaves_the_row_empty_in_every_order() {
++    let model = rerank_model();
++    for n in [12, 27] {
++        let syls = dev302().swap_remove(n - 1).1;
++        rerank_case(&|a| rerank_engine(&model, a), &syls, "ㄅㄩ", true, false);
++    }
++}
++
++/// The tiny world of eval/golden/kn-tiny (its n-gram model, no side file; the toy small model records its hash) with a lexicon written here, so the row can be
++/// made empty on the n-gram path and non-empty on the path the rerank takes. Two syllables ㄑㄧˇ ㄔㄨㄤˊ:
++///   path A  起床 (one word, ㄑㄧˇ-ㄔㄨㄤˊ), the n-gram's first;   path B  `c`床 (two words), `c` a character the toy model's vocabulary knows.
++/// Row of A: the start of 起床 asks for words that begin with ㄑㄧˇ ㄔㄨㄤˊ and finds only 起床, which is what the display shows (the shown filter drops it); the
++/// position inside the word asks for ㄔㄨㄤˊ and finds only 床, which is what the display shows there: empty. Row of B: the display is `c`床, so 起床 is
++/// no longer "what is shown" and the first start gives it as a prediction: non-empty. `c` is searched among the toy vocabulary until the toy rerank prefers B.
++fn tiny_lm() -> Arc<Lm> {
++    static L: OnceLock<Arc<Lm>> = OnceLock::new();
++    L.get_or_init(|| {
++        let dir = root().join("eval/golden/kn-tiny");
++        Arc::new(Lm::parse_with_classes(&std::fs::read(dir.join("bigram.sjlm")).unwrap(), &std::fs::read(dir.join("classes.sjc")).unwrap()).unwrap())
++    })
++    .clone()
++}
++fn tiny_engine(lexicon: &str, model: &Path, async_on: bool) -> Engine {
++    let lex = Arc::new(Lexicon::parse_with(lexicon, None).unwrap());
++    let lm = tiny_lm();
++    let capped = Arc::new(CappedLexicon::new(lex.clone(), "", &lm, None).unwrap());
++    let mut e = Engine::with_lexicon(lex, Layout::Standard);
++    e.set_lm(lm, capped);
++    e.set_today(Some(DAY));
++    e.load_tinylm(model).unwrap();
++    e.set_rerank(true).unwrap();
++    e.set_pred_async(async_on);
++    e
++}
++fn tiny_lexicon(c: char) -> String {
++    format!("ㄑㄧˇ-ㄔㄨㄤˊ 起床 -4.9\nㄑㄧˇ {c} -3.0\nㄔㄨㄤˊ 床 -3.0\n")
++}
++/// The characters of the toy small model's vocabulary (tools/gen_tinylm_tiny.py): the u32 code points after the 100-byte header.
++fn toy_vocab(model: &Path) -> Vec<char> {
++    let b = std::fs::read(model).unwrap();
++    let v = u32::from_le_bytes(b[32..36].try_into().unwrap()) as usize - 3;
++    (0..v).filter_map(|i| char::from_u32(u32::from_le_bytes(b[100 + 4 * i..104 + 4 * i].try_into().unwrap()))).collect()
++}
++
++/// docs/contracts/pred-latency-2.md §3 item 4: the n-gram path's row is empty and the rerank's new path has a row. The synchronous engine leaves the row empty after the
++/// apply (it recomputes only a showing row) and shows the new path's row at the next recompute; the async engine, whichever job is applied first and with the row's
++/// job never applied, gives the same outputs and the same row, and plans nothing after the apply.
++#[test]
++fn a_rerank_from_a_path_with_no_row_to_a_path_with_a_row_agrees_in_every_order() {
++    let model = sjtl_for(100.0, f64::INFINITY, None); // the hash recorded in the toy file is kn-tiny's
++    let syls: Vec<String> = ["ㄑㄧˇ", "ㄔㄨㄤˊ"].iter().map(|x| x.to_string()).collect();
++    let mut found = None;
++    for c in toy_vocab(&model).into_iter().filter(|c| !"起床".contains(*c)) {
++        let lexicon = tiny_lexicon(c);
++        let mut e = tiny_engine(&lexicon, &model, false);
++        let typed = type_syls(&mut e, &syls);
++        let Some(job) = e.take_rerank_job() else { continue };
++        if typed.preedit == "起床" && typed.candidates.is_empty() && job.run().picks().iter().any(|&p| p != 0) {
++            found = Some(lexicon);
++            break;
++        }
++    }
++    let lexicon = found.expect("premise: some character c makes the toy rerank take c床 over 起床 (a row-less first path)");
++    rerank_case(&|a| tiny_engine(&lexicon, &model, a), &syls, "", true, true);
++}

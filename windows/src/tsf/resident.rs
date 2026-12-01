@@ -1,4 +1,4 @@
-//! Process-local warm core. No TSF/COM objects or HWNDs cross threads.
+//! Process-local warm core. No TSF/COM objects cross threads.
 use super::service::{option_operations, Data};
 use crate::{broker::Op, engine::{BuildSource, Engine}, input::Pinyin, profile::Document};
 use std::{
@@ -41,7 +41,10 @@ impl Config {
         }
     }
     fn load(&self, source: Option<BuildSource>) -> Option<(Engine, Pinyin)> {
-        let engine = Engine::open_reusing(&self.data, &self.engine, source)?;
+        let mut engine = Engine::open_reusing(&self.data, &self.engine, source)?;
+        if std::env::var("SHANJIE_TEST_PROFILE").as_deref() == Ok("1")
+            && std::env::var("SHANJIE_TEST_PRED_ASYNC").as_deref() == Ok("1")
+        { engine.perform(Op::PredictionAsync(true))?; }
         let pinyin = if self.keyboard >= 3 {
             Pinyin::load(&self.data, self.keyboard == 4).ok()?
         } else {
@@ -99,6 +102,7 @@ pub(super) fn prepare(config: Config) -> Result<Pending> {
         if spare.config == config {
             return Ok(spare);
         }
+        retire(spare);
     }
     spawn(config, |input| input.load(None))
 }
@@ -134,7 +138,8 @@ impl Pending {
         result
     }
     pub fn park(self) {
-        *SPARE.lock().unwrap() = Some(self);
+        let previous = SPARE.lock().unwrap().replace(self);
+        if let Some(previous) = previous { retire(previous); }
     }
 }
 pub(super) fn park(config: Config, mut engine: Engine, mut pinyin: Pinyin) {
@@ -148,12 +153,28 @@ pub(super) fn park(config: Config, mut engine: Engine, mut pinyin: Pinyin) {
     .park();
 }
 pub(super) fn invalidate() {
-    *SPARE.lock().unwrap() = None;
+    let previous = SPARE.lock().unwrap().take();
+    if let Some(previous) = previous { retire(previous); }
 }
 
-pub(super) fn retire(engine: Engine) {
-    // Ownership has left the TSF service. Free memory and close the pipe off its thread.
-    let _ = std::thread::Builder::new().name("Shanjie core retire".into()).spawn(move || drop(engine));
+pub(super) fn retire(resource: impl Send + 'static) {
+    // Pending loads can already contain a completed engine in their receiver.
+    let _ = std::thread::Builder::new().name("Shanjie core retire".into()).spawn(move || drop(resource));
+}
+
+#[cfg(test)]
+mod retirement_tests {
+    #[test]
+    fn disposal_runs_after_ownership_moves_off_the_caller_thread() {
+        struct Released(std::sync::mpsc::Sender<std::thread::ThreadId>);
+        impl Drop for Released {
+            fn drop(&mut self) { self.0.send(std::thread::current().id()).unwrap(); }
+        }
+        let caller = std::thread::current().id();
+        let (send, receive) = std::sync::mpsc::channel();
+        super::retire(Released(send));
+        assert_ne!(receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), caller);
+    }
 }
 
 /// At most one worker; a newer profile invalidates the result even before its own job starts.
@@ -176,7 +197,7 @@ impl Rebuild {
 
     pub fn reset(&mut self) {
         self.request(None);
-        self.building = None;
+        if let Some(building) = self.building.take() { retire(building); }
     }
 }
 

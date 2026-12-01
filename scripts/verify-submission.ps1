@@ -31,7 +31,7 @@ if($PayloadRoot){
 $taskProfileRoot=Join-Path $ResultRoot 'profile'
 New-Item -ItemType Directory -Path "$taskProfileRoot/Shanjie" -Force | Out-Null
 $content=(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^mixed_input=.*','mixed_input=1' -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^learning=.*','learning=0' -replace '(?m)^prediction=.*','prediction=1' -replace '(?m)^caps_lock_english=.*','caps_lock_english=0' -replace '(?m)^shift_side=.*','shift_side=2' -replace '(?m)^escape=.*','escape=clear'
-$saved=@{};foreach($name in 'LOCALAPPDATA','SHANJIE_HEADLESS','SHANJIE_TEST_PROFILE','SHANJIE_CORE_LOCAL'){$saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
+$saved=@{};foreach($name in 'LOCALAPPDATA','SHANJIE_HEADLESS','SHANJIE_TEST_PROFILE','SHANJIE_CORE_LOCAL','SHANJIE_TEST_PRED_ASYNC'){$saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $results=@()
 try {
  $env:LOCALAPPDATA=$taskProfileRoot;$env:SHANJIE_HEADLESS='1';$env:SHANJIE_TEST_PROFILE='1';$env:SHANJIE_CORE_LOCAL='1'
@@ -73,6 +73,12 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     }
     if($case[0] -like 'busy*'){$testContent=$testContent -replace '(?m)^learning=.*','learning=1'}
     $interaction=if($case.Count -gt 4){$case[4]}else{'windows'}
+    $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction"
+    if($case[0] -like 'abbreviation-*'){
+     $testContent=$testContent -replace '(?m)^abbreviation=.*','abbreviation=1' -replace '(?m)^prediction=.*','prediction=0' -replace '(?m)^ranking=.*',"ranking=$($case[5])"
+    }
+    $env:SHANJIE_TEST_PRED_ASYNC=if($case[0] -like 'prediction-*'){'1'}else{$saved['SHANJIE_TEST_PRED_ASYNC']}
+    if($case[0] -like 'prediction-*'){$testContent=$testContent -replace '(?m)^ranking=.*',"ranking=$($case[5])" -replace '(?m)^learning=.*','learning=1'}
     if($case[0] -eq 'async-keys'){
      $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction" -replace '(?m)^right_action=.*','right_action=none' -replace '(?m)^prediction=.*','prediction=0'
     }
@@ -80,7 +86,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
      $testContent=$testContent -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^prediction=.*','prediction=0'
      if($keyboard -eq 2){$testContent=$testContent -replace '(?m)^anchor=.*','anchor=left'}
     }
-    $pipe=$case[0] -eq 'rebuild-pipe'
+    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','prediction-pipe'
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
     $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
     $taskProfileRoot=Join-Path $out "$name/profile"
@@ -103,6 +109,8 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     $start.ArgumentList.Add($case[0])
     foreach($entry in $group){$start.ArgumentList.Add($entry[1]);$start.ArgumentList.Add($entry[2])}
     $identity=@{architecture=$arch;keyboard=$keyboard;mode=$case[0];mix=if($case.Count -gt 3){$case[3]}else{1};interaction=$interaction}
+    if($case[0] -like 'abbreviation-*' -or $case[0] -like 'prediction-*'){$identity.ranking=$case[5]}
+    if($case[0] -like 'prediction-*'){$identity.learning=$true}
     if($digitBatch){
      $caseStage=Start-TestStage -Name "Submission digit batch $arch/$name" -Category 'submission.batch' -Details ($identity+@{cases=$group.Count})
     }else{

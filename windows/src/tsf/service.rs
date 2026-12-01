@@ -135,6 +135,9 @@ impl State {
     pub(super) fn core_config(&self) -> resident::Config {
         resident::Config::new(&self.data, &self.prefs, self.profile_layout)
     }
+    fn retire_core(&mut self) {
+        resident::retire((std::mem::take(&mut self.engine), self.preload.take()));
+    }
     fn park_engine(&mut self) {
         if self.engine.is_open() {
             resident::park(
@@ -178,6 +181,8 @@ pub struct Data {
     pub(super) ctrl_gesture: RefCell<super::add_word::Gesture>,
     pub(super) rerank_ticket: Cell<u64>,
     pub(super) rerank_wait: Cell<Option<(u64, std::time::Instant)>>,
+    pub(super) prediction_ticket: Cell<u64>,
+    pub(super) prediction_wait: Cell<Option<super::prediction::Waiting>>,
     watcher_context: RefCell<Option<Box<std::rc::Weak<Data>>>>,
     owner: Cell<*mut c_void>,
     _count: Count,
@@ -225,6 +230,8 @@ pub fn new() -> ITfTextInputProcessorEx {
         ctrl_gesture: RefCell::new(Default::default()),
         rerank_ticket: Cell::new(0),
         rerank_wait: Cell::new(None),
+        prediction_ticket: Cell::new(0),
+        prediction_wait: Cell::new(None),
         watcher_context: RefCell::new(None),
         owner: Cell::new(std::ptr::null_mut()),
         _count: Count::new(),
@@ -367,6 +374,7 @@ impl Data {
         self.diagnostic("cancel.enter",None,None,None);
         self.clear_handoff();
         self.watch_rerank(false);
+        self.watch_prediction(false, false);
         let updating=self.profile_update.borrow_mut().take().is_some();
         self.close_word();
         self.generation.set(self.generation.get().wrapping_add(1));
@@ -407,8 +415,7 @@ impl Data {
                     .unwrap_or_else(|| s.snapshot.preedit.clone())
             };
             if updating || s.engine.recovery_pending() {
-                s.engine = Engine::default();
-                s.preload = None;
+                s.retire_core();
             }
             let final_text = if s.full_width { crate::input::full_width(&final_text) } else { final_text };
             (s.context.clone(), s.composition.take(), final_text)
@@ -509,6 +516,7 @@ impl Data {
         cookie: u32,
         index: u32,
     ) -> Result<()> {
+        if self.state.borrow().snapshot.prediction_pending { return Ok(()); }
         let out = {
             let mut s = self.state.borrow_mut();
             if s.associated.active() {
@@ -533,6 +541,7 @@ impl Data {
         self.diagnostic("apply.enter",Some(context),None,None);
         let learning_changed = self.state.borrow().snapshot.learning_unavailable != out.learning_unavailable;
         self.watch_rerank(out.rerank && !out.preedit.is_empty());
+        self.watch_prediction(out.prediction_pending && !out.preedit.is_empty(), selected);
         #[cfg(feature = "rerank-timing")]
         if out.rerank && !out.preedit.is_empty() {
             let job_id = self.state.try_borrow().ok().and_then(|s| s.engine.current_rerank_job_id()).unwrap_or(0);
@@ -666,58 +675,66 @@ impl Data {
             self.diagnostic_range("selection.request",&caret,cookie,0);
             self.diagnostic("selection.result",Some(context),None,Some(result.as_ref().err().map_or(0,|e|e.code().0)));
             result?;
-            let candidates = {
-                let mut s = self.state.borrow_mut();
-                s.context = Some(context.clone());
-                s.snapshot = out.clone();
-                if !s.prefs.zhuyin_only() && s.prefs.flag("input", "associations", false)
-                    && selected
-                    && out.candidates.is_empty()
-                    && out.cursor != 0
-                    && !out.preedit.is_empty()
-                {
-                    let before: Vec<_> = out
-                        .preedit
-                        .encode_utf16()
-                        .take(out.cursor as usize)
-                        .collect();
-                    let text = String::from_utf16(&before).unwrap();
-                    let mut chars: Vec<_> = text.chars().rev().take(2).collect();
-                    chars.reverse();
-                    let prefix = CString::new(chars.iter().collect::<String>()).unwrap();
-                    let mut suggestions = output(s.engine.perform(crate::broker::Op::Associate(
-                        prefix.to_str().unwrap().into(),
-                    )))?;
-                    if suggestions.candidates.is_empty() && chars.len() == 2 {
-                        let last = CString::new(chars[1].to_string()).unwrap();
-                        suggestions =
-                            output(s.engine.perform(crate::broker::Op::Associate(
-                                last.to_str().unwrap().into(),
-                            )))?;
-                    }
-                    s.associated.open(suggestions.candidates, out);
-                    s.snapshot = s.associated.view();
-                    s.association_caret = Some(caret.Clone()?);
-                }
-                s.candidates.as_ref().map(|c| c.data.clone())
-            };
-            if let Some(candidates) = candidates {
-                if let Err(error) = candidates.update(
-                    context,
-                    cookie,
-                    &caret,
-                    self.state.borrow().snapshot.clone(),
-                ) {
-                    super::trace(format_args!("candidate UI: {error}"));
-                    candidates.close();
-                }
-            }
-            if learning_changed {
-                let button = self.state.borrow().button.clone();
-                if let Some(button) = button { mode::refresh(&button); }
-            }
+            self.present_candidates(context, cookie, &caret, out, selected, learning_changed)?;
             Ok(())
         }
+    }
+    pub(super) unsafe fn present_candidates(
+        &self, context: &ITfContext, cookie: u32, caret: &ITfRange,
+        out: Snapshot, selected: bool, learning_changed: bool,
+    ) -> Result<()> {
+        let candidates = {
+            let mut s = self.state.borrow_mut();
+            s.context = Some(context.clone());
+            s.snapshot = out.clone();
+            if !s.prefs.zhuyin_only() && s.prefs.flag("input", "associations", false)
+                && selected
+                && out.candidates.is_empty()
+                && !out.prediction_pending
+                && out.cursor != 0
+                && !out.preedit.is_empty()
+            {
+                let before: Vec<_> = out
+                    .preedit
+                    .encode_utf16()
+                    .take(out.cursor as usize)
+                    .collect();
+                let text = String::from_utf16(&before).unwrap();
+                let mut chars: Vec<_> = text.chars().rev().take(2).collect();
+                chars.reverse();
+                let prefix = CString::new(chars.iter().collect::<String>()).unwrap();
+                let mut suggestions = output(s.engine.perform(crate::broker::Op::Associate(
+                    prefix.to_str().unwrap().into(),
+                )))?;
+                if suggestions.candidates.is_empty() && chars.len() == 2 {
+                    let last = CString::new(chars[1].to_string()).unwrap();
+                    suggestions =
+                        output(s.engine.perform(crate::broker::Op::Associate(
+                            last.to_str().unwrap().into(),
+                        )))?;
+                }
+                s.associated.open(suggestions.candidates, out);
+                s.snapshot = s.associated.view();
+                s.association_caret = Some(caret.Clone()?);
+            }
+            s.candidates.as_ref().map(|c| c.data.clone())
+        };
+        if let Some(candidates) = candidates {
+            if let Err(error) = candidates.update(
+                context,
+                cookie,
+                caret,
+                self.state.borrow().snapshot.clone(),
+            ) {
+                super::trace(format_args!("candidate UI: {error}"));
+                candidates.close();
+            }
+        }
+        if learning_changed {
+            let button = self.state.borrow().button.clone();
+            if let Some(button) = button { mode::refresh(&button); }
+        }
+        Ok(())
     }
     pub(super) fn toggle(self: &Rc<Self>, input: Option<ITfContext>, source: ModeSwitch) -> Result<()> {
         let chinese = !self.chinese();
@@ -943,8 +960,7 @@ impl Data {
                 s.association_caret = None;
                 if let Some(candidates) = &s.candidates { candidates.data.close(); }
             } else if rebuild {
-                s.engine = Engine::default();
-                s.preload = None;
+                s.retire_core();
                 s.pinyin = Pinyin::default();
             }
             if width_changed {
@@ -975,12 +991,13 @@ impl Data {
             }
         }
         if let Some(engine) = retired { resident::retire(engine); }
+        if adopted { configure_prediction_notification(&mut self.state.borrow_mut())?; }
         if let Some(popup)=self.word_popup.borrow().as_ref(){let _=popup.set_appearance(current.number("appearance","theme",0),crate::appearance::Appearance::from_document(&current));}
         self.prepare_engine()?;
         if self.state.borrow().engine.is_open() && !adopted {
             let mut operations=std::collections::VecDeque::from(option_operations(&current));
             if demote_changed {operations.push_back(crate::broker::Op::Demote(current.flag("engine","demote",true)));}
-            if prediction_changed {operations.push_back(crate::broker::Op::Prediction(current.flag("engine","prediction",false)));}
+            if prediction_changed {operations.push_back(crate::broker::Op::Prediction(current.flag("engine","prediction",false) || current.abbreviation()));}
             let context=self.state.borrow().context.clone();
             if prediction_changed || demote_changed {
                 let mut s=self.state.borrow_mut();s.associated.clear();s.association_caret=None;
@@ -1006,8 +1023,7 @@ impl Data {
         self.cancel()?;
         {
             let mut s = self.state.borrow_mut();
-            s.engine = Engine::default();
-            s.preload = None;
+            s.retire_core();
             s.pinyin = Pinyin::default();
         }
         resident::invalidate();
@@ -1018,7 +1034,8 @@ impl Data {
         if !s.engine.is_open() {
             let config = s.core_config();
             if !s.preload.as_ref().is_some_and(|p| p.matches(&config)) {
-                s.preload = Some(resident::prepare(config)?);
+                let next = resident::prepare(config)?;
+                if let Some(previous) = s.preload.replace(next) { resident::retire(previous); }
             }
         }
         Ok(())
@@ -1035,6 +1052,7 @@ impl Data {
             configure_options(&mut s)?;
             let demote = s.prefs.flag("engine", "demote", true);
             output(s.engine.perform(crate::broker::Op::Demote(demote)))?;
+            configure_prediction_notification(&mut s)?;
         }
         Ok(())
     }
@@ -1077,6 +1095,17 @@ pub(super) unsafe fn physical(owner: HWND, caret: &mut RECT) -> Result<()> {
     }
     Ok(())
 }
+fn configure_prediction_notification(s: &mut State) -> Result<()> {
+    if std::env::var("SHANJIE_TEST_PROFILE").as_deref() == Ok("1")
+        && std::env::var("SHANJIE_TEST_PRED_ASYNC").as_deref() == Ok("1")
+    {
+        if let Some(target) = s.watcher.as_ref().map(|w| w.word_target().0 as usize as u64) {
+            let accepted = s.engine.perform(crate::broker::Op::PredictionNotify(target)).ok_or(E_FAIL)?.handled;
+            s.watcher.as_ref().unwrap().prediction_notification(accepted);
+        }
+    }
+    Ok(())
+}
 fn configure_options(s: &mut State) -> Result<()> {
     if !s.engine.is_open() {
         return Ok(());
@@ -1087,7 +1116,7 @@ fn configure_options(s: &mut State) -> Result<()> {
 pub(super) fn option_operations(p:&Document) -> [crate::broker::Op;6] {
     let keyboard=p.number("input","keyboard",0);
     let zhuyin=keyboard<3;
-    let upstream=zhuyin && keyboard!=2 && p.flag("input","upstream_english",false);
+    let upstream=zhuyin && keyboard!=2 && !p.abbreviation() && p.flag("input","upstream_english",false);
     // Keep upstream's key order and reversal guard; Windows defaults overwrite to off.
     let english=upstream as u32 | (p.flag("input","english_overwrite",false) as u32)<<1
         | (p.flag("input","english_key_order",true) as u32)<<2 | (p.flag("input","english_reversal_guard",true) as u32)<<3;
@@ -1116,6 +1145,7 @@ unsafe extern "C" fn changed(context: *mut c_void, kind: u32) {
             9 => data.word_closed(),
             10 => data.poll_rerank(),
             11 => { let _ = data.poll_rebuild(); }
+            12 => data.poll_prediction(),
             _ => {
                 let _ = data.refresh();
             }

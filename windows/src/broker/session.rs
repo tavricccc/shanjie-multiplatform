@@ -20,6 +20,8 @@ fn fault(sequence: u64, op: &Op) -> Option<String> {
     let selector = std::env::var("SHANJIE_TEST_FAULT_OP");
     let matches = if selector.as_deref() == Ok("prediction") {
         matches!(op, Op::Prediction(_))
+    } else if selector.as_deref() == Ok("prediction-apply") {
+        matches!(op, Op::PredictionApply)
     } else if selector.as_deref() == Ok("rerank") {
         matches!(op, Op::Rerank)
     } else {
@@ -37,7 +39,7 @@ fn response(state: &State, snapshot: Option<Snapshot>, ok: bool) -> Reply {
     result
 }
 impl State {
-    fn apply(&mut self, sequence: u64, op: Op) -> Reply {
+    fn apply(&mut self, sequence: u64, op: Op, client_pid: u32) -> Reply {
         self.touched = Instant::now();
         if sequence == self.sequence && sequence != 0 {
             return self.cached.clone();
@@ -47,7 +49,10 @@ impl State {
             r.failure = Some(Failure::Ambiguous);
             return r;
         }
-        let snapshot = self.engine.perform(op);
+        let snapshot = match op {
+            Op::PredictionNotify(window) => self.engine.set_prediction_notification(window, client_pid),
+            other => self.engine.perform(other),
+        };
         if snapshot.is_none() {
             let mut r = response(self, None, false);
             r.failure = self.engine.failure();
@@ -92,6 +97,8 @@ fn open_or_attach<T>(
     Some(built)
 }
 pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
+    let mut client_pid = 0;
+    if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut client_pid) } == 0 { return; }
     let mut attached: Option<(String, Arc<Mutex<State>>)> = None;
     while let Ok(request) = read::<Request>(&mut pipe) {
         let injection = if let Request::Apply { sequence, op } = &request {
@@ -195,7 +202,7 @@ pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
                         } else {
                             None
                         };
-                        let res = state.apply(sequence, op);
+                        let res = state.apply(sequence, op, client_pid);
                         if let Some((seq, is_enter)) = core_seq {
                             let pending = res.snapshot.as_ref().is_some_and(|s| s.rerank);
                             crate::rerank_timing::record(
@@ -213,7 +220,7 @@ pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
                     }
                     #[cfg(not(feature = "rerank-timing"))]
                     {
-                        state.apply(sequence, op)
+                    state.apply(sequence, op, client_pid)
                     }
                 } else {
                     reply(None, None, false)
@@ -236,6 +243,12 @@ pub fn run(mut pipe: File, data: PathBuf, sessions: Sessions) {
                 r.rerank_ready = attached
                     .as_ref()
                     .is_some_and(|(_, state)| state.try_lock().is_ok_and(|mut s| s.engine.rerank_ready()));
+                r
+            }
+            Request::PredictionReady => {
+                let mut r = reply(None, None, attached.is_some());
+                r.prediction_ready = attached.as_ref().is_some_and(|(_, state)|
+                    state.try_lock().is_ok_and(|mut s| s.engine.prediction_ready()));
                 r
             }
             Request::Profile => {

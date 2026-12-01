@@ -43,16 +43,105 @@ fn pruned_overlay_readings_are_absent_from_the_runtime_lexicon() {
 }
 
 #[test]
-#[ignore = "Reads the built lexicon in dist/data"]
+#[ignore = "Reads the built lexicon and model in dist/data"]
 fn expanded_names_are_available_at_their_readings() {
     let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();
     for (reading, word) in [
         (&["ㄈㄨˊ", "ㄓㄡ", "ㄓㄢˋ"][..], "浮洲站"),
         (&["ㄕㄢˋ", "ㄐㄧㄝˇ", "ㄕㄨ", "ㄖㄨˋ", "ㄈㄚˇ"][..], "善解輸入法"),
         (&["ㄒㄧㄠˇ", "ㄎㄨㄞˋ", "ㄒㄧ"][..], "小檜溪"),
+        (&["ㄧˋ", "ㄉㄚˋ"][..], "藝大"),
     ] {
         let reading: Vec<_> = reading.iter().map(|syllable| (*syllable).to_owned()).collect();
         assert!(lexicon.entries(&reading).iter().any(|(entry, _)| *entry == word), "{word}");
+    }
+    for layout in [Layout::Standard, Layout::Eten] {
+        for profile in [Profile::Chat, Profile::Formal] {
+            let mut engine = Engine::new_with_personal(&test_data_root(), layout, None, 0).unwrap();
+            engine.load_lm(&test_data_root().join("models/builtin/bigram.winmap")).unwrap();
+            engine.set_profile(profile).unwrap();
+            engine.set_prediction(false).unwrap();
+            let mut decoded = String::new();
+            for symbol in "ㄧˋㄉㄚˋ".chars() {
+                let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                decoded = engine.key(Key::ch(key, 0)).unwrap().preedit;
+            }
+            let row = engine.key(Key::new(KeyKind::Down)).unwrap();
+            assert!(row.candidates.iter().any(|word| word == "藝大"), "school abbreviation must be selectable: eten={} formal={} text={} cursor={} candidates={:?}", layout == Layout::Eten, profile == Profile::Formal, row.preedit, row.cursor_utf16, row.candidates);
+            let choice = row.candidates.iter().position(|word| word == "藝大").unwrap();
+            assert_eq!(engine.pick(choice).unwrap().unwrap().preedit, "藝大");
+            println!("school-list eten={} formal={} decoded={} candidate_first={} picked=藝大", layout == Layout::Eten, profile == Profile::Formal, decoded, row.candidates[0]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data; the mixed-input CTest delegate runs it"]
+fn raw_decimal_fuzzy_and_standalone_tone_combinations_keep_literal_input() {
+    let data = test_data_root();
+    for layout in [Layout::Standard, Layout::Eten] {
+        for fuzzy in [0, 32] {
+            for standalone in [false, true] {
+                let mut e = Engine::new_with_personal(&data, layout, None, 0).unwrap();
+                e.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+                e.set_prediction(false).unwrap();
+                e.set_windows_input_options((1 << 20) | (1 << 21) | (1 << 23) | (1 << 24) | u32::from(standalone));
+                e.set_upstream_english(false, true, true, true).unwrap();
+                e.set_mixed_input(true);
+                e.set_fuzzy(fuzzy).unwrap();
+                let press = |e: &mut Engine, keys: &str| {
+                    keys.chars().map(|ch| e.key(Key::ch(ch, 0)).unwrap()).last().unwrap()
+                };
+                for number in ["3.14", "0.5", "13.14", "34.6", "6.7", "7.3", "3.14159", "1.3"] {
+                    let out = press(&mut e, number);
+                    assert_eq!(out.preedit, number, "eten={} fuzzy={fuzzy} standalone={standalone}", layout == Layout::Eten);
+                    assert!(out.commit.is_empty());
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, number);
+                    assert!(e.key(Key::new(KeyKind::Enter)).unwrap().commit.is_empty());
+                }
+                press(&mut e, "3.14");
+                assert_eq!(e.key(Key::new(KeyKind::Backspace)).unwrap().preedit, "3.1");
+                assert_eq!(e.key(Key::new(KeyKind::Left)).unwrap().cursor_utf16, 2);
+                assert_eq!(e.key(Key::new(KeyKind::Backspace)).unwrap().preedit, "31");
+                e.key(Key::new(KeyKind::End)).unwrap();
+                assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "31");
+                let ambiguous: &[(&str, &str)] = if layout == Layout::Standard {
+                    &[("2.3", "抖"), ("2.4", "豆"), ("5.3", "肘")]
+                } else {
+                    &[("8.3", "產")]
+                };
+                for &(keys, word) in ambiguous {
+                    let out = press(&mut e, keys);
+                    assert_ne!(out.preedit, keys, "complete Zhuyin takes precedence over the decimal interpretation");
+                    let row = e.key(Key::new(KeyKind::Down)).unwrap();
+                    let literal = row.candidates.iter().position(|s| s == keys).expect("numeric alternative");
+                    assert!(row.candidates.iter().any(|s| s == word), "{keys}: {word} remains selectable");
+                    assert_eq!(e.pick(literal).unwrap().unwrap().preedit, keys);
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, keys);
+                    press(&mut e, keys);
+                    let row = e.key(Key::new(KeyKind::Down)).unwrap();
+                    let han = row.candidates.iter().position(|s| s == word).unwrap();
+                    assert_eq!(e.pick(han).unwrap().unwrap().preedit, word);
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, word);
+                }
+                if layout == Layout::Standard {
+                    for (keys, expected) in [("184", "爸"), ("3.14su3", "3.14你"), ("su33.14", "你3.14")] {
+                        assert_eq!(press(&mut e, keys).preedit, expected, "fuzzy={fuzzy} standalone={standalone} {keys}");
+                        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                    }
+                }
+                let tones = if layout == Layout::Standard {
+                    [('3', "ˇ"), ('4', "ˋ"), ('6', "ˊ"), ('7', "˙")]
+                } else {
+                    [('3', "ˇ"), ('4', "ˋ"), ('2', "ˊ"), ('1', "˙")]
+                };
+                for (digit, tone) in tones {
+                    let expected = if standalone { tone.to_string() } else { digit.to_string() };
+                    assert_eq!(e.key(Key::ch(digit, 0)).unwrap().preedit, expected);
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                }
+            }
+        }
     }
 }
 
@@ -73,6 +162,63 @@ fn raw_digit_navigation_preserves_editable_literal_and_cursor() {
             assert_eq!(e.insert_windows_literal("x").unwrap().preedit, text);
             assert_eq!(e.key(Key::new(KeyKind::Backspace)).unwrap().preedit, digit.to_string());
             assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, digit.to_string());
+        }
+    }
+}
+
+#[test]
+fn raw_decimal_prefix_can_complete_a_han_syllable() {
+    for fuzzy in [0, 32] {
+        for standalone in [false, true] {
+            for right in [false, true] {
+                let lex = Arc::new(Lexicon::parse("ㄉㄡˇ 抖 -1\nㄉㄡˋ 豆 -1\nㄓㄡˇ 肘 -1\nㄧㄣ 音 -1\nㄉㄨㄥˋ 動 -1\n").unwrap());
+                let mut e = Engine::with_lexicon(lex, Layout::Standard);
+                e.set_mixed_input(true);
+                e.set_candidate_anchor(right);
+                e.set_windows_input_options((1 << 20) | (1 << 23) | (1 << 24) | u32::from(standalone));
+                e.set_fuzzy(fuzzy).unwrap();
+                let press = |e: &mut Engine, keys: &str| keys.chars().map(|ch| e.key(if ch == ' ' { Key::new(KeyKind::Space) } else { Key::ch(ch, 0) }).unwrap()).last().unwrap();
+                for (keys, text) in [("2.3", "抖"), ("2.4", "豆"), ("5.3", "肘"), ("2.3up ", "抖音"), ("2.32j/4", "抖動")] {
+                    assert_eq!(press(&mut e, keys).preedit, text, "{keys} fuzzy={fuzzy} standalone={standalone} right={right}");
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, text);
+                }
+                press(&mut e, "2.3");
+                let row = e.key(Key::new(KeyKind::Down)).unwrap();
+                let number = row.candidates.iter().position(|s| s == "2.3").expect("the numeric interpretation remains selectable");
+                assert_eq!(e.pick(number).unwrap().unwrap().preedit, "2.3");
+                assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "2.3");
+                assert_eq!(press(&mut e, "3.14").preedit, "3.14");
+                assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "3.14");
+                for number in ["2.", "1.23"] {
+                    press(&mut e, number);
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, number);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_decimal_priority_requires_an_exact_han_reading() {
+    for layout in [Layout::Standard, Layout::Eten] {
+        for fuzzy in [0, 32] {
+            for standalone in [false, true] {
+                let lex = Arc::new(Lexicon::parse("ㄉㄡˇ 抖 -1\nㄔㄢˇ 產 -1\n").unwrap());
+                let mut e = Engine::with_lexicon(lex, layout);
+                e.set_mixed_input(true);
+                e.set_windows_input_options((1 << 20) | (1 << 23) | (1 << 24) | u32::from(standalone));
+                e.set_fuzzy(fuzzy).unwrap();
+                for ch in "1.3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+                assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "1.3", "fuzzy={fuzzy} standalone={standalone}");
+                if layout == Layout::Eten {
+                    for ch in "8.3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+                    let row = e.key(Key::new(KeyKind::Down)).unwrap();
+                    assert!(row.candidates.iter().any(|s| s == "產"));
+                    let numeric = row.candidates.iter().position(|s| s == "8.3").expect("ETen numeric alternative");
+                    e.pick(numeric).unwrap();
+                    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "8.3");
+                }
+            }
         }
     }
 }
@@ -997,6 +1143,97 @@ fn tone3_sandhi_and_auto_english_coexist_with_windows_modes() {
             } else {
                 assert_eq!(speech.preedit, "speech ", "raw-key mixing keeps its own literal space");
             }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_survives_windows_mixing_and_both_candidate_anchors() {
+    let data = test_data_root();
+    for layout in [Layout::Standard, Layout::Eten] {
+        for mixed in [false, true] {
+            for right in [false, true] {
+                for profile in [Profile::Chat, Profile::Formal] {
+                    let mut engine = Engine::new_with_personal(&data, layout, None, 0).unwrap();
+                    engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+                    engine.set_profile(profile).unwrap();
+                    engine.set_windows_input_options(1 << 23);
+                    engine.set_candidate_anchor(right);
+                    engine.set_upstream_english(!mixed, true, true, true).unwrap();
+                    engine.set_mixed_input(mixed);
+                    engine.set_fuzzy(32).unwrap();
+                    engine.set_learning(true);
+                    for action in 0..3 {
+                        let target = if action == 0 { "想" } else { "小" };
+                        let expected = format!("我{target}去");
+                        engine.set_left_context("測試");
+                        for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
+                            for symbol in syllable.chars() {
+                                let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                                engine.key(Key::ch(key, 0)).unwrap();
+                            }
+                        }
+                        engine.key(Key::new(KeyKind::Home)).unwrap();
+                        engine.key(Key::new(KeyKind::Right)).unwrap();
+                        if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+                        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+                        let selected = opened.candidates.iter().position(|word| word == target)
+                            .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
+                        if action == 2 {
+                            for _ in 0..selected { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+                            engine.key(Key { modifiers: shanjie_core::engine::MOD_COMMAND, ..Key::new(KeyKind::Backspace) }).unwrap();
+                            assert!(engine.learner().records().iter().all(|record| record.word != target));
+                            engine.reset(ResetMode::Discard);
+                        } else {
+                            let picked = engine.pick(selected).unwrap().unwrap();
+                            assert_eq!(picked.preedit, expected, "mixed={mixed} right={right}");
+                            engine.key(Key::new(KeyKind::End)).unwrap();
+                            assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                            if action == 1 {
+                                let learned: Vec<_> = engine.learner().records().iter().map(|record| (&record.reading, &record.word)).collect();
+                                assert!(engine.learner().records().iter().any(|record| record.word == target),
+                                    "mixed={mixed} right={right} target={target} learned={learned:?}");
+                            }
+                        }
+                        assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
+                    }
+                    engine.set_fuzzy(0).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn abbreviation_uses_r3_predictions_without_raw_key_mixing() {
+    let data = test_data_root();
+    for layout in [Layout::Standard, Layout::Eten] {
+        let mut engine = Engine::new_with_personal(&data, layout, None,
+            shanjie_core::engine::PACK_ACG | shanjie_core::engine::PACK_IT
+                | shanjie_core::engine::PACK_MEME | shanjie_core::engine::PACK_BEAUTY).unwrap();
+        engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+        engine.set_prediction(true).unwrap();
+        for mixed in [false, true] {
+            engine.set_abbreviation(true).unwrap();
+            engine.set_upstream_english(!mixed, false, true, true).unwrap();
+            engine.set_mixed_input(mixed);
+            for (symbols, expected) in [("ㄇㄊ", "明天"), ("ㄇㄅㄈ", "沒辦法"), ("ㄗㄨㄟㄐㄧㄣ", "最近")] {
+                engine.reset(ResetMode::Discard);
+                let mut snapshot = engine.set_prediction(true).unwrap();
+                for symbol in symbols.chars() {
+                    snapshot = engine.key(Key::ch(layout.key_of_symbol(symbol).unwrap(), 0)).unwrap();
+                }
+                assert_eq!(snapshot.candidates.first().map(String::as_str), Some(expected),
+                    "eten={} mixed={mixed} symbols={symbols}", layout == Layout::Eten);
+                let picked = engine.pick(0).unwrap().unwrap();
+                assert_eq!(picked.preedit, expected);
+                engine.key(Key::new(KeyKind::End)).unwrap();
+                assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+            }
+            engine.set_abbreviation(false).unwrap();
+            engine.set_mixed_input(mixed);
         }
     }
 }

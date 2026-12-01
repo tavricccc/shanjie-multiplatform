@@ -9,82 +9,71 @@ impl Engine {
         self.invalidate();
     }
     pub fn associated_words(&self, prefix: &str) -> Output {
-        let word_at = |position: usize| {
-            let ent = self.lex.ents[self.lex.by_word[position] as usize];
-            (&self.lex.words[ent.off as usize..(ent.off + ent.len) as usize], ent.score)
-        };
-        let first = self.lex.by_word.partition_point(|&index| {
-            let ent = self.lex.ents[index as usize];
-            &self.lex.words[ent.off as usize..(ent.off + ent.len) as usize] < prefix
-        });
-        let mut words = Vec::new();
-        for index in first..self.lex.by_word.len() {
-            let (word, score) = word_at(index);
-            if !word.starts_with(prefix) { break; }
-            if word.len() > prefix.len() { words.push((word[prefix.len()..].to_owned(), score)); }
-        }
-        words.sort_by(|a,b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        words.truncate(81);
-        let candidates: Vec<_> = words.into_iter().map(|(word,_)| word).collect();
+        let candidates = self.lex.windows_associated_words(prefix);
         Output { handled: true, commit: String::new(), preedit: String::new(), cursor_utf16: 0,
             selected: (!candidates.is_empty()).then_some(0), columns: 0, first: 0, total: candidates.len() as u32, vertical: 0, candidates, english_run_utf16_start: 0, english_run_utf16_len: 0 }
     }
     pub fn new_with_personal(data: &Path, layout: Layout, personal: Option<&Path>, packs: u32) -> Result<Engine,EngineError> {
+        Engine::new_with_personal_over(data, layout, personal, packs, None, None)
+    }
+    fn new_with_personal_over(
+        data: &Path,
+        layout: Layout,
+        personal: Option<&Path>,
+        packs: u32,
+        shared_core: Option<&Lexicon>,
+        shared_tables: Option<(Option<Arc<DigitTable>>, Option<Option<Arc<MixedTable>>>, Option<Arc<EnglishTable>>, Option<Arc<AutoTable>>)>,
+    ) -> Result<Engine, EngineError> {
         if packs & !PACK_ALL != 0 { return Err(EngineError::LoadFailed); }
         let pack_dir = data.join("packs");
-        let Some(personal) = personal else { return Engine::new_with_packs(data,layout,(packs != 0).then_some((pack_dir.as_path(),packs))) };
-        let original = std::fs::read_to_string(data.join("mcbpmf-data.txt")).map_err(|_| EngineError::LoadFailed)?;
-        // Personal rows use the base reading/word/score format, so existing words may be reprioritized.
-        let mut base = std::fs::read_to_string(personal).map_err(|_| EngineError::LoadFailed)?;
-        let mut personal_keys: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
-        for line in base.lines() {
-            let mut fields = line.split_whitespace();
-            let (Some(reading), Some(word), Some(_), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
-            if word.chars().count() == reading.split('-').count() {
-                personal_keys.entry(reading.to_owned()).or_default().insert(word.to_owned());
-            }
-        }
-        let replaced = |r: &str, w: &str| personal_keys.get(r).is_some_and(|words| words.contains(w));
-        // Replace only the same reading/word pair. Other pronunciations of the word survive.
-        let original: String = original.lines().filter(|line| {
-            let mut fields = line.split_whitespace();
-            !matches!((fields.next(), fields.next()), (Some(r), Some(w)) if replaced(r,w))
-        }).map(|line| format!("{line}\n")).collect();
-        base.reserve_exact(original.len()+1); base.push('\n'); base.push_str(&original); drop(original);
-        let overlay = std::fs::read_to_string(data.join("overlay-add.tsv")).map_err(|_| EngineError::LoadFailed)?;
-        let sandhi = std::fs::read_to_string(data.join("sandhi-add.tsv")).map_err(|_| EngineError::LoadFailed)?;
-        // Same fixed order as upstream load_lexicon: overlay, sandhi, then the always-on names layer.
-        let names = std::fs::read_to_string(data.join(NAMES_FILE)).map_err(|_| EngineError::LoadFailed)?;
-        let mut overlay = join_overlays(join_overlays(overlay,&sandhi),&names);
-        let (pack_text, pack_oov_len) = if packs != 0 { read_packs_split(&pack_dir,packs).map_err(|_| EngineError::LoadFailed)? } else { (String::new(), 0) };
-        if !pack_text.is_empty() { overlay = join_overlays(overlay,&pack_text); }
-        // Keep the original manual protection, including a manual row replaced by a personal score.
-        // Keep pack_text unchanged too: upstream uses its tags to identify pack OOV words.
-        let manual = crate::ManualSet::from_pairs(overlay.lines().filter_map(|line| {
-            crate::overlay_row(line).and_then(|(r,w,_,tag)| (tag == "manual").then_some((w,r)))
-        }));
-        let filtered: String = overlay.lines().filter(|line| {
-            !crate::overlay_row(line).is_some_and(|(r,w,_,_)| replaced(r,w))
-        }).map(|line| format!("{line}\n")).collect();
-        let variants = VariantOrder::parse(&std::fs::read_to_string(data.join(VARIANT_ORDER_FILE)).map_err(|_| EngineError::LoadFailed)?).map_err(|_| EngineError::LoadFailed)?;
-        let mut lex = Lexicon::parse_with_variants(&base,Some(&filtered),Some(&variants)).map_err(|_| EngineError::LoadFailed)?;
-        lex.manual = Arc::new(manual);
-        let protect = std::fs::read_to_string(data.join(RERANK_PROTECT_FILE)).map_err(|_| EngineError::LoadFailed)?;
-        let lex = lex.with_protected(&protect).map_err(|_| EngineError::LoadFailed)?;
-        let lex = Arc::new(lex);
+        let lex = if let Some(personal) = personal {
+            let (personal_rows, personal_keys) = windows_parse_personal(personal)?;
+            let owned_core;
+            let core = match shared_core {
+                Some(core) => core,
+                None => {
+                    owned_core = windows_load_personal_core(data, &personal_rows, &personal_keys)?;
+                    &owned_core
+                }
+            };
+            let lex = if packs != 0 {
+                let (pack_text, oov_len) = read_packs_split(&pack_dir, packs).map_err(|_| EngineError::LoadFailed)?;
+                let (oov, rest) = pack_text.split_at(oov_len);
+                let rest = rest.strip_prefix('\n').filter(|_| !oov.is_empty() && !oov.ends_with('\n')).unwrap_or(rest);
+                core.windows_with_personal_layer_parts(
+                    &[(oov, crate::OverlayLayer::PackOov), (rest, crate::OverlayLayer::PackOther)],
+                    &personal_keys,
+                ).map_err(|_| EngineError::LoadFailed)?
+            } else {
+                core.core_view()
+            };
+            let protect = std::fs::read_to_string(data.join(RERANK_PROTECT_FILE)).map_err(|_| EngineError::LoadFailed)?;
+            Arc::new(lex.with_protected(&protect).map_err(|_| EngineError::LoadFailed)?)
+        } else {
+            load_lexicon_over(shared_core, data, (packs != 0).then_some((pack_dir.as_path(), packs)), None, true)
+                .map_err(|_| EngineError::LoadFailed)?.0
+        };
         let demote = std::fs::read_to_string(data.join("demote.tsv")).map_err(|_| EngineError::LoadFailed)?;
         if !Demote::parse(&demote).is_some_and(|d| d.check(&lex)) { return Err(EngineError::LoadFailed); }
-        let mut engine = Engine::with_lexicon(lex,layout); engine.data_dir = Some(data.to_path_buf());
-        engine.pack_single = pack_has_single(&pack_text);
-        engine.pack_text = Some(pack_text).filter(|text| !text.is_empty());
-        engine.pack_oov_len = pack_oov_len;
-        engine.digit_table = windows_digit_table(data);
-        engine.auto_table = std::fs::read_to_string(data.join("english.tsv")).ok().and_then(|t| AutoTable::parse(&t)).map(Arc::new);
-        if let Ok(text) = std::fs::read_to_string(data.join("mixed-words.tsv")) { engine.set_mixed_words(&text); }
-        match std::fs::read_to_string(data.join("english-next.tsv")) {
-            Ok(text) => engine.en_table = Some(Arc::new(EnglishTable::parse(&text).map_err(|_| EngineError::LoadFailed)?)),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(EngineError::LoadFailed),
+        let mut engine = Engine::with_lexicon(lex, layout);
+        engine.data_dir = Some(data.to_path_buf());
+        if let Some((digit_table, mixed, en_table, auto_table)) = shared_tables {
+            engine.digit_table = digit_table;
+            match mixed {
+                Some(table) => engine.mixed = table,
+                None => if let Ok(text) = std::fs::read_to_string(data.join("mixed-words.tsv")) { engine.set_mixed_words(&text); }
+            }
+            engine.en_table = en_table;
+            engine.auto_table = auto_table;
+        } else {
+            engine.digit_table = windows_digit_table(data);
+            engine.auto_table = std::fs::read_to_string(data.join("english.tsv")).ok().and_then(|t| AutoTable::parse(&t)).map(Arc::new);
+            if let Ok(text) = std::fs::read_to_string(data.join("mixed-words.tsv")) { engine.set_mixed_words(&text); }
+            match std::fs::read_to_string(data.join("english-next.tsv")) {
+                Ok(text) => engine.en_table = Some(Arc::new(EnglishTable::parse(&text).map_err(|_| EngineError::LoadFailed)?)),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(EngineError::LoadFailed),
+            }
         }
         Ok(engine)
     }
@@ -175,6 +164,90 @@ fn insert_with_alt(cands: &mut Cands, index: usize, item: (String,usize)) {
 fn windows_digit_table(data: &Path) -> Option<Arc<DigitTable>> {
     std::fs::read_to_string(data.join("digits.tsv")).ok().and_then(|t| DigitTable::parse(&t)).map(Arc::new)
 }
+fn windows_parse_personal(
+    personal: &Path,
+) -> Result<(Vec<(String, String, f64)>, HashMap<String, std::collections::HashSet<String>>), EngineError> {
+    let personal_text = std::fs::read_to_string(personal).map_err(|_| EngineError::LoadFailed)?;
+    let mut rows = Vec::new();
+    let mut keys: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+    for line in personal_text.lines() {
+        if matches!(line.chars().next(), Some('#') | Some('_')) {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let (Some(reading), Some(word), Some(score), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        if word.chars().count() != reading.split('-').count() {
+            continue;
+        }
+        let score = score.parse::<f64>().map_err(|_| EngineError::LoadFailed)?;
+        keys.entry(reading.to_owned()).or_default().insert(word.to_owned());
+        rows.push((reading.to_owned(), word.to_owned(), score));
+    }
+    Ok((rows, keys))
+}
+fn windows_load_personal_core(
+    data: &Path,
+    personal_rows: &[(String, String, f64)],
+    personal_keys: &HashMap<String, std::collections::HashSet<String>>,
+) -> Result<Lexicon, EngineError> {
+    let mut personal_sources: HashMap<String, u8> = personal_rows.iter().map(|(_, word, _)| (word.clone(), 0u8)).collect();
+    let replaced = |r: &str, w: &str| personal_keys.get(r).is_some_and(|words| words.contains(w));
+    let mut builder = crate::Builder::default();
+    stream_lines(data.join("mcbpmf-data.txt"), |line| {
+        if !matches!(line.chars().next(), Some('#') | Some('_')) {
+            let mut fields = line.split_whitespace();
+            if let (Some(reading), Some(word), Some(_), None) = (fields.next(), fields.next(), fields.next(), fields.next()) {
+                if word.chars().count() == reading.split('-').count() {
+                    if let Some(source) = personal_sources.get_mut(word) { *source |= crate::SRC_BASE; }
+                    if replaced(reading, word) { return; }
+                }
+            }
+        }
+        builder.feed_base_line(line);
+    }).map_err(|_| EngineError::LoadFailed)?;
+    for (reading, word, score) in personal_rows {
+        if personal_sources.get(word).copied().unwrap_or(0) & crate::SRC_BASE != 0 {
+            builder.windows_push_personal(reading, word, *score, crate::SRC_BASE);
+        }
+    }
+    builder.finish_base();
+    let non_base_start = builder.windows_raw_len();
+    for (reading, word, score) in personal_rows {
+        if personal_sources.get(word).copied().unwrap_or(0) & crate::SRC_BASE == 0 {
+            builder.windows_push_personal(reading, word, *score, 0);
+        }
+    }
+    let non_base_end = builder.windows_raw_len();
+    builder.windows_mark_personal_base_end();
+    // Keep upstream layer flags even when a personal score replaces a row.
+    // The colloquial k term still uses membership of the shipped base/overlay.
+    for (file, layer) in [
+        ("overlay-add.tsv", crate::OverlayLayer::Overlay),
+        ("sandhi-add.tsv", crate::OverlayLayer::Sandhi),
+        (NAMES_FILE, crate::OverlayLayer::Names),
+    ] {
+        stream_lines(data.join(file), |line| {
+            if let Some((reading, word, _, tag)) = crate::overlay_row(line) {
+                if layer == crate::OverlayLayer::Overlay {
+                    if let Some(source) = personal_sources.get_mut(word) { *source |= crate::SRC_OVL_PACK; }
+                }
+                if replaced(reading, word) {
+                    if tag == "manual" { builder.windows_push_manual(word, reading); }
+                    return;
+                }
+            }
+            builder.feed_overlay_line(line, layer);
+        }).map_err(|_| EngineError::LoadFailed)?;
+    }
+    for index in non_base_start..non_base_end {
+        let src = personal_sources.get(builder.windows_raw_word(index)).copied().unwrap_or(0);
+        builder.windows_set_src(index, src);
+    }
+    let variants = VariantOrder::parse(&std::fs::read_to_string(data.join(VARIANT_ORDER_FILE)).map_err(|_| EngineError::LoadFailed)?).map_err(|_| EngineError::LoadFailed)?;
+    builder.finish(Some(&variants), crate::apply_variant_order).map_err(|_| EngineError::LoadFailed)
+}
 #[cfg(test)]
 mod windows_privacy_tests {
     use super::*;
@@ -219,9 +292,11 @@ mod personal_lexicon_tests {
         let personal = dir.join("dictionary.tsv");
         let rows = "ㄨㄛˇ 我 -1\nㄏㄠˇ 好 -1\nㄧ 一 -1\nㄌㄧˇ 李 -1\nㄇㄧˇ-ㄎㄚ 米卡 -1\nㄉㄧㄢˋ-ㄋㄠˇ 電腦 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -1\nㄓㄨˋ 著 -1\n";
         std::fs::write(&personal, rows).unwrap();
+        let base_engine = Engine::new_with_personal(&dir,Layout::Standard,Some(&personal),0).unwrap();
         for packs in (0..=PACK_ALL).filter(|mask| mask & !PACK_ALL == 0) {
             for _ in 0..2 {
                 let e = Engine::new_with_personal(&dir,Layout::Standard,Some(&personal),packs).unwrap();
+                assert!(e.lex.same_core(&base_engine.lex), "packs={packs} should share personal core");
                 for (r,w) in [("ㄨㄛˇ","我"),("ㄏㄠˇ","好"),("ㄧ","一"),("ㄌㄧˇ","李"),("ㄇㄧˇ-ㄎㄚ","米卡"),("ㄉㄧㄢˋ-ㄋㄠˇ","電腦"),("ㄋㄧˇ-ㄏㄠˇ","你好"),("ㄓㄨˋ","著")] {
                     let key: Vec<_> = r.split('-').map(str::to_owned).collect();
                     let entries: Vec<_> = e.lex.entries(&key).into_iter().filter(|item| item.0==w).collect();
@@ -229,7 +304,13 @@ mod personal_lexicon_tests {
                 }
                 assert!(e.lex.manual().iter().any(|(w,r)| w==['好'] && r==["ㄏㄠˇ"]));
                 assert!(e.lex.manual().iter().any(|(w,r)| w==['著'] && r==["ㄓㄜ˙"]));
-                if packs & PACK_ACG != 0 { assert!(e.pack_text.as_ref().unwrap().contains("\tacg")); }
+                assert!(!e.lex.is_overlay_only("我"));
+                assert!(!e.lex.is_overlay_only("一"));
+                assert!(!e.lex.is_overlay_only("李"));
+                assert!(e.lex.is_overlay_only("好") && e.lex.is_overlay_only("著"));
+                assert_eq!(e.lex.is_overlay_only("米卡"), packs & PACK_ACG != 0);
+                assert_eq!(e.lex.is_overlay_only("電腦"), packs & PACK_IT != 0);
+                if packs & PACK_ACG != 0 { assert!(e.lex.layer_stats().0 > 0); }
             }
         }
         assert_eq!(std::fs::read_to_string(personal).unwrap(),rows);
@@ -264,14 +345,16 @@ mod personal_lexicon_tests {
         std::fs::write(&personal, "ㄋㄧˇ 你 -1.0\n").unwrap();
         for source in [None, Some(personal.as_path())] {
             // The second iteration of each pair is served from the resident cache.
-            for _ in 0..2 {
-                let on = Engine::new_with_personal(&dir, Layout::Standard, source, PACK_ACG).unwrap();
-                assert_eq!(on.associated_words("米卡").candidates, ["莎"]);
-                assert!(on.pack_text.is_some());
-            }
             let off = Engine::new_with_personal(&dir, Layout::Standard, source, 0).unwrap();
             assert!(off.associated_words("米卡").candidates.is_empty());
-            assert!(off.pack_text.is_none());
+            assert_eq!(off.lex.layer_stats().0, 0);
+            let first_on = Engine::new_with_personal(&dir, Layout::Standard, source, PACK_ACG).unwrap();
+            let second_on = Engine::new_with_personal(&dir, Layout::Standard, source, PACK_ACG).unwrap();
+            assert!(first_on.lex.same_core(&off.lex));
+            assert!(Arc::ptr_eq(&first_on.lex, &second_on.lex));
+            assert_eq!(first_on.associated_words("米卡").candidates, ["莎"]);
+            assert_eq!(second_on.associated_words("米卡").candidates, ["莎"]);
+            assert!(first_on.lex.layer_stats().0 > 0);
         }
         assert!(Engine::new_with_personal(&dir, Layout::Standard, None, !PACK_ALL).is_err());
         std::fs::remove_dir_all(&dir).ok();

@@ -28,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool PinyinSpaceConverts { get; set; }
     [ObservableProperty] public partial bool SpaceInputsZhuyin { get; set; }
     [ObservableProperty] public partial bool ZhuyinOnly { get; set; }
+    partial void OnZhuyinOnlyChanged(bool value) => NotifyAbbreviation();
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanWrapSpacePages))] public partial bool SpacePages { get; set; }
     public bool CanWrapSpacePages => (SpaceOperates && SpacePages) || RightAction == 1;
     [ObservableProperty] public partial bool WrapPages { get; set; }
@@ -36,7 +37,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool CodeInput { get; set; }
     [ObservableProperty] public partial bool Learning { get; set; }
     [ObservableProperty] public partial bool Associations { get; set; }
-    [ObservableProperty] public partial bool Prediction { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PredictionShown))] public partial bool Prediction { get; set; }
+    public bool CanChoosePrediction => !AbbreviationEnabled;
+    public bool PredictionShown { get => Prediction || AbbreviationEnabled; set { if (CanChoosePrediction) Prediction = value; } }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RerankLevelEnabled))] public partial bool Demote { get; set; }
     [ObservableProperty] public partial bool AcgPack { get; set; }
     [ObservableProperty] public partial bool QuotePack { get; set; }
@@ -52,6 +55,21 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool FuzzyChC { get; set; }
     [ObservableProperty] public partial bool FuzzyShS { get; set; }
     [ObservableProperty] public partial bool FuzzyAdjacent { get; set; }
+    [ObservableProperty] public partial bool FuzzyOneSym { get; set; }
+    [ObservableProperty] public partial bool Abbreviation { get; set; }
+    public bool AbbreviationEnabled => IsZhuyin && !ZhuyinOnly && Abbreviation;
+    public bool CanUseEnglishMixing => IsZhuyin && !AbbreviationEnabled;
+    partial void OnAbbreviationChanged(bool value) => NotifyAbbreviation();
+    private void NotifyAbbreviation()
+    {
+        OnPropertyChanged(nameof(AbbreviationEnabled));
+        OnPropertyChanged(nameof(CanChoosePrediction));
+        OnPropertyChanged(nameof(PredictionShown));
+        OnPropertyChanged(nameof(CanUseEnglishMixing));
+        OnPropertyChanged(nameof(SupportsUpstreamEnglish));
+        OnPropertyChanged(nameof(UsesUpstreamEnglish));
+        NotifyReadingPanel();
+    }
     [ObservableProperty] public partial bool Tone3Sandhi { get; set; }
     /// Adjacent keys only exist for the standard layout (upstream fuzzy-input section 2.2).
     public bool SupportsFuzzyAdjacent => Keyboard is 0 or 1;
@@ -75,7 +93,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial bool EnglishOverwrite { get; set; }
     [ObservableProperty] public partial bool EnglishReversalGuard { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CandidateHelp))] public partial bool EnterToCursor { get; set; }
-    public bool SupportsUpstreamEnglish => Keyboard<2 && IsZhuyin;
+    public bool SupportsUpstreamEnglish => Keyboard<2 && IsZhuyin && !AbbreviationEnabled;
     public bool UsesUpstreamEnglish => SupportsUpstreamEnglish && MixedMode == 2;
     partial void OnMixedModeChanged(int value) { OnPropertyChanged(nameof(UsesUpstreamEnglish)); NotifyReadingPanel(); }
     /// Display name of the mode stored as `[input] mixed_input`; change it here and every settings text follows.
@@ -85,7 +103,7 @@ public partial class SettingsViewModel : ObservableObject
     public string MixedToleranceHelp => $"只修正{RawKeyMixingName}的相鄰重複鍵；上游英文段保持原樣。預設關閉，原始按鍵可由候選選回。";
     public string MixedEnglishWritingHelp => $"只在{RawKeyMixingName}生效：套用上游正式拼寫表（如 ChatGPT、GitHub、macOS），保留{RawKeyMixingName}判斷、容錯與刻意輸入的大小寫。預設開啟。";
     /// The mode needs the panel for its Zhuyin hint (`Document::reading_panel`). The stored choice survives, so leaving the mode restores it.
-    public bool UsesRawKeyMixing => IsZhuyin && MixedMode == 1;
+    public bool UsesRawKeyMixing => IsZhuyin && !AbbreviationEnabled && MixedMode == 1;
     public bool CanChooseReadingPanel => !UsesRawKeyMixing;
     public bool ReadingPanelShown { get => ReadingPanel || UsesRawKeyMixing; set { if (!UsesRawKeyMixing) ReadingPanel = value; } }
     public string ReadingPanelHelp => (UsesRawKeyMixing ? $"「{RawKeyMixingName}」要靠這個面板顯示注音提示，選用時固定開啟。" : "預設關閉，組字只顯示在 App 內，沒有候選時不顯示面板；可依需要開啟。")
@@ -98,7 +116,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ReadingPanelShown))] public partial bool ReadingPanel { get; set; }
     partial void OnKeyboardChanged(int value)
     {
-        NotifyReadingPanel();
+        NotifyAbbreviation();
         RefreshHalfPunctKeys();
     }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsZhuyin)), NotifyPropertyChangedFor(nameof(CanCustomizeHalfPunct)), NotifyPropertyChangedFor(nameof(SupportsUpstreamEnglish)), NotifyPropertyChangedFor(nameof(UsesUpstreamEnglish)), NotifyPropertyChangedFor(nameof(SupportsFuzzyAdjacent))] public partial int Keyboard { get; set; }
@@ -143,7 +161,7 @@ public partial class SettingsViewModel : ObservableObject
     internal string AppearanceDocument() => $"[appearance]\naccent={new[] { "default", "windows", "custom" }[Math.Clamp(AccentMode,0,2)]}\naccent_color={(TryAccent(AccentColor,out uint rgb) ? $"#{rgb:X6}" : "#5874C9")}\npure_black={(PureBlack ? 1 : 0)}\nanimation={new[] { "system", "on", "off" }[Math.Clamp(AnimationMode,0,2)]}\n";
     [ObservableProperty] public partial double FontSize { get; set; }
     /// <summary>Picker entries: the automatic choice, then every installed family.</summary>
-    public IReadOnlyList<string> FontChoices { get; } = ["預設字體", .. UiFont.Families];
+    public IReadOnlyList<string> FontChoices { get; } = (string[])["預設字體", .. UiFont.Families];
     /// <summary>Index into <see cref="FontChoices"/>; 0 keeps the automatic family (Noto Sans or the system font).</summary>
     [ObservableProperty] public partial int FontChoice { get; set; }
     internal string FontFamilyName => FontChoice > 0 && FontChoice < FontChoices.Count ? FontChoices[FontChoice] : "";

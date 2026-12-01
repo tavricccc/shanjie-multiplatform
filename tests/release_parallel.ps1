@@ -32,12 +32,12 @@ foreach($path in $paths){
 & git -C $FixtureRoot -c user.name=ReleaseGuardTest -c user.email=release-guard@example.invalid -c commit.gpgsign=false -c core.hooksPath=NUL commit --allow-empty -m 'test: seed parallel core fixture' *> $null
 if($LASTEXITCODE){throw 'Cannot commit parallel release fixture.'}
 $identity=Get-ReleaseIdentity $FixtureRoot
-$bundle=Join-Path $FixtureRoot 'build/parallel-core-fixture'
+$bundle=Join-Path $FixtureRoot 'build/bundle'
 $tree=Join-Path $FixtureRoot 'build/test/core'
 $resources=Join-Path $FixtureRoot 'build/parallel-fixture-resources'
 $models=Join-Path $FixtureRoot 'build/parallel-fixture-models'
 # Match Cargo's target-qualified layout rather than the old hard-coded directory.
-$compiled=Join-Path $FixtureRoot 'build/core-executables/x86_64-pc-windows-msvc/release/deps'
+$compiled=Join-Path $FixtureRoot 'build/t/x86_64-pc-windows-msvc/release/deps'
 $null=New-Item -ItemType Directory -Path "$tree/src","$tree/tests","$resources/data","$resources/eval","$resources/docs",$models,$compiled -Force
 foreach($file in 'Cargo.toml','Cargo.lock','src/lib.rs','tests/fixture.rs'){[IO.File]::WriteAllText("$tree/$file",'synthetic generated core input')}
 [IO.File]::WriteAllText("$resources/data/table",'synthetic dictionary')
@@ -56,7 +56,7 @@ $binaries=@(foreach($name in $names){
 })
 New-CoreTestBundle $FixtureRoot $bundle $binaries $resources $models ('a'*64) @()
 $prepared=Assert-CoreTestBundle $FixtureRoot $bundle
-if($prepared.binaries.Count -ne 37 -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
+if($prepared.binaries.Count -ne 40 -or !$prepared.files.ContainsKey('test/core/target/release/deps/core-test-fixture.dll') -or
     (Get-FileHash "$bundle/test/core/target/release/deps/core-test-fixture.dll").Hash -cne (Get-FileHash "$compiled/core-test-fixture.dll").Hash){throw 'Prepared bundle lost Cargo-discovered executables or runtime dependencies.'}
 foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){
     [IO.File]::WriteAllText("$FixtureRoot/windows/target/$triple/release/shanjie-reliability-check.exe",'synthetic probe')
@@ -216,4 +216,4 @@ $rejected=$false
 try{$null=Assert-ReleasePackagingPermit $FixtureRoot $permit.path ('0'*32) $snapshot.sha256}catch{$rejected=$true}
 if(!$rejected){throw 'Package using another snapshot was accepted.'}
 $null=Assert-ReleasePackagingPermit $FixtureRoot $permit.path $snapshot.id $snapshot.sha256
-'PASS parallel release guards: 37 executed synthetic binaries, four exact shards, latency isolation, real CTest aggregation, fingerprint/log/snapshot checks and packaging failure gates; no product acceptance executed'
+'PASS parallel release guards: 40 executed synthetic binaries, four exact shards, latency isolation, real CTest aggregation, fingerprint/log/snapshot checks and packaging failure gates; no product acceptance executed'

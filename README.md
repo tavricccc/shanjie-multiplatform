@@ -3,7 +3,7 @@
 [善解注音](https://github.com/Nanako0129/BopoMola)的 Windows 移植。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了微軟注音鍵位、中英混打、雙 Ctrl 加詞與線上模型管理。
 
 - **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/shanjie-multiplatform/releases)。
-- **上游核心**使用善解 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)。
+- **上游核心**使用善解 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，選擇性回補與 Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
 - **Linux**：IBus 版停在 0.12.1，原始碼已移除，不再維護。
 
 版本歷程見 [Changelog](Changelog.md)，各版說明在 [docs/releases/](docs/releases/)。
@@ -39,6 +39,8 @@
 錯誤對話框會附上紀錄位置。DLL 目前沒有數位簽章。
 
 ## 設定
+
+「選字」頁可開啟預設關閉的「可省略韻母」，例如 ㄇ ㄊ 選「明天」，按 Tab 進入預測列再選字。開啟期間暫停中英混打，關閉後恢復原選擇。「預測、詞庫與學習」頁另有預設關閉的「單一注音打錯」，可將詞庫沒有的讀音按差一個符號猜字。兩項均支援標準與倚天注音。
 
 安裝完成畫面可直接開啟設定；之後在輸入法的中英模式按鈕按右鍵，或執行安裝目錄的 `settings.cmd`。修改後按「儲存」才套用，不需要管理員權限。兩份操作範本的主要差異：
 

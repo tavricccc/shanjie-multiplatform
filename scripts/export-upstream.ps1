@@ -3,9 +3,22 @@ $upstreamLexiconBackports = @(
     'data/overlay-twin-keep.patch',
     'data/overlay-rare-prune.patch',
     'data/names-expansion.patch'
+    'data/names-and-slang.patch'
+    'data/school-names.patch'
+)
+$upstreamCoreBackports = @(
+    'platform/upstream/rerank-confident.patch'
+    'platform/upstream/one-symbol.patch'
+    'platform/upstream/flat-tables.patch'
+    'platform/upstream/abbreviation.patch'
+    'platform/upstream/lexicon-stream.patch'
+    'platform/upstream/predict-index.patch'
+    'platform/upstream/pack-layer.patch'
+    'platform/upstream/prefix-kv.patch'
+    'platform/upstream/pred-async.patch'
 )
 
-function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport) {
+function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {
     $project = Split-Path $PSScriptRoot -Parent
     $upstream = Join-Path $project 'upstream/shanjie'
     $pin = (Get-Content "$project/UPSTREAM.json" -Raw | ConvertFrom-Json).commit
@@ -17,15 +30,18 @@ function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLe
     & git -c core.autocrlf=false -c core.eol=lf -C $upstream archive --format=zip -o $archive $pin -- @Paths
     if ($LASTEXITCODE) { throw 'Pinned upstream export failed.' }
     Expand-Archive -LiteralPath $archive -DestinationPath $destinationPath -Force
-    if ($WithLexiconBackport) {
+    if ($WithLexiconBackport -or $WithCoreBackport) {
         $relative = [IO.Path]::GetRelativePath($project, $destinationPath).Replace('\','/')
         $include = @(foreach ($path in $Paths) {
             "--include=$relative/$path"
             "--include=$relative/$path/*"
         })
-        foreach ($patch in $upstreamLexiconBackports) {
-            & git -C $project apply --whitespace=error "--directory=$relative" @include -- "$project/$patch"
-            if ($LASTEXITCODE) { throw "The upstream lexicon backport $patch did not apply." }
+        $patches = @(if ($WithLexiconBackport) { $upstreamLexiconBackports }) + @(if ($WithCoreBackport) { $upstreamCoreBackports })
+        foreach ($patch in $patches) {
+            # TSV source records retain their trailing empty columns byte for byte.
+            $whitespace = if ($patch -in $upstreamLexiconBackports) { 'nowarn' } else { 'error' }
+            & git -C $project apply "--whitespace=$whitespace" "--directory=$relative" @include -- "$project/$patch"
+            if ($LASTEXITCODE) { throw "The upstream backport $patch did not apply." }
         }
     }
 }

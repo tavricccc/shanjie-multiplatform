@@ -126,6 +126,7 @@ impl Candidates {
         range: &ITfRange,
         state: Snapshot,
     ) -> Result<()> {
+        let state = crate::input::prediction_wait_view(state, &self.snapshot.borrow());
         let state = crate::input::panel_view(state, self.reading_panel.get(), self.english_hint.get());
         if state.candidates.is_empty() && state.preedit.is_empty() && state.english_run_utf16_len == 0 {
             self.close();
@@ -231,6 +232,7 @@ impl Candidates {
         Ok(())
     }
     fn pick(&self, index: u32) -> Result<()> {
+        if self.snapshot.borrow().prediction_pending { return Ok(()); }
         if let Some(owner) = self.owner.upgrade() {
             owner.pick(index, self.revision.get())?;
         }
@@ -335,7 +337,7 @@ impl ITfCandidateListUIElement_Impl for Element_Impl {
 impl ITfCandidateListUIElementBehavior_Impl for Element_Impl {
     fn SetSelection(&self, index: u32) -> Result<()> {
         let mut s = self.data.snapshot.borrow_mut();
-        if s.reading_hint { return Ok(()); }
+        if s.reading_hint || s.prediction_pending { return Ok(()); }
         if index as usize >= s.candidates.len() {
             return Err(E_INVALIDARG.into());
         }

@@ -97,6 +97,32 @@ pub(crate) fn start(owner:HWND)->Option<Lookup> {
 }
 #[cfg(test)] mod tests {
     use super::*;
+    use std::{os::windows::io::AsRawHandle,process::Command};
+    use windows::Win32::System::{LibraryLoader::GetModuleHandleW,Threading::*};
+
+    // These failures mean a provider/RPC endpoint may still be becoming ready.
+    // Policy rejections and generic E_FAIL are deliberately never retried.
+    unsafe fn provider_call<T>(label:&str,stage:&str,hwnd:HWND,mut call:impl FnMut()->Result<T>)->Result<T> {
+        let deadline=Instant::now()+Duration::from_secs(3);
+        for attempt in 1..=3 {
+            match call() {
+                Ok(value)=>return Ok(value),
+                Err(error)=>{
+                    let code=error.code();
+                    let transient=matches!(code.0 as u32,0x80040201|0x80131505|0x80010001|0x8001010A);
+                    eprintln!("UIA_FIXTURE {label} stage={stage} attempt={attempt} hresult=0x{:08X} transient={transient}",code.0 as u32);
+                    if !transient || attempt==3 || Instant::now()>=deadline {return Err(error);}
+                    // Synchronize with the owning STA's message queue before
+                    // another provider call; do not guess a readiness Sleep.
+                    if SendMessageTimeoutW(hwnd,WM_NULL,WPARAM(0),LPARAM(0),SMTO_ABORTIFHUNG|SMTO_BLOCK,500,None).0==0 {
+                        return Err(Error::from_thread());
+                    }
+                }
+            }
+        }
+        unreachable!()
+    }
+
     #[test] fn only_short_selected_han_is_accepted() {
         for value in ["頭髮","與","漢" ] { assert!(checked_word(&value.encode_utf16().collect::<Vec<_>>()).is_ok()); }
         for value in ["","private text","漢\n字","123","漢 字"] { assert!(checked_word(&value.encode_utf16().collect::<Vec<_>>()).is_err()); }
@@ -104,53 +130,125 @@ pub(crate) fn start(owner:HWND)->Option<Lookup> {
         assert!(checked_word(&[0xd800]).is_err());
     }
     #[test] fn real_native_edit_selection_and_protection_on_mta() { unsafe {
+        // Core FFI tests install a process-wide quiet panic hook. A dedicated
+        // test process also isolates UIA/COM from the rest of the Rust suite and
+        // preserves the worker's panic/fixture diagnostics in CI stdout/stderr.
+        if std::env::var_os("SHANJIE_UIA_FIXTURE_CHILD").is_none() {
+            let mut child=Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","selection_text::tests::real_native_edit_selection_and_protection_on_mta","--nocapture"])
+                .env("SHANJIE_UIA_FIXTURE_CHILD","1").spawn().unwrap();
+            let wait=WaitForSingleObject(HANDLE(child.as_raw_handle()),30_000);
+            if wait!=WAIT_OBJECT_0 {
+                let _=child.kill();let _=child.wait();
+                eprintln!("UIA_FIXTURE child stage=process-wait wait=0x{:08X} timeout_ms=30000",wait.0);
+                panic!("owned UIA fixture process did not complete");
+            }
+            let status=child.wait().unwrap();
+            eprintln!("UIA_FIXTURE child stage=process-exit status={status}");
+            assert!(status.success(),"owned UIA fixture failed; see UIA_FIXTURE diagnostics");
+            return;
+        }
         // This fixture is never focused/activated. UIA is addressed ONLY to its
         // owned HWND; no desktop selection or current user's input is inspected.
-        use windows::Win32::{System::LibraryLoader::GetModuleHandleW,UI::Controls::EM_SETSEL};
-        CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().unwrap(); let _apartment=Apartment;
+        use windows::Win32::UI::Controls::EM_SETSEL;
+        let initialized=CoInitializeEx(None,COINIT_APARTMENTTHREADED);
+        eprintln!("UIA_FIXTURE owner stage=sta-init hresult=0x{:08X}",initialized.0 as u32);
+        initialized.ok().unwrap(); let _apartment=Apartment;
         let module=GetModuleHandleW(None).unwrap();
         for (label,style,start,end,expected) in [
             ("selected",0,1,3,Some("回家")),("empty",0,1,1,None),
             ("readonly",ES_READONLY as u32,1,3,None),("password",ES_PASSWORD as u32,1,3,None),
         ] {
+            eprintln!("UIA_FIXTURE {label} stage=create-window style=0x{style:08X} arch={}",std::env::consts::ARCH);
             let hwnd=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,w!("EDIT"),w!("前回家後"),
                 WS_POPUP|WS_VISIBLE|WINDOW_STYLE(style),-12000,-12000,300,50,None,None,Some(HINSTANCE(module.0)),None).unwrap();
             SendMessageW(hwnd,EM_SETSEL,Some(WPARAM(start)),Some(LPARAM(end)));
+            let done=CreateEventW(None,true,false,None).unwrap();
+            let done_address=done.0 as usize;
             let address=hwnd.0 as usize; let (send,recv)=mpsc::channel();
             let worker=std::thread::spawn(move|| {
-                let result=(||->Result<String> {
+                let mut stage="mta-init";
+                let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||->Result<String> {
                     CoInitializeEx(None,COINIT_MULTITHREADED).ok()?;let _apartment=Apartment;
+                    stage="automation-create";
                     let automation:IUIAutomation=CoCreateInstance(&CUIAutomation8,None,CLSCTX_INPROC_SERVER)?;
                     let settings:IUIAutomation2=automation.cast()?;
                     settings.SetConnectionTimeout(300)?;settings.SetTransactionTimeout(500)?;
-                    let element=automation.ElementFromHandle(HWND(address as _))?;
+                    stage="element-from-hwnd";
+                    let native=HWND(address as _);
+                    let element=provider_call(label,stage,native,||automation.ElementFromHandle(native))?;
+                    stage="provider-ready";
+                    provider_call(label,stage,native,|| {
+                        let password=element.CurrentIsPassword()?.as_bool();
+                        assert_eq!(password,label=="password","{label}: password fixture style");
+                        if !password {let _:IUIAutomationTextPattern=element.GetCurrentPatternAs(UIA_TextPatternId)?;}
+                        Ok(())
+                    })?;
                     if label=="readonly"{
-                        let (_,_,word)=inspect_readonly(&element)?;
+                        stage="readonly-helper";
+                        let (_,_,word)=provider_call(label,stage,native,||inspect_readonly(&element))?;
                         assert_eq!(word,"回家","readonly provider is accepted by the helper policy");
                     }
-                    let (pattern,range,word)=inspect(&element)?;
-                    assert!(same_selection(&pattern,&range,&word)?);
-                    SendMessageW(HWND(address as _),EM_SETSEL,Some(WPARAM(0)),Some(LPARAM(1)));
-                    assert!(!same_selection(&pattern,&range,&word)?);
+                    stage="strict-inspection";
+                    let (pattern,range,word)=provider_call(label,stage,native,||inspect(&element))?;
+                    stage="unchanged-selection";
+                    let unchanged=same_selection(&pattern,&range,&word)?;
+                    eprintln!("UIA_FIXTURE {label} stage={stage} hresult=0x00000000 unchanged={unchanged}");
+                    assert!(unchanged);
+                    stage="set-native-selection";
+                    // EM_SETSEL's reply acknowledges the STA has applied the
+                    // change. Unfocused EDIT controls need not raise a UIA
+                    // selection event, so that event is not a fixture barrier.
+                    let sent=SendMessageTimeoutW(native,EM_SETSEL,WPARAM(0),LPARAM(1),SMTO_ABORTIFHUNG|SMTO_BLOCK,1000,None);
+                    assert_ne!(sent.0,0,"{label}: native selection message timed out");
+                    stage="changed-selection";
+                    let changed=!provider_call(label,stage,native,||same_selection(&pattern,&range,&word))?;
+                    eprintln!("UIA_FIXTURE {label} stage={stage} hresult=0x00000000 changed={changed}");
+                    assert!(changed);
                     Ok(word)
-                })();
-                let _=send.send(result.map_err(|e|e.code().0));
+                }));
+                let result=match result {
+                    Ok(value)=>value.map_err(|error|(stage,format!("HRESULT 0x{:08X}",error.code().0 as u32),Some(error.code()))),
+                    Err(panic)=>{
+                        let detail=panic.downcast_ref::<String>().cloned()
+                            .or_else(||panic.downcast_ref::<&str>().map(|text|text.to_string())).unwrap_or_else(||"non-string panic".into());
+                        Err((stage,detail,None))
+                    }
+                };
+                match &result {
+                    Ok(_) => eprintln!("UIA_FIXTURE {label} stage={stage} result=ok"),
+                    Err((stage,detail,_)) => eprintln!("UIA_FIXTURE {label} stage={stage} result={detail}"),
+                }
+                // All UIA references and the MTA apartment have been dropped
+                // before the owning STA is allowed to destroy its HWND.
+                let _=send.send(result);
+                let _=SetEvent(HANDLE(done_address as _));
             });
             let until=Instant::now()+Duration::from_secs(8);
-            let result=loop {
-                match recv.try_recv() {
-                    Ok(value)=>break value,
-                    Err(mpsc::TryRecvError::Empty)=>{},
-                    Err(e)=>panic!("{label}: {e}"),
+            loop {
+                let remaining=until.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    eprintln!("UIA_FIXTURE {label} stage=sta-message-pump timeout_ms=8000");
+                    // The parent has a separate hard deadline. Do not destroy a
+                    // window while a timed-out provider may still be using it.
+                    std::process::exit(1);
                 }
-                assert!(Instant::now()<until,"{label}: owned UIA fixture timed out");
+                let wait=MsgWaitForMultipleObjectsEx(Some(&[done]),remaining.as_millis() as u32,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                if wait==WAIT_OBJECT_0 {break;}
+                assert_eq!(wait.0,WAIT_OBJECT_0.0+1,"{label}: STA message wait {wait:?}");
                 let mut message=MSG::default();
                 while PeekMessageW(&mut message,None,0,0,PM_REMOVE).as_bool() {let _=TranslateMessage(&message);DispatchMessageW(&message);}
-                std::thread::sleep(Duration::from_millis(5));
-            };
-            worker.join().unwrap();let _=DestroyWindow(hwnd);
+            }
+            worker.join().unwrap();CloseHandle(done).unwrap();
+            DestroyWindow(hwnd).unwrap();
+            let result=recv.recv().unwrap();
+            eprintln!("UIA_FIXTURE {label} stage=destroyed result={result:?}");
             if let Some(expected)=expected {assert_eq!(result.as_deref(),Ok(expected),"{label}");}
-            else {assert!(result.is_err(),"{label}: protected or empty selection accepted");}
+            else {
+                let expected=if label=="empty" {E_INVALIDARG}else{E_ACCESSDENIED};
+                assert!(matches!(result,Err(("strict-inspection",_,Some(code))) if code==expected),
+                    "{label}: expected strict policy rejection {expected:?}, got {result:?}");
+            }
         }
     } }
 }

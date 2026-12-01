@@ -588,7 +588,7 @@ impl Engine {
             || (self.windows_shifted_boundaries && self.shifted_run_reading(0).is_some())
     }
     pub fn set_mixed_input(&mut self, mixed: bool) {
-        self.mixed_input = mixed;
+        self.mixed_input = mixed && !self.abbr;
     }
     pub fn set_mixed_tolerance(&mut self, enabled: bool) { self.mixed_tolerance = enabled; }
     pub fn set_mixed_english_writing(&mut self, enabled: bool) { self.mixed_english_writing = enabled; }
@@ -610,7 +610,9 @@ impl Engine {
         let mut syllable = reading.to_string();
         syllable.push_str(TONE_MARKS[tone]);
         let has_han = |s: &str| self.lex.entries(&[s.to_string()]).iter().any(|(word, _)| !windows_reading_text(word));
-        has_han(&syllable) || self.tone3_accepts(&syllable).is_some_and(|third| has_han(&third))
+        has_han(&syllable)
+            || self.tone3_accepts(&syllable).is_some_and(|third| has_han(&third))
+            || self.one_sym_accepts(&syllable, tone)
     }
 
     fn shifted_reading(&self, tail: &str, tone: usize, reorder: bool) -> Option<String> {
@@ -1161,6 +1163,7 @@ impl Engine {
             if let Some(tone) = self.layout.tone_of(key.ch) {
                 let mark = TONE_MARKS[tone];
                 let out = self.insert_token(format!("{PUNCT_PREFIX}{mark}"), Some(mark.to_string()), None)?;
+                if self.mixed_input { self.typed_literals.insert(0, key.ch.to_string()); }
                 return Ok(self.mixed_view(out));
             }
         }
@@ -1271,6 +1274,33 @@ impl Engine {
         if self.mixed_latin {
             if key.modifiers & !MOD_SHIFT != 0 {
                 return self.passthrough(String::new());
+            }
+            if key.kind == KeyKind::Char && key.modifiers == 0 && key.ch.is_ascii_digit()
+                && self.mixed_raw.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && self.mixed_raw.contains('.')
+                && self.mixed_raw.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.')
+            {
+                // A closing tone may complete real Zhuyin (2.3 = ㄉㄡˇ).
+                // Otherwise retain the decimal, including a leading tone key in 3.14.
+                if let Some(reading) = self.layout.tone_of(key.ch)
+                    .filter(|_| !self.mixed_explicit_english)
+                    .and_then(|tone| self.mixed_reading_order(&self.mixed_raw, false)
+                        .filter(|reading| {
+                            let syllable = format!("{reading}{}", TONE_MARKS[tone]);
+                            self.lex.entries(&[syllable]).iter().any(|(word, _)| !windows_reading_text(word))
+                        }))
+                {
+                    let mut typed = std::mem::take(&mut self.mixed_raw);
+                    typed.push(key.ch);
+                    self.mixed_latin = false;
+                    let out = self.replay_mixed_reading(&reading, key)?;
+                    if let Some(index) = self.cursor.checked_sub(1).filter(|&i| i < self.syls.len()) {
+                        self.typed_literals.insert(index, typed);
+                    }
+                    return Ok(out);
+                }
+                self.mixed_raw.push(key.ch);
+                return self.handled();
             }
             if key.kind == KeyKind::Char && key.modifiers == 0 && !key.ch.is_ascii_alphabetic()
                 && !self.mixed_explicit_english
@@ -1422,7 +1452,8 @@ impl Engine {
                     let complete=self.mixed_reading_order(&previous,false).is_some_and(|mut reading| {
                         reading.push_str(TONE_MARKS[tone]);
                         !self.lex.entries(&[reading.clone()]).is_empty()
-                            || (!previous.bytes().all(|c| c.is_ascii_digit()) && self.tone3_accepts(&reading).is_some())
+                            || (!previous.bytes().all(|c| c.is_ascii_digit())
+                                && (self.tone3_accepts(&reading).is_some() || self.one_sym_accepts(&reading, tone)))
                     });
                     if !complete {
                         self.clear_pend();self.clear_pred();self.mixed_raw=previous;

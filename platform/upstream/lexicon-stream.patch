@@ -1,0 +1,1272 @@
+diff --git a/cli/src/main.rs b/cli/src/main.rs
+index ea3247d..f9dd283 100644
+--- a/cli/src/main.rs
++++ b/cli/src/main.rs
+@@ -649,11 +649,12 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+     }
+     let rss_after = tinylm.is_some().then(rss_kb).flatten();
+     let dir = root().join("data/lexicon");
+-    // The colloquial table and the word sets of its k term, from the engine's own loader (the engine's pack rows are the `--packs` rows).
++    let (lex, overlay) = load_with_packs(&dir, packs, &pdir, extra_overlay.as_deref(), names)?;
++    // The colloquial table and the word sets of its k term, read off the lexicon just built (the engine's own way: its pack rows are the `--packs` rows,
++    // `--extra-overlay` rows do not count).
+     let colloq = match &colloquial_core {
+         Some(f) => {
+-            let pack_text = read_packs_detailed(&pdir, packs).map_err(|e| e.to_string())?;
+-            let mut co = Colloquial::load_from_dir(f, &dir, Some(&pack_text)).map_err(|e| format!("--colloquial-core: {e}"))?;
++            let mut co = Colloquial::load_with_lexicon(f, lex.clone()).map_err(|e| format!("--colloquial-core: {e}"))?;
+             co.set_first_unigram(first_unigram);
+             co.set_unseen_start_unigram(!no_unseen_start);
+             Some(co)
+@@ -672,7 +673,6 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+         let why = if tl.is_none() { "no --tinylm is loaded" } else { "the --tinylm model is not the one the term is paired with" };
+         eprintln!("warning: --colloquial-core is loaded but the colloquial term is off ({why}); the tag says -colloq:. To measure the term as it ships on this model, add --tinylm-paired.");
+     }
+-    let (lex, overlay) = load_with_packs(&dir, packs, &pdir, extra_overlay.as_deref(), names)?;
+     let demote_rows = fs::read_to_string(dir.join("demote.tsv")).map_err(|e| format!("cannot read demote.tsv ({:?})", e.kind()))?;
+     let table = Demote::parse(&demote_rows).filter(|d| d.check(&lex)).ok_or("bad demote.tsv")?;
+     // The table is always loaded, so a malformed one stops the run even with --no-demote.
+diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+index 86390a5..fa7eb9b 100644
+--- a/core/include/shanjie.h
++++ b/core/include/shanjie.h
+@@ -522,14 +522,14 @@ typedef struct ShanjieRerankJob ShanjieRerankJob;
+ //   the n-gram keeps working. 1 for a NULL engine or path, 2 for a path that is not UTF-8. Does not change the rerank setting
+ //   (set_rerank) or the current display.
+ int32_t shanjie_engine_load_tinylm(ShanjieEngine *engine, const char *path);
+-// load_colloquial: the colloquial table (colloquial.sjlm, docs/spec/semantic-rerank.md §4). The engine reads the word sets of its k term
+-//   from the lexicon folder it was created with (mcbpmf-data.txt, overlay-add.tsv) and from the pack rows it was created with. May be
++// load_colloquial: the colloquial table (colloquial.sjlm, docs/spec/semantic-rerank.md §4).
++//   The engine takes the word sets of its k term from its built lexicon without rereading those source files. May be
+ //   called before or after load_lm and load_tinylm (the table does not depend on them). The term applies per job, only with the chat
+ //   profile, at any of the three rerank strengths (each with its own alpha, tau and delta: docs/spec/semantic-rerank.md §4.4) and a small
+ //   model whose SHA-256 is the one the term was measured with; in every other case the jobs are those of an engine without the table. Loading also turns the
+ //   first-word estimate on (docs/spec/semantic-rerank.md §4): a first word the table has no sentence-start bigram for is scored by the table's unigram
+-//   estimate, not by the sentence-start back-off. 3 when a file cannot be read or is malformed (the engine keeps its previous table,
+-//   or none); 1 for a NULL engine or path; 2 for a path that is not UTF-8. Drops the pending rerank job. Never log the path.
++//   estimate, not by the sentence-start back-off. 3 when colloquial.sjlm cannot be read or is malformed, or the engine has no lexicon folder
++//   (the engine keeps its previous table, or none); 1 for a NULL engine or path; 2 for a path that is not UTF-8. Drops the pending rerank job. Never log the path.
+ int32_t shanjie_engine_load_colloquial(ShanjieEngine *engine, const char *path);
+ // set_rerank 0 or 1 (2 otherwise, state unchanged), default 0 at engine creation (S7c-2c), like set_demote in its codes and its
+ //   snapshot (handled 1, commit ""): it recomputes the composition, so turning it off shows the n-gram result at once; 1 when engine or
+diff --git a/core/src/colloquial.rs b/core/src/colloquial.rs
+index 768cd04..3fdfa9e 100644
+--- a/core/src/colloquial.rs
++++ b/core/src/colloquial.rs
+@@ -10,6 +10,7 @@
+ //! registers for the 會意 SJ-SR-10-31M re-ranker; none of them comes from the `.sjtl` header.
+ use crate::lm::{Lm, LmError, Profile};
+ use crate::tinylm::{pick_masked, RerankLevel, TinyLm};
++use crate::Lexicon;
+ use std::collections::HashSet;
+ use std::fmt;
+ use std::io::BufRead;
+@@ -84,12 +85,19 @@ impl ColloquialTable {
+     }
+ }
+ 
++/// The words k counts: read off the lexicon the engine was built with (`Lexicon::is_overlay_only`), or a set built from the files
++/// (`Colloquial::with_table`, tests and tools that have no lexicon).
++enum OverlayMask {
++    Bits(Arc<Lexicon>),
++    Set(HashSet<String>),
++}
++
+ pub struct Colloquial {
+     table: Arc<ColloquialTable>,
+     /// The words of overlay-add.tsv and of the packs the engine was built with (not names-add.tsv, not sandhi-add.tsv) that mcbpmf-data.txt
+     /// lacks: the only words k counts, so the two full sets are never kept (keeping them cost about 10 MiB more peak RSS on a Mac, measured
+     /// with 3 runs of `/usr/bin/time -l`).
+-    overlay_only: HashSet<String>,
++    overlay_only: OverlayMask,
+     /// SR-TW-C (research): the first word of a split scored by the table's unigram estimate instead of
+     /// P(w | `<s>`). Off after `load` and in the engine; only the evaluation CLI's `--colloquial-first-unigram` turns it on.
+     first_unigram: bool,
+@@ -136,7 +144,18 @@ impl Colloquial {
+             take(&l.map_err(|_| ColloquialError::Read)?);
+         }
+         pack_text.unwrap_or("").lines().for_each(&mut take);
+-        Ok(Colloquial { table, overlay_only, first_unigram: false, unseen_start_unigram: false })
++        Ok(Colloquial { table, overlay_only: OverlayMask::Set(overlay_only), first_unigram: false, unseen_start_unigram: false })
++    }
++
++    /// `load` on a table already loaded, with the word sets of k read off `lex` (`Lexicon::is_overlay_only`): no file is read, so the lexicon
++    /// must be the one the engine (or the evaluation CLI) runs on, built with the same packs.
++    pub fn with_table_lexicon(table: Arc<ColloquialTable>, lex: Arc<Lexicon>) -> Colloquial {
++        Colloquial { table, overlay_only: OverlayMask::Bits(lex), first_unigram: false, unseen_start_unigram: false }
++    }
++
++    /// `with_table_lexicon` on the table at `table`.
++    pub fn load_with_lexicon(table: &Path, lex: Arc<Lexicon>) -> Result<Colloquial, ColloquialError> {
++        Ok(Colloquial::with_table_lexicon(Arc::new(ColloquialTable::load(table)?), lex))
+     }
+ 
+     /// `load` with the base lexicon and the overlay read from `lexicon_dir` (`mcbpmf-data.txt`, `overlay-add.tsv`): the one place the engine
+@@ -196,7 +215,11 @@ impl Colloquial {
+ 
+     /// k: words of the split in the overlay set and not in the base lexicon, repeats counted.
+     pub fn k<S: AsRef<str>>(&self, words: &[S]) -> usize {
+-        words.iter().filter(|w| self.overlay_only.contains(w.as_ref())).count()
++        let only = |w: &str| match &self.overlay_only {
++            OverlayMask::Bits(lex) => lex.is_overlay_only(w),
++            OverlayMask::Set(set) => set.contains(w),
++        };
++        words.iter().filter(|w| only(w.as_ref())).count()
+     }
+ 
+     /// col = lc - GAMMA_PER_MU * k (the P4d colloquial score of one candidate's word split).
+diff --git a/core/src/engine.rs b/core/src/engine.rs
+index 69f5bc0..6d6a29d 100644
+--- a/core/src/engine.rs
++++ b/core/src/engine.rs
+@@ -20,7 +20,7 @@ use crate::english_auto::{AutoTable, Params as AutoParams};
+ mod digit_layer;
+ use digit_layer::{DRun, DigitAlt, DigitCache, DigitEvent, Late, LateEvent};
+ use crate::tinylm::{manual_mask, Learning, RerankLevel, TinyLm, TOPK};
+-use crate::{decode_beam, Lexicon, ManualSet, NoLearning, VariantOrder, BEAM_S1};
++use crate::{decode_beam, Builder, Lexicon, ManualSet, NoLearning, OverlayLayer, VariantOrder, BEAM_S1};
+ use std::collections::{HashMap, HashSet};
+ use std::panic::{catch_unwind, AssertUnwindSafe};
+ use std::path::{Path, PathBuf};
+@@ -1181,6 +1181,27 @@ fn read_file(p: PathBuf) -> Result<String, LoadError> {
+     std::fs::read_to_string(&p).map_err(|e| LoadError::Read { kind: e.kind(), path: p })
+ }
+ 
++/// The lines of a file (line ends `\n` or `\r\n` removed, like `str::lines`), read through a 64 KiB buffer.
++fn stream_lines(path: PathBuf, mut on_line: impl FnMut(&str)) -> Result<(), LoadError> {
++    let f = std::fs::File::open(&path).map_err(|e| LoadError::Read { kind: e.kind(), path: path.clone() })?;
++    let mut r = std::io::BufReader::with_capacity(64 * 1024, f);
++    let mut line = String::new();
++    loop {
++        line.clear();
++        let n = std::io::BufRead::read_line(&mut r, &mut line).map_err(|e| LoadError::Read { kind: e.kind(), path: path.clone() })?;
++        if n == 0 {
++            return Ok(());
++        }
++        if line.ends_with('\n') {
++            line.pop();
++            if line.ends_with('\r') {
++                line.pop();
++            }
++        }
++        on_line(&line);
++    }
++}
++
+ /// The enabled packs' overlay rows in `dir`, concatenated; a pack whose file is missing contributes
+ /// nothing (the engine is then identical to one without packs). An unreadable file is a load failure.
+ pub fn read_packs_detailed(dir: &Path, mask: u32) -> Result<String, LoadError> {
+@@ -1243,26 +1264,29 @@ pub const VARIANT_ORDER_FILE: &str = "variant-order.tsv";
+ 
+ /// `load_lexicon_extra_detailed` and the length of the `PACK_OOV` prefix of the returned text (`read_packs_split`).
+ fn load_lexicon_split(data_dir: &Path, packs: Option<(&Path, u32)>, extra_file: Option<&Path>, names: bool) -> Result<(Arc<Lexicon>, String, usize), LoadError> {
+-    let base = read_file(data_dir.join("mcbpmf-data.txt"))?;
+-    let overlay = read_file(data_dir.join("overlay-add.tsv"))?;
+-    let sandhi = read_file(data_dir.join("sandhi-add.tsv"))?;
+-    let mut text = join_overlays(overlay, &sandhi);
+-    if names {
+-        text = join_overlays(text, &read_file(data_dir.join(NAMES_FILE))?);
++    // Layer by layer, one pass: each file is streamed through a 64 KiB buffer line by line into the builder, so no file's whole text (the 21 MB
++    // overlay) is ever held. The files are read in the order of the layers (base, overlay, sandhi, names, then the packs and the extra file),
++    // so a read error names the first unreadable one; a bad base score or overlay row stops the feeding (the builder's own flags) while the reading goes on.
++    let mut b = Builder::default();
++    stream_lines(data_dir.join("mcbpmf-data.txt"), |line| b.feed_base_line(line))?;
++    b.finish_base();
++    let layers = [("overlay-add.tsv", OverlayLayer::Overlay), ("sandhi-add.tsv", OverlayLayer::Sandhi), (NAMES_FILE, OverlayLayer::Names)];
++    for (file, layer) in layers.into_iter().filter(|&(_, l)| names || l != OverlayLayer::Names) {
++        stream_lines(data_dir.join(file), |line| b.feed_overlay_line(line, layer))?;
+     }
+     let (mut extra, oov_len) = match packs {
+         Some((dir, mask)) => read_packs_split(dir, mask)?,
+         None => (String::new(), 0),
+     };
++    b.feed_overlay(&extra, OverlayLayer::Pack);
+     if let Some(f) = extra_file {
+-        extra = join_overlays(extra, &read_file(f.to_path_buf())?);
+-    }
+-    if !extra.is_empty() {
+-        text = join_overlays(text, &extra);
++        let text = read_file(f.to_path_buf())?;
++        b.feed_overlay(&text, OverlayLayer::Extra);
++        extra = join_overlays(extra, &text);
+     }
+     // Required like the other data files (docs/spec/decoder.md §2.3): missing, malformed, or naming a spelling the lexicon lacks is a load failure.
+     let variants = VariantOrder::parse(&read_file(data_dir.join(VARIANT_ORDER_FILE))?).map_err(|e| LoadError::Parse { path: data_dir.join(VARIANT_ORDER_FILE), detail: e.to_string() })?;
+-    let lex = Lexicon::parse_with_variants(&base, Some(&text), Some(&variants)).map_err(|e| LoadError::Parse { path: data_dir.to_path_buf(), detail: e.to_string() })?;
++    let lex = b.finish(Some(&variants), crate::apply_variant_order).map_err(|e| LoadError::Parse { path: data_dir.to_path_buf(), detail: e.to_string() })?;
+     // Required too (docs/spec/lexicon-and-packs.md §2.12): the rerank-protect words join the manual mask; missing or malformed is a load failure.
+     let protect = read_file(data_dir.join(RERANK_PROTECT_FILE))?;
+     let lex = lex.with_protected(&protect).map_err(|detail| LoadError::Parse { path: data_dir.join(RERANK_PROTECT_FILE), detail })?;
+@@ -1398,8 +1422,8 @@ impl Engine {
+         e.install_lm(shared.lm.clone(), Some(shared))?;
+         e.set_tinylm(shared.tinylm.clone());
+         if let Some(t) = &shared.colloquial {
+-            let dir = e.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
+-            e.colloquial = Some(Arc::new(e.colloquial_on(t.clone(), dir).map_err(|_| EngineError::LoadFailed)?));
++            e.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
++            e.colloquial = Some(Arc::new(e.colloquial_on(t.clone())));
+         }
+         Ok(e)
+     }
+@@ -1589,26 +1613,25 @@ impl Engine {
+         self.left_cut = false;
+     }
+ 
+-    /// The colloquial table at `path` (docs/spec/semantic-rerank.md §4), with the word sets of its k term read from the
+-    /// engine's lexicon folder (`mcbpmf-data.txt`, `overlay-add.tsv`) and the pack rows this engine was built with. Callable before or
++    /// The colloquial table at `path` (docs/spec/semantic-rerank.md §4), with the word sets of its k term read off the engine's lexicon
++    /// (built from `mcbpmf-data.txt`, `overlay-add.tsv` and the pack rows this engine was built with; no file is read again). Callable before or
+     /// after `load_lm` / `load_tinylm`: the pairing is checked per job. Turns the SR-TW-M first-word estimate on (`Colloquial::unseen_start_unigram`).
+-    /// Fails (the previous table, or none, stays) when the engine has no data folder or a file cannot be read or parsed. Drops the pending job.
++    /// Fails (the previous table, or none, stays) when the engine has no data folder or the table file cannot be read or parsed. Drops the pending job.
+     pub fn load_colloquial(&mut self, path: &Path) -> Result<(), EngineError> {
+         self.invalidate();
+-        let dir = self.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
++        self.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
+         let table = Arc::new(ColloquialTable::load(path).map_err(|_| EngineError::LoadFailed)?);
+-        self.colloquial = Some(Arc::new(self.colloquial_on(table, dir).map_err(|_| EngineError::LoadFailed)?));
++        self.colloquial = Some(Arc::new(self.colloquial_on(table)));
+         Ok(())
+     }
+ 
+-    /// The colloquial term on a loaded table: the word sets of k from `dir` and this engine's pack rows (`load_colloquial`, `new_shared`).
+-    fn colloquial_on(&self, table: Arc<ColloquialTable>, dir: &Path) -> Result<Colloquial, colloquial::ColloquialError> {
+-        let base = std::fs::read_to_string(dir.join("mcbpmf-data.txt")).map_err(|_| colloquial::ColloquialError::Read)?;
+-        let overlay = std::fs::File::open(dir.join("overlay-add.tsv")).map_err(|_| colloquial::ColloquialError::Read)?;
+-        let mut co = Colloquial::with_table(table, &base, std::io::BufReader::new(overlay), self.pack_text.as_deref())?;
++    /// The colloquial term on a loaded table: the word sets of k read off this engine's lexicon, which holds the pack rows it was built with
++    /// (`load_colloquial`, `new_shared`).
++    fn colloquial_on(&self, table: Arc<ColloquialTable>) -> Colloquial {
++        let mut co = Colloquial::with_table_lexicon(table, self.lex.clone());
+         // The shipping setting (docs/spec/semantic-rerank.md §4.4): a first word the table has no `<s>` bigram for is scored by the unigram estimate.
+         co.set_unseen_start_unigram(true);
+-        Ok(co)
++        co
+     }
+ 
+     /// The loaded colloquial table, if any (tests).
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index 0370b80..7fc4c5d 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -97,6 +97,12 @@ pub struct Lexicon {
+     colloq: Vec<Reading>,
+     colloq_syls: HashMap<String, u32>,
+     main_ents: usize,
++    /// Bit `wi` is set when the `wi`-th word of `by_word` came in through overlay-add.tsv or an enabled pack and mcbpmf-data.txt lacks it
++    /// (`is_overlay_only`; the colloquial term's k, docs/spec/semantic-rerank.md §4). Sandhi, names and `--extra-overlay` rows do not set it.
++    overlay_bits: Vec<u64>,
++    /// The words of that kind that sit in no `by_word` entry: colloquial-tagged rows the lexicon dropped (their word does not have one
++    /// character per syllable). Sorted; empty for the shipped data.
++    overlay_extra: Box<[Box<str>]>,
+ }
+ 
+ /// The words added by hand (`manual` rows of overlay-add.tsv) and the rerank-protect words (`Lexicon::with_protected`) as (word, reading):
+@@ -202,17 +208,42 @@ struct Raw {
+     key_len: u32,
+ }
+ 
++/// Where an overlay row comes from (`Builder::feed_overlay`): only `Overlay` and `Pack` rows count for `Lexicon::is_overlay_only`.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum OverlayLayer {
++    Overlay,
++    Sandhi,
++    Names,
++    Pack,
++    Extra,
++}
++
++const SRC_BASE: u8 = 1;
++const SRC_OVL_PACK: u8 = 2;
++
++/// Streaming lexicon builder: `feed_base` once, `feed_overlay` per layer in file order (each text can be dropped right after), then `finish`.
++/// Feeding the layers one by one is the same as feeding their concatenation.
+ #[derive(Default)]
+-struct Builder {
++pub(crate) struct Builder {
+     syl_ids: HashMap<String, u32>,
+     syl_names: Vec<String>,
+     key_pool: Vec<u32>,
+     raw: Vec<Raw>,
+     words: String,
++    /// `SRC_*` flags of each row of `raw`.
++    src: Vec<u8>,
++    base_n: usize,
++    /// The base score error, reported first (`parse` returned it before reading any overlay row).
++    bad_base: Option<Error>,
++    /// A bad overlay row stops reading the overlay (later layers too) but is reported only if no earlier row is a duplicate.
++    bad_row: Option<Error>,
++    manual: ManualSet,
++    /// The colloquial rows (reading, word, score, counts for `is_overlay_only`) in file order, put in after everything else (`finish`).
++    colloq: Vec<(String, String, f64, bool)>,
+ }
+ 
+ impl Builder {
+-    fn push(&mut self, reading: &str, word: &str, score: f64) {
++    fn push(&mut self, reading: &str, word: &str, score: f64, src: u8) {
+         let key_off = self.key_pool.len() as u32;
+         for s in reading.split('-') {
+             let id = match self.syl_ids.get(s) {
+@@ -229,6 +260,68 @@ impl Builder {
+         let ent = Ent { off: self.words.len() as u32, len: word.len() as u32, score };
+         self.words.push_str(word);
+         self.raw.push(Raw { ent, key_off, key_len: self.key_pool.len() as u32 - key_off });
++        self.src.push(src);
++    }
++
++    pub(crate) fn feed_base_line(&mut self, line: &str) {
++        if self.bad_base.is_some() || matches!(line.chars().next(), Some('#') | Some('_')) {
++            return;
++        }
++        let mut it = line.split_whitespace();
++        let (Some(reading), Some(word), Some(score), None) = (it.next(), it.next(), it.next(), it.next()) else {
++            return;
++        };
++        if word.chars().count() != reading.split('-').count() {
++            return;
++        }
++        let Ok(score) = score.parse::<f64>() else {
++            self.bad_base = Some(Error::BadScore { token_len: score.chars().count() });
++            return;
++        };
++        self.push(reading, word, score, SRC_BASE);
++    }
++
++    pub(crate) fn finish_base(&mut self) {
++        self.base_n = self.raw.len();
++    }
++
++    /// The rows of mcbpmf-data.txt (`reading word score`, whitespace separated; `#` / `_` lines, other field counts and rows without one
++    /// syllable per character are skipped).
++    pub(crate) fn feed_base(&mut self, text: &str) {
++        for line in text.lines() {
++            self.feed_base_line(line);
++            if self.bad_base.is_some() {
++                break;
++            }
++        }
++        self.finish_base();
++    }
++
++    /// One row `reading\tword\tscore\ttag` of a layer; nothing once a bad base score or a bad overlay row has been seen.
++    pub(crate) fn feed_overlay_line(&mut self, line: &str, layer: OverlayLayer) {
++        if self.bad_base.is_some() || self.bad_row.is_some() {
++            return;
++        }
++        let counts = matches!(layer, OverlayLayer::Overlay | OverlayLayer::Pack);
++        // The rows carry `tone3::DELTA_NEUTRAL`; the evaluation CLI's `--neutral-delta` moves them with the constant (0.0 otherwise).
++        let shift = tone3::DELTA_NEUTRAL - tone3::neutral_delta();
++        match overlay_row(line) {
++            Some((r, w, s, tag)) if tag == tone3::COLLOQ_TAG => self.colloq.push((r.to_string(), w.to_string(), s + shift, counts)),
++            Some((r, w, s, tag)) => {
++                self.push(r, w, s, if counts { SRC_OVL_PACK } else { 0 });
++                if tag == MANUAL_TAG {
++                    self.manual.push(w, r);
++                }
++            }
++            None => self.bad_row = Some(Error::BadOverlayRow { line_len: line.chars().count() }),
++        }
++    }
++
++    /// Overlay rows of one layer, appended in file order.
++    pub(crate) fn feed_overlay(&mut self, text: &str, layer: OverlayLayer) {
++        for line in text.lines() {
++            self.feed_overlay_line(line, layer);
++        }
+     }
+ }
+ 
+@@ -263,44 +356,9 @@ impl Lexicon {
+     /// `parse_with_variants` with the variant-order step given, so a test can build the lexicon with the step as it was written before.
+     fn parse_applying(text: &str, overlay: Option<&str>, variants: Option<&VariantOrder>, apply: ApplyVariants) -> Result<Lexicon, Error> {
+         let mut b = Builder::default();
+-        for line in text.lines() {
+-            if matches!(line.chars().next(), Some('#') | Some('_')) {
+-                continue;
+-            }
+-            let mut it = line.split_whitespace();
+-            let (Some(reading), Some(word), Some(score), None) = (it.next(), it.next(), it.next(), it.next()) else {
+-                continue;
+-            };
+-            if word.chars().count() != reading.split('-').count() {
+-                continue;
+-            }
+-            let score: f64 = score.parse().map_err(|_| Error::BadScore { token_len: score.chars().count() })?;
+-            b.push(reading, word, score);
+-        }
+-        let base_n = b.raw.len();
+-        // A bad overlay row stops parsing but is reported only if no earlier row is a duplicate.
+-        let mut bad_row = None;
+-        let mut manual = ManualSet::default();
+-        // The colloquial rows (reading, word, score) in file order, put in after everything else (`Builder::finish`).
+-        let mut colloq: Vec<(&str, &str, f64)> = Vec::new();
+-        // The rows carry `tone3::DELTA_NEUTRAL`; the evaluation CLI's `--neutral-delta` moves them with the constant (0.0 otherwise).
+-        let shift = tone3::DELTA_NEUTRAL - tone3::neutral_delta();
+-        for line in overlay.unwrap_or("").lines() {
+-            match overlay_row(line) {
+-                Some((r, w, s, tag)) if tag == tone3::COLLOQ_TAG => colloq.push((r, w, s + shift)),
+-                Some((r, w, s, tag)) => {
+-                    b.push(r, w, s);
+-                    if tag == MANUAL_TAG {
+-                        manual.push(w, r);
+-                    }
+-                }
+-                None => {
+-                    bad_row = Some(Error::BadOverlayRow { line_len: line.chars().count() });
+-                    break;
+-                }
+-            }
+-        }
+-        b.finish(base_n, bad_row, manual, variants, apply, &colloq)
++        b.feed_base(text);
++        b.feed_overlay(overlay.unwrap_or(""), OverlayLayer::Overlay);
++        b.finish(variants, apply)
+     }
+ }
+ 
+@@ -379,9 +437,30 @@ fn apply_variant_order_scanning(raw: &mut [Raw], words: &str, key_pool: &[u32],
+ }
+ 
+ impl Builder {
+-    fn finish(self, base_n: usize, bad_row: Option<Error>, manual: ManualSet, variants: Option<&VariantOrder>, apply: ApplyVariants, colloq_rows: &[(&str, &str, f64)]) -> Result<Lexicon, Error> {
+-        let Builder { syl_ids, syl_names, key_pool, mut raw, words } = self;
++    pub(crate) fn finish(self, variants: Option<&VariantOrder>, apply: ApplyVariants) -> Result<Lexicon, Error> {
++        let Builder { syl_ids, syl_names, key_pool, mut raw, words, src, base_n, bad_base, bad_row, manual, colloq: colloq_rows } = self;
++        if let Some(e) = bad_base {
++            return Err(e);
++        }
+         let n = raw.len();
++        // What the colloquial rows will add (the rows whose word has one character per syllable, the readings they sit under), so `ents`,
++        // `words`, `fkeys` and `colloq` are allocated once at their final size instead of growing past it.
++        let (colloq_ents, colloq_word_bytes, colloq_fkeys, colloq_readings) = {
++            let (mut cnt, mut wbytes, mut fklen, mut rc) = (0usize, 0usize, 0usize, 0usize);
++            let mut seen: HashSet<&str> = HashSet::new();
++            for (r, w, _, _) in &colloq_rows {
++                let klen = r.split('-').count();
++                if w.chars().count() == klen {
++                    cnt += 1;
++                    wbytes += w.len();
++                    if seen.insert(r.as_str()) {
++                        rc += 1;
++                        fklen += klen;
++                    }
++                }
++            }
++            (cnt, wbytes, fklen, rc)
++        };
+         // Variant order, on the file-order rows, before by_word and the per-reading sort read the scores.
+         apply(&mut raw, &words, &key_pool, &syl_ids, variants.map_or(&[][..], |v| &v.rows[..]))?;
+         let key = |f: u32| {
+@@ -395,28 +474,51 @@ impl Builder {
+         // by_word: per distinct word, the first row in file order holding the maximum (strict `>` replaces).
+         let mut widx: Vec<u32> = (0..n as u32).collect();
+         widx.sort_by(|&a, &b| word(a).cmp(word(b)));
+-        let mut winners: Vec<u32> = Vec::new();
++        let nw = (0..n).filter(|&i| i == 0 || word(widx[i]) != word(widx[i - 1])).count();
++        let mut winners: Vec<u32> = Vec::with_capacity(nw);
++        // Per distinct word (`by_word` index `wi`): the bit of `overlay_only` (some overlay or pack row, no base row) and of "has a base row".
++        let mut overlay_bits = vec![0u64; nw / 64 + 1];
++        let mut base_bits = vec![0u64; nw / 64 + 1];
+         let mut i = 0;
+         while i < n {
+             let mut cur = widx[i];
++            let mut flags = src[cur as usize];
+             let mut j = i + 1;
+             while j < n && word(widx[j]) == word(cur) {
++                flags |= src[widx[j] as usize];
+                 if raw[widx[j] as usize].ent.score > raw[cur as usize].ent.score {
+                     cur = widx[j];
+                 }
+                 j += 1;
+             }
++            let wi = winners.len();
++            if flags & SRC_BASE != 0 {
++                base_bits[wi >> 6] |= 1 << (wi & 63);
++            } else if flags & SRC_OVL_PACK != 0 {
++                overlay_bits[wi >> 6] |= 1 << (wi & 63);
++            }
+             winners.push(cur);
+             i = j;
+         }
+         drop(widx);
++        drop(src);
+ 
+         // Group rows by reading (stable: file order kept inside a group).
+         let mut order: Vec<u32> = (0..n as u32).collect();
+         order.sort_by(|&a, &b| key(a).cmp(key(b)));
+         let mut dup: Option<u32> = None;
+-        let mut readings: Vec<Reading> = Vec::new();
+-        let mut fkeys: Vec<u32> = Vec::new();
++        let (reading_count, main_fkeys) = {
++            let (mut rc, mut fk) = (0usize, 0usize);
++            for p in 0..n {
++                if p == 0 || key(order[p]) != key(order[p - 1]) {
++                    rc += 1;
++                    fk += key(order[p]).len();
++                }
++            }
++            (rc, fk)
++        };
++        let mut readings: Vec<Reading> = Vec::with_capacity(reading_count);
++        let mut fkeys: Vec<u32> = Vec::with_capacity(main_fkeys + colloq_fkeys);
+         let mut max_len = 0;
+         let mut s = 0;
+         while s < n {
+@@ -441,6 +543,7 @@ impl Builder {
+             max_len = max_len.max(k.len());
+             s = e;
+         }
++        drop(key_pool);
+         if let Some(f) = dup {
+             return Err(Error::OverlayDuplicate { word_len: word(f).chars().count() });
+         }
+@@ -454,14 +557,39 @@ impl Builder {
+         for (p, &f) in order.iter().enumerate() {
+             pos[f as usize] = p as u32;
+         }
+-        let by_word = winners.iter().map(|&f| pos[f as usize]).collect();
+-        let mut ents: Vec<Ent> = order.iter().map(|&f| raw[f as usize].ent).collect();
++        let by_word: Vec<u32> = winners.iter().map(|&f| pos[f as usize]).collect();
++        drop(winners);
++        drop(pos);
++        let mut ents: Vec<Ent> = Vec::with_capacity(n + colloq_ents);
++        ents.extend(order.iter().map(|&f| raw[f as usize].ent));
++        drop(order);
++        drop(raw);
+         let main_ents = ents.len();
++        overlay_bits.truncate(by_word.len() / 64 + 1);
++        // The colloquial-tagged rows of overlay-add.tsv and the packs count for `overlay_only` too, unless the base has the word.
++        let mut overlay_extra: Vec<Box<str>> = Vec::new();
++        {
++            let at = |p: u32| {
++                let e = &ents[p as usize];
++                &words[e.off as usize..(e.off + e.len) as usize]
++            };
++            for (_, w, _, _) in colloq_rows.iter().filter(|r| r.3) {
++                match by_word.binary_search_by(|&p| at(p).cmp(w.as_str())) {
++                    Ok(wi) if base_bits[wi >> 6] >> (wi & 63) & 1 == 0 => overlay_bits[wi >> 6] |= 1 << (wi & 63),
++                    Ok(_) => {}
++                    Err(_) => overlay_extra.push(w.as_str().into()),
++                }
++            }
++        }
++        drop(base_bits);
++        overlay_extra.sort();
++        overlay_extra.dedup();
+         let (mut fkeys, mut words) = (fkeys, words);
++        words.reserve_exact(colloq_word_bytes);
+         // The colloquial rows: their own syllable numbers after the lexicon's, their readings sorted by key (file order kept under one), best score first.
+         let mut colloq_syls: HashMap<String, u32> = HashMap::new();
+-        let mut rows: Vec<(Vec<u32>, Ent)> = Vec::with_capacity(colloq_rows.len());
+-        for &(reading, word, score) in colloq_rows {
++        let mut rows: Vec<(Vec<u32>, Ent)> = Vec::with_capacity(colloq_ents);
++        for (reading, word, score, _) in colloq_rows.iter().map(|(r, w, s, c)| (r.as_str(), w.as_str(), *s, *c)) {
+             let mut key = Vec::new();
+             for s in reading.split('-') {
+                 let next = (syl_names.len() + colloq_syls.len()) as u32;
+@@ -473,8 +601,9 @@ impl Builder {
+             rows.push((key, Ent { off: words.len() as u32, len: word.len() as u32, score }));
+             words.push_str(word);
+         }
++        drop(colloq_rows);
+         rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.score.partial_cmp(&a.1.score).unwrap_or(std::cmp::Ordering::Equal)));
+-        let mut colloq: Vec<Reading> = Vec::new();
++        let mut colloq: Vec<Reading> = Vec::with_capacity(colloq_readings);
+         for (i, (key, ent)) in rows.iter().enumerate() {
+             if i == 0 || rows[i - 1].0 != *key {
+                 colloq.push(Reading { key_off: fkeys.len() as u32, key_len: key.len() as u32, start: ents.len() as u32 });
+@@ -482,7 +611,8 @@ impl Builder {
+             }
+             ents.push(*ent);
+         }
+-        let mut lex = Lexicon { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual: Arc::new(manual), variants: Vec::new(), tol: OnceLock::new(), colloq, colloq_syls, main_ents };
++        drop(rows);
++        let mut lex = Lexicon { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual: Arc::new(manual), variants: Vec::new(), tol: OnceLock::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice() };
+         let found: Vec<(usize, VariantRow)> = variants.map_or(&[][..], |v| &v.rows[..]).iter().filter_map(|(_, v)| Some((lex.find(&lex.ids(&v.reading))?, v.clone()))).collect();
+         lex.variants = found;
+         lex.words.shrink_to_fit();
+@@ -561,6 +691,14 @@ impl Lexicon {
+         let i = self.colloq.binary_search_by(|r| self.key_of(r).cmp(&ids)).ok()?;
+         Some(self.colloq[i].start as usize..self.colloq.get(i + 1).map_or(self.ents.len(), |n| n.start as usize))
+     }
++    /// Whether `w` came in through overlay-add.tsv or an enabled pack and mcbpmf-data.txt lacks it: the words the colloquial term's k counts
++    /// (`colloquial::Colloquial::k`). Sandhi, names and `--extra-overlay` rows do not count.
++    pub fn is_overlay_only(&self, w: &str) -> bool {
++        match self.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)) {
++            Ok(wi) => self.overlay_bits[wi >> 6] >> (wi & 63) & 1 == 1,
++            Err(_) => self.overlay_extra.binary_search_by(|x| (**x).cmp(w)).is_ok(),
++        }
++    }
+     /// The entry ranges of all colloquial readings (for `CappedLexicon`, which caps their words like any other).
+     pub(crate) fn colloq_ranges(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+         (0..self.colloq.len()).map(|i| self.colloq[i].start as usize..self.colloq.get(i + 1).map_or(self.ents.len(), |n| n.start as usize))
+diff --git a/core/src/tests.rs b/core/src/tests.rs
+index 12c4af7..5dada26 100644
+--- a/core/src/tests.rs
++++ b/core/src/tests.rs
+@@ -331,6 +331,14 @@ fn assert_same_lexicon(a: &Lexicon, b: &Lexicon, what: &str) {
+     }
+     assert_eq!(a.words, b.words, "{what}: words");
+     assert_eq!(a.by_word, b.by_word, "{what}: by_word");
++    assert_eq!(a.colloq.len(), b.colloq.len(), "{what}: colloquial reading count");
++    for (i, (x, y)) in a.colloq.iter().zip(&b.colloq).enumerate() {
++        assert_eq!((x.key_off, x.key_len, x.start), (y.key_off, y.key_len, y.start), "{what}: colloquial reading {i}");
++    }
++    assert_eq!(a.colloq_syls, b.colloq_syls, "{what}: colloquial syllables");
++    assert_eq!(a.main_ents, b.main_ents, "{what}: main_ents");
++    assert_eq!(a.overlay_bits, b.overlay_bits, "{what}: overlay_bits");
++    assert_eq!(a.overlay_extra, b.overlay_extra, "{what}: overlay_extra");
+     assert_eq!(*a.manual, *b.manual, "{what}: manual set");
+     assert_eq!(a.variants, b.variants, "{what}: variant rows");
+ }
+@@ -585,3 +593,519 @@ fn judge_v2_layers() {
+     let other = v(&["ㄔㄨㄢˋ", "ㄌㄧㄢˊ", "ㄕㄣˇ"]);
+     assert!(!Judge2::new(&f, &l, "串聯沉", &other, &[]).ok("串連沈"), "the character pair needs its reading");
+ }
++
++/// A lexicon built layer by layer (`Builder::feed_*`), as `engine::load_lexicon_split` does.
++fn layered(base: &str, layers: &[(&str, OverlayLayer)]) -> Result<Lexicon, Error> {
++    let mut b = Builder::default();
++    b.feed_base(base);
++    for (t, l) in layers {
++        b.feed_overlay(t, *l);
++    }
++    b.finish(None, apply_variant_order)
++}
++
++/// The k words: overlay-add.tsv and pack rows count, sandhi, names and `--extra-overlay` rows do not; any base row of the word (under any
++/// reading) takes it out; a colloquial-tagged word counts like the rows of its layer, also when the lexicon dropped the row.
++#[test]
++fn overlay_only_follows_the_layers() {
++    let base = "a 基 -1.0\nb 共 -1.0\n";
++    let ovl = "a\t疊\t-1.0\t0\nd\t共\t-1.0\t0\nc\t異讀\t-1.0\t0\n";
++    let sandhi = "a\t三\t-1.0\t0\n";
++    let names = "a\t名\t-1.0\t0\nd\t疊名\t-1.0\t0\n";
++    let pack = "a\t包\t-1.0\tacg\n";
++    let extra = "a\t外\t-1.0\t0\n";
++    let l = layered(base, &[(ovl, OverlayLayer::Overlay), (sandhi, OverlayLayer::Sandhi), (names, OverlayLayer::Names), (pack, OverlayLayer::Pack), (extra, OverlayLayer::Extra)]).unwrap();
++    for (w, want) in [("基", false), ("共", false), ("疊", true), ("異讀", true), ("三", false), ("名", false), ("疊名", false), ("包", true), ("外", false), ("無", false)] {
++        assert_eq!(l.is_overlay_only(w), want, "{w}");
++    }
++    // a word under another reading in the base is not overlay-only, and a later layer's row does not change that
++    let l = layered("a 詞 -1.0\n", &[("b\t詞\t-1.0\t0\n", OverlayLayer::Overlay), ("c\t詞\t-1.0\t0\n", OverlayLayer::Pack)]).unwrap();
++    assert!(!l.is_overlay_only("詞"));
++    // the same word in the overlay and in the names: still counted (the overlay row is one of its rows)
++    let l = layered("", &[("a\t詞\t-1.0\t0\n", OverlayLayer::Overlay), ("b\t詞\t-1.0\t0\n", OverlayLayer::Names)]).unwrap();
++    assert!(l.is_overlay_only("詞"));
++}
++
++#[test]
++fn overlay_only_of_colloquial_rows() {
++    let colloq = tone3::COLLOQ_TAG;
++    let base = "a 甲 -1.0\nb 乙 -1.0\n";
++    // 甲 is in the base (not counted); 新 is also an overlay row (counted once through it); 兩字 has one character for one syllable
++    // fewer than its reading says, so the lexicon drops the colloquial row (counted from the extra list); 名單 comes from names (not counted)
++    let ovl = format!("a\t甲\t-1.0\t{colloq}\na\t新\t-1.0\t0\na\t新\t-2.0\t{colloq}\na-b\t兩字\t-1.0\t0\nc\t兩字\t-1.0\t{colloq}\na-b\t孤立\t-1.0\t{colloq}\n");
++    let names = format!("a\t名單\t-1.0\t{colloq}\n");
++    let l = layered(base, &[(&ovl, OverlayLayer::Overlay), (&names, OverlayLayer::Names)]).unwrap();
++    let ok = |w: &str| l.is_overlay_only(w);
++    assert!(!ok("甲") && ok("新") && ok("兩字") && ok("孤立") && !ok("名單"));
++    // 孤立 is no entry of the lexicon (the row has two syllables for one character), so it sits in the extra list only
++    assert!(l.word_info("孤立").is_none());
++    assert_eq!(l.overlay_extra.len(), 1);
++    // a pack row does the same
++    let l = layered(base, &[(&format!("a\t只包\t-1.0\t{colloq}\n"), OverlayLayer::Pack)]).unwrap();
++    assert!(l.is_overlay_only("只包"));
++}
++
++#[test]
++fn layered_build_equals_the_joined_text() {
++    let base = "a 基 -1.0\nb 共 -1.0\na-b 共同 -2.0\n";
++    let layers = [
++        ("a\t疊\t-1.0\tmanual\nd\t共\t-1.5\t0\nc\t異\t-1.0\tcolloq\n", OverlayLayer::Overlay),
++        ("a\t三\t-1.0\t0", OverlayLayer::Sandhi),
++        ("a\t名\t-1.0\t0\n", OverlayLayer::Names),
++        ("c\t包\t-3.0\tacg\n", OverlayLayer::Pack),
++        ("a\t外\t-1.0\t0\n", OverlayLayer::Extra),
++    ];
++    let joined: String = layers.iter().map(|(t, _)| if t.ends_with('\n') { t.to_string() } else { format!("{t}\n") }).collect();
++    let one = Lexicon::parse_with(base, Some(&joined)).unwrap();
++    let many = layered(base, &layers).unwrap();
++    assert_eq!(one.words, many.words);
++    assert_eq!(one.by_word, many.by_word);
++    assert_eq!(one.key_pool, many.key_pool);
++    assert_eq!(one.main_ents, many.main_ents);
++    assert_eq!(one.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>(), many.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>());
++    assert_eq!(*one.manual(), *many.manual());
++}
++
++/// A bad overlay row stops the reading of every later layer; a duplicate before it is reported first; a bad base score comes before both.
++#[test]
++fn layered_error_order() {
++    let bad = "no tabs here\n";
++    let dup = "a\t基\t-1.0\t0\n";
++    let r = layered("a 基 -1.0\n", &[(dup, OverlayLayer::Overlay), (bad, OverlayLayer::Names)]);
++    assert_eq!(r.err(), Some(Error::OverlayDuplicate { word_len: 1 }));
++    let r = layered("a 基 -1.0\n", &[(bad, OverlayLayer::Overlay), (dup, OverlayLayer::Pack)]);
++    assert_eq!(r.err(), Some(Error::BadOverlayRow { line_len: 12 }));
++    let r = layered("a 基 x\n", &[(bad, OverlayLayer::Overlay)]);
++    assert_eq!(r.err(), Some(Error::BadScore { token_len: 1 }));
++    // `parse_with` (one overlay text) gives the same answers
++    assert_eq!(Lexicon::parse_with("a 基 -1.0\n", Some(&format!("{dup}{bad}"))).err(), Some(Error::OverlayDuplicate { word_len: 1 }));
++}
++
++// ---- ITEM-F2 differential oracle: `Builder::finish` as it was at c837ac4f (the `Raw` version, stable sorts, `winners`/`pos`) ----
++// Kept verbatim (renamed `OracleRaw`/`OracleBuilder`) so the test below proves the counted, in-place `Builder::finish` builds the same lexicon, or the same error.
++
++/// File-order row while parsing: an `Ent` plus where its reading ids sit in the key pool.
++struct OracleRaw {
++    ent: Ent,
++    key_off: u32,
++    key_len: u32,
++}
++
++#[derive(Default)]
++struct OracleBuilder {
++    syl_ids: HashMap<String, u32>,
++    syl_names: Vec<String>,
++    key_pool: Vec<u32>,
++    raw: Vec<OracleRaw>,
++    words: String,
++    src: Vec<u8>,
++    base_n: usize,
++    bad_base: Option<Error>,
++    bad_row: Option<Error>,
++    manual: ManualSet,
++    colloq: Vec<(String, String, f64, bool)>,
++}
++
++impl OracleBuilder {
++    fn push(&mut self, reading: &str, word: &str, score: f64, src: u8) {
++        let key_off = self.key_pool.len() as u32;
++        for s in reading.split('-') {
++            let id = match self.syl_ids.get(s) {
++                Some(&i) => i,
++                None => {
++                    let i = self.syl_names.len() as u32;
++                    self.syl_names.push(s.to_string());
++                    self.syl_ids.insert(s.to_string(), i);
++                    i
++                }
++            };
++            self.key_pool.push(id);
++        }
++        let ent = Ent { off: self.words.len() as u32, len: word.len() as u32, score };
++        self.words.push_str(word);
++        self.raw.push(OracleRaw { ent, key_off, key_len: self.key_pool.len() as u32 - key_off });
++        self.src.push(src);
++    }
++
++    /// The rows of mcbpmf-data.txt (`reading word score`, whitespace separated; `#` / `_` lines, other field counts and rows without one
++    /// syllable per character are skipped).
++    fn feed_base(&mut self, text: &str) {
++        for line in text.lines() {
++            if matches!(line.chars().next(), Some('#') | Some('_')) {
++                continue;
++            }
++            let mut it = line.split_whitespace();
++            let (Some(reading), Some(word), Some(score), None) = (it.next(), it.next(), it.next(), it.next()) else {
++                continue;
++            };
++            if word.chars().count() != reading.split('-').count() {
++                continue;
++            }
++            let Ok(score) = score.parse::<f64>() else {
++                self.bad_base = Some(Error::BadScore { token_len: score.chars().count() });
++                break;
++            };
++            self.push(reading, word, score, SRC_BASE);
++        }
++        self.base_n = self.raw.len();
++    }
++
++    /// Overlay rows `reading\tword\tscore\ttag` of one layer, appended in file order.
++    fn feed_overlay(&mut self, text: &str, layer: OverlayLayer) {
++        if self.bad_base.is_some() || self.bad_row.is_some() {
++            return;
++        }
++        let counts = matches!(layer, OverlayLayer::Overlay | OverlayLayer::Pack);
++        // The rows carry `tone3::DELTA_NEUTRAL`; the evaluation CLI's `--neutral-delta` moves them with the constant (0.0 otherwise).
++        let shift = tone3::DELTA_NEUTRAL - tone3::neutral_delta();
++        for line in text.lines() {
++            match overlay_row(line) {
++                Some((r, w, s, tag)) if tag == tone3::COLLOQ_TAG => self.colloq.push((r.to_string(), w.to_string(), s + shift, counts)),
++                Some((r, w, s, tag)) => {
++                    self.push(r, w, s, if counts { SRC_OVL_PACK } else { 0 });
++                    if tag == MANUAL_TAG {
++                        self.manual.push(w, r);
++                    }
++                }
++                None => {
++                    self.bad_row = Some(Error::BadOverlayRow { line_len: line.chars().count() });
++                    break;
++                }
++            }
++        }
++    }
++
++    fn finish(self, variants: Option<&VariantOrder>) -> Result<Lexicon, Error> {
++        let OracleBuilder { syl_ids, syl_names, key_pool, mut raw, words, src, base_n, bad_base, bad_row, manual, colloq: colloq_rows } = self;
++        if let Some(e) = bad_base {
++            return Err(e);
++        }
++        let n = raw.len();
++        // Variant order, on the file-order rows, before by_word and the per-reading sort read the scores.
++        oracle_apply_variant_order(&mut raw, &words, &key_pool, &syl_ids, variants.map_or(&[][..], |v| &v.rows[..]))?;
++        let key = |f: u32| {
++            let r = &raw[f as usize];
++            &key_pool[r.key_off as usize..(r.key_off + r.key_len) as usize]
++        };
++        let word = |f: u32| {
++            let e = &raw[f as usize].ent;
++            &words[e.off as usize..(e.off + e.len) as usize]
++        };
++        // by_word: per distinct word, the first row in file order holding the maximum (strict `>` replaces).
++        let mut widx: Vec<u32> = (0..n as u32).collect();
++        widx.sort_by(|&a, &b| word(a).cmp(word(b)));
++        let mut winners: Vec<u32> = Vec::new();
++        // Per distinct word (`by_word` index `wi`): the bit of `overlay_only` (some overlay or pack row, no base row) and of "has a base row".
++        let mut overlay_bits = vec![0u64; n / 64 + 1];
++        let mut base_bits = vec![0u64; n / 64 + 1];
++        let mut i = 0;
++        while i < n {
++            let mut cur = widx[i];
++            let mut flags = src[cur as usize];
++            let mut j = i + 1;
++            while j < n && word(widx[j]) == word(cur) {
++                flags |= src[widx[j] as usize];
++                if raw[widx[j] as usize].ent.score > raw[cur as usize].ent.score {
++                    cur = widx[j];
++                }
++                j += 1;
++            }
++            let wi = winners.len();
++            if flags & SRC_BASE != 0 {
++                base_bits[wi >> 6] |= 1 << (wi & 63);
++            } else if flags & SRC_OVL_PACK != 0 {
++                overlay_bits[wi >> 6] |= 1 << (wi & 63);
++            }
++            winners.push(cur);
++            i = j;
++        }
++        drop(widx);
++        drop(src);
++
++        // Group rows by reading (stable: file order kept inside a group).
++        let mut order: Vec<u32> = (0..n as u32).collect();
++        order.sort_by(|&a, &b| key(a).cmp(key(b)));
++        let mut dup: Option<u32> = None;
++        let mut readings: Vec<Reading> = Vec::new();
++        let mut fkeys: Vec<u32> = Vec::new();
++        let mut max_len = 0;
++        let mut s = 0;
++        while s < n {
++            let mut e = s + 1;
++            while e < n && key(order[e]) == key(order[s]) {
++                e += 1;
++            }
++            // An overlay row repeating any earlier row of the same reading (base or overlay) is a duplicate.
++            for p in s..e {
++                let f = order[p];
++                if f as usize >= base_n && (s..p).any(|q| word(order[q]) == word(f)) {
++                    dup = Some(dup.map_or(f, |d| d.min(f)));
++                    break;
++                }
++            }
++            order[s..e].sort_by(|&a, &b| {
++                raw[b as usize].ent.score.partial_cmp(&raw[a as usize].ent.score).unwrap_or(std::cmp::Ordering::Equal)
++            });
++            let k = key(order[s]);
++            readings.push(Reading { key_off: fkeys.len() as u32, key_len: k.len() as u32, start: s as u32 });
++            fkeys.extend_from_slice(k);
++            max_len = max_len.max(k.len());
++            s = e;
++        }
++        drop(key_pool);
++        if let Some(f) = dup {
++            return Err(Error::OverlayDuplicate { word_len: word(f).chars().count() });
++        }
++        if let Some(e) = bad_row {
++            return Err(e);
++        }
++        if n == 0 {
++            return Err(Error::EmptyLexicon);
++        }
++        let mut pos = vec![0u32; n];
++        for (p, &f) in order.iter().enumerate() {
++            pos[f as usize] = p as u32;
++        }
++        let by_word: Vec<u32> = winners.iter().map(|&f| pos[f as usize]).collect();
++        drop(winners);
++        drop(pos);
++        let mut ents: Vec<Ent> = order.iter().map(|&f| raw[f as usize].ent).collect();
++        drop(order);
++        drop(raw);
++        let main_ents = ents.len();
++        overlay_bits.truncate(by_word.len() / 64 + 1);
++        // The colloquial-tagged rows of overlay-add.tsv and the packs count for `overlay_only` too, unless the base has the word.
++        let mut overlay_extra: Vec<Box<str>> = Vec::new();
++        {
++            let at = |p: u32| {
++                let e = &ents[p as usize];
++                &words[e.off as usize..(e.off + e.len) as usize]
++            };
++            for (_, w, _, _) in colloq_rows.iter().filter(|r| r.3) {
++                match by_word.binary_search_by(|&p| at(p).cmp(w.as_str())) {
++                    Ok(wi) if base_bits[wi >> 6] >> (wi & 63) & 1 == 0 => overlay_bits[wi >> 6] |= 1 << (wi & 63),
++                    Ok(_) => {}
++                    Err(_) => overlay_extra.push(w.as_str().into()),
++                }
++            }
++        }
++        drop(base_bits);
++        overlay_extra.sort();
++        overlay_extra.dedup();
++        let (mut fkeys, mut words) = (fkeys, words);
++        // The colloquial rows: their own syllable numbers after the lexicon's, their readings sorted by key (file order kept under one), best score first.
++        let mut colloq_syls: HashMap<String, u32> = HashMap::new();
++        let mut rows: Vec<(Vec<u32>, Ent)> = Vec::with_capacity(colloq_rows.len());
++        for (reading, word, score, _) in colloq_rows.iter().map(|(r, w, s, c)| (r.as_str(), w.as_str(), *s, *c)) {
++            let mut key = Vec::new();
++            for s in reading.split('-') {
++                let next = (syl_names.len() + colloq_syls.len()) as u32;
++                key.push(syl_ids.get(s).copied().unwrap_or_else(|| *colloq_syls.entry(s.to_string()).or_insert(next)));
++            }
++            if word.chars().count() != key.len() {
++                continue;
++            }
++            rows.push((key, Ent { off: words.len() as u32, len: word.len() as u32, score }));
++            words.push_str(word);
++        }
++        drop(colloq_rows);
++        rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.score.partial_cmp(&a.1.score).unwrap_or(std::cmp::Ordering::Equal)));
++        let mut colloq: Vec<Reading> = Vec::new();
++        for (i, (key, ent)) in rows.iter().enumerate() {
++            if i == 0 || rows[i - 1].0 != *key {
++                colloq.push(Reading { key_off: fkeys.len() as u32, key_len: key.len() as u32, start: ents.len() as u32 });
++                fkeys.extend_from_slice(key);
++            }
++            ents.push(*ent);
++        }
++        drop(rows);
++        let mut lex = Lexicon { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual: Arc::new(manual), variants: Vec::new(), tol: OnceLock::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice() };
++        let found: Vec<(usize, VariantRow)> = variants.map_or(&[][..], |v| &v.rows[..]).iter().filter_map(|(_, v)| Some((lex.find(&lex.ids(&v.reading))?, v.clone()))).collect();
++        lex.variants = found;
++        lex.words.shrink_to_fit();
++        Ok(lex)
++    }
++}
++
++/// `apply_variant_order` of c837ac4f (one pass), on `OracleRaw` rows.
++fn oracle_apply_variant_order(raw: &mut [OracleRaw], words: &str, key_pool: &[u32], syl_ids: &HashMap<String, u32>, var_rows: &[(usize, VariantRow)]) -> Result<(), Error> {
++    // One pass over the rows collects, per distinct reading a variant row names, the rows under it (file order); the rows are then
++    // applied in table order, reading the scores as the earlier rows left them. (An unknown syllable is reported when its row's turn comes.)
++    let var_ids: Vec<Option<Vec<u32>>> = var_rows.iter().map(|(_, v)| v.reading.iter().map(|s| syl_ids.get(s).copied()).collect()).collect();
++    let mut bucket_of: HashMap<&[u32], usize> = HashMap::new();
++    for ids in var_ids.iter().flatten() {
++        let next = bucket_of.len();
++        bucket_of.entry(ids.as_slice()).or_insert(next);
++    }
++    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); bucket_of.len()];
++    if !bucket_of.is_empty() {
++        for (f, r) in raw.iter().enumerate() {
++            if let Some(&bi) = bucket_of.get(&key_pool[r.key_off as usize..(r.key_off + r.key_len) as usize]) {
++                buckets[bi].push(f);
++            }
++        }
++    }
++    for ((line, v), ids) in var_rows.iter().zip(&var_ids) {
++        let bad = Error::BadVariantOrder { line: *line };
++        let Some(ids) = ids else { return Err(bad) };
++        let rows = &buckets[bucket_of[ids.as_slice()]];
++        let at = |w: &str| -> Vec<usize> {
++            rows.iter()
++                .copied()
++                .filter(|&f| {
++                    let r = &raw[f];
++                    r.ent.len as usize == w.len() && &words[r.ent.off as usize..(r.ent.off + r.ent.len) as usize] == w
++                })
++                .collect()
++        };
++        let (less, more) = (at(&v.less), at(&v.more));
++        let top = more.iter().map(|&f| raw[f].ent.score).fold(f64::NEG_INFINITY, f64::max);
++        if less.is_empty() || more.is_empty() {
++            return Err(bad);
++        }
++        for f in less {
++            raw[f].ent.score = raw[f].ent.score.min(top - VARIANT_GAP);
++        }
++    }
++    Ok(())
++}
++
++/// Both builders on the same layers: the oracle as it was, and the real `Builder`.
++fn oracle_and_new(base: &str, layers: &[(&str, OverlayLayer)], variants: Option<&VariantOrder>) -> (Result<Lexicon, Error>, Result<Lexicon, Error>) {
++    let mut o = OracleBuilder::default();
++    o.feed_base(base);
++    for (t, l) in layers {
++        o.feed_overlay(t, *l);
++    }
++    let mut b = Builder::default();
++    b.feed_base(base);
++    for (t, l) in layers {
++        b.feed_overlay(t, *l);
++    }
++    (o.finish(variants), b.finish(variants, apply_variant_order))
++}
++
++/// The built tables hold no spare room: `ents` (the colloquial rows counted in before it is filled), the key pool and the readings.
++fn assert_allocated_exactly(l: &Lexicon, what: &str) {
++    assert_eq!(l.ents.capacity(), l.ents.len(), "{what}: ents capacity");
++    assert_eq!(l.key_pool.capacity(), l.key_pool.len(), "{what}: key_pool capacity");
++    assert_eq!(l.readings.capacity(), l.readings.len(), "{what}: readings capacity");
++    assert_eq!(l.by_word.capacity(), l.by_word.len(), "{what}: by_word capacity");
++}
++
++fn assert_oracle_agrees(base: &str, layers: &[(&str, OverlayLayer)], variants: Option<&VariantOrder>, what: &str) -> Result<Lexicon, Error> {
++    let (old, new) = oracle_and_new(base, layers, variants);
++    match (&old, &new) {
++        (Ok(o), Ok(n)) => assert_same_lexicon(n, o, what),
++        (Err(o), Err(n)) => assert_eq!(n, o, "{what}: error"),
++        _ => panic!("{what}: oracle {:?}, new {:?}", old.as_ref().err(), new.as_ref().err()),
++    }
++    new
++}
++
++/// A distinct one-character word.
++fn han(i: u32) -> char {
++    char::from_u32(0x4E00 + i).unwrap()
++}
++
++/// The (a)(b)(c) inputs of the contract, each in file order that is not reading order. Returns (base, overlay) texts.
++/// (a) reading `a`: 40 rows with distinct words, 40 rows of reading `b` between them in the file; an overlay row repeats a base row of `a`
++/// when `dup` (it comes after that base row in the file).
++fn synthetic_a(dup: bool) -> (String, String) {
++    let mut base = String::new();
++    for i in 0..40u32 {
++        base.push_str(&format!("b {} -{}.0\n", han(0x100 + i), i % 5));
++        base.push_str(&format!("a {} -{}.5\n", han(i), i % 3));
++    }
++    let overlay = if dup { format!("a\t{}\t-9.0\t0\n", han(7)) } else { "a\t新\t-9.0\t0\n".to_string() };
++    (base, overlay)
++}
++
++/// (b) reading `a`: 48 rows of one score `-2.0` interleaved with rows of a higher and a lower score (the score sequence is not monotone).
++fn synthetic_b() -> String {
++    let mut base = String::new();
++    for i in 0..48u32 {
++        base.push_str(&format!("a {} -2.0\n", han(i)));
++        base.push_str(&format!("a {} -{}.0\n", han(0x100 + i), 1 + (i % 2)));
++        if i % 3 == 0 {
++            base.push_str(&format!("a {} -{}.0\n", han(0x200 + i), 3 + (i % 4)));
++        }
++        base.push_str("a 零 -2.0\n");
++    }
++    base
++}
++
++/// (c) the word 共 under 40 readings `r00`..`r39` with one score (more under other words), the file order the reverse of the readings' order.
++fn synthetic_c() -> (String, String) {
++    let mut base = String::new();
++    for i in (0..40u32).rev() {
++        base.push_str(&format!("r{:02} 共 -1.0\n", i));
++        base.push_str(&format!("r{:02} {} -1.0\n", i, han(i)));
++    }
++    // the overlay gives the same word again at the same score under more readings (not at the base's)
++    let mut overlay = String::new();
++    for i in (40..60).rev() {
++        overlay.push_str(&format!("r{:02}\t共\t-1.0\t0\n", i));
++    }
++    (base, overlay)
++}
++
++#[test]
++fn builder_finish_equals_the_c837ac4f_oracle() {
++    // The shipped data, no pack and every pack: the layers as `load_lexicon_split` reads them, through the real loader.
++    let (dir, packs) = (data_root().join("data/lexicon"), data_root().join("data/packs"));
++    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
++    let table = VariantOrder::parse(&read("variant-order.tsv")).unwrap();
++    for mask in [0, engine::PACK_ALL] {
++        let pack_text = engine::read_packs_detailed(&packs, mask).unwrap();
++        let (base, overlay, sandhi, names) = (read("mcbpmf-data.txt"), read("overlay-add.tsv"), read("sandhi-add.tsv"), read("names-add.tsv"));
++        let layers = [(&overlay[..], OverlayLayer::Overlay), (&sandhi[..], OverlayLayer::Sandhi), (&names[..], OverlayLayer::Names), (&pack_text[..], OverlayLayer::Pack)];
++        let mut o = OracleBuilder::default();
++        o.feed_base(&base);
++        for (t, l) in layers {
++            o.feed_overlay(t, l);
++        }
++        let old = o.finish(Some(&table)).unwrap().with_protected(&read("rerank-protect.tsv")).unwrap();
++        let (new, _) = engine::load_lexicon_packs_detailed(&dir, Some((&packs, mask))).unwrap();
++        assert!(new.variants.len() > 10 && new.ents.len() > 500_000, "the shipped data");
++        assert_same_lexicon(&new, &old, &format!("shipped data, mask {mask}"));
++        assert_allocated_exactly(&new, &format!("shipped data, mask {mask}"));
++        // and the in-memory way (`feed_base`, `feed_overlay`)
++        let (old2, new2) = oracle_and_new(&base, &layers, Some(&table));
++        assert_same_lexicon(&new2.unwrap(), &old2.unwrap(), &format!("shipped data fed as text, mask {mask}"));
++    }
++
++    // (a) one reading group of 40 rows, interleaved with 40 rows of another reading; the duplicate is an overlay row after its base row
++    let (base, overlay) = synthetic_a(true);
++    let r = assert_oracle_agrees(&base, &[(&overlay, OverlayLayer::Overlay)], None, "a, duplicate");
++    assert_eq!(r.err(), Some(Error::OverlayDuplicate { word_len: 1 }));
++    let (base, overlay) = synthetic_a(false);
++    assert_oracle_agrees(&base, &[(&overlay, OverlayLayer::Overlay)], None, "a, no duplicate").unwrap();
++    // (b) 48+ rows of one reading and one score among higher and lower scores
++    let b = synthetic_b();
++    assert_oracle_agrees(&b, &[], None, "b").unwrap();
++    // (c) one word, one score, 60 readings, file order the reverse of the readings' order
++    let (base, overlay) = synthetic_c();
++    let l = assert_oracle_agrees(&base, &[(&overlay, OverlayLayer::Overlay)], None, "c").unwrap();
++    // the winner is the first of them in the file: reading r39 (the base text starts with it)
++    let word_of = |p: u32| &l.words[l.ents[p as usize].off as usize..(l.ents[p as usize].off + l.ents[p as usize].len) as usize];
++    let pos = l.by_word[l.by_word.binary_search_by(|&p| word_of(p).cmp("共")).unwrap()];
++    let ri = l.readings.partition_point(|r| r.start <= pos) - 1;
++    let key = &l.key_pool[l.readings[ri].key_off as usize..(l.readings[ri].key_off + l.readings[ri].key_len) as usize];
++    assert_eq!(key.iter().map(|&s| l.syl_names[s as usize].as_str()).collect::<Vec<_>>(), ["r39"]);
++
++    // the layers' flags and the colloquial rows go through the same code: a mixed input with both
++    let ovl = format!("a\t疊\t-1.0\tmanual\nd\t共\t-1.5\t0\nc\t異\t-1.0\t{c}\nz\t只在補位\t-1.0\t{c}\n", c = tone3::COLLOQ_TAG);
++    let l = assert_oracle_agrees("a 基 -1.0\nb 共 -1.0\na-b 共同 -2.0\n", &[(&ovl, OverlayLayer::Overlay), ("a\t三\t-1.0\t0", OverlayLayer::Sandhi), ("a\t名\t-1.0\t0\n", OverlayLayer::Names), ("c\t包\t-3.0\tacg\n", OverlayLayer::Pack), ("a\t外\t-1.0\t0\n", OverlayLayer::Extra)], None, "mixed").unwrap();
++    assert_allocated_exactly(&l, "mixed");
++
++    // the error paths (`Result`s equal)
++    let bad = "no tabs here\n";
++    let dup = "a\t基\t-1.0\t0\n";
++    assert_eq!(assert_oracle_agrees("a 基 -1.0\n", &[(dup, OverlayLayer::Overlay), (bad, OverlayLayer::Names)], None, "dup then bad").err(), Some(Error::OverlayDuplicate { word_len: 1 }));
++    assert_eq!(assert_oracle_agrees("a 基 -1.0\n", &[(bad, OverlayLayer::Overlay), (dup, OverlayLayer::Pack)], None, "bad then dup").err(), Some(Error::BadOverlayRow { line_len: 12 }));
++    assert_eq!(assert_oracle_agrees("a 基 x\n", &[(bad, OverlayLayer::Overlay)], None, "bad base").err(), Some(Error::BadScore { token_len: 1 }));
++    assert_eq!(assert_oracle_agrees("# nothing\n", &[], None, "empty").err(), Some(Error::EmptyLexicon));
++    let vt = VariantOrder::parse("a\t乙\t不在\tt\n").unwrap();
++    assert_eq!(assert_oracle_agrees("a 甲 -1\na 乙 -2\n", &[], Some(&vt), "variant").err(), Some(Error::BadVariantOrder { line: 1 }));
++}
+diff --git a/core/tests/colloquial_overlay_bits.rs b/core/tests/colloquial_overlay_bits.rs
+new file mode 100644
+index 0000000..bb91eda
+--- /dev/null
++++ b/core/tests/colloquial_overlay_bits.rs
+@@ -0,0 +1,55 @@
++//! `Lexicon::is_overlay_only` against the word sets `Colloquial::with_table` builds from the files (the way k was counted before the lexicon
++//! carried the bits): every word of every shipped file, no pack and all five packs, must agree (docs/spec/semantic-rerank.md §4).
++use core::colloquial::{Colloquial, ColloquialTable};
++use core::engine::{load_lexicon_packs, read_packs_detailed, PACK_ACG, PACK_BEAUTY, PACK_IT, PACK_MEME, PACK_QUOTES};
++use std::collections::BTreeSet;
++use std::path::{Path, PathBuf};
++use std::sync::Arc;
++
++fn root() -> PathBuf {
++    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
++}
++
++fn read(p: PathBuf) -> String {
++    std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("cannot read {}", p.display()))
++}
++
++#[test]
++fn bits_equal_the_file_sets_for_every_word() {
++    let table = root().join("data/lm/colloquial.sjlm");
++    assert!(table.exists(), "data/lm/colloquial.sjlm is needed: see data/*.sha256");
++    let table = Arc::new(ColloquialTable::load(&table).unwrap());
++    let (dir, packs) = (root().join("data/lexicon"), root().join("data/packs"));
++    let base = read(dir.join("mcbpmf-data.txt"));
++    for mask in [0, PACK_ACG | PACK_QUOTES | PACK_IT | PACK_MEME | PACK_BEAUTY] {
++        let (lex, _) = load_lexicon_packs(&dir, Some((&packs, mask))).unwrap();
++        let pack_text = read_packs_detailed(&packs, mask).unwrap();
++        let overlay = std::fs::File::open(dir.join("overlay-add.tsv")).unwrap();
++        let old = Colloquial::with_table(table.clone(), &base, std::io::BufReader::new(overlay), Some(&pack_text)).unwrap();
++        let mut words: BTreeSet<String> = BTreeSet::new();
++        for l in base.lines() {
++            words.extend(l.split_whitespace().nth(1).map(String::from));
++        }
++        let mut texts = vec![read(dir.join("overlay-add.tsv")), read(dir.join("sandhi-add.tsv")), read(dir.join("names-add.tsv")), pack_text];
++        texts.push(String::new());
++        for t in &texts {
++            words.extend(t.lines().filter_map(|l| l.split('\t').nth(1)).map(String::from));
++        }
++        words.insert("不在任何表".to_string());
++        let (mut yes, mut diff) = (0, Vec::new());
++        for w in &words {
++            let was = old.k(&[w.as_str()]) > 0;
++            yes += was as usize;
++            if lex.is_overlay_only(w) != was {
++                diff.push(w.clone());
++            }
++        }
++        assert!(diff.is_empty(), "mask {mask}: {} words differ, first {:?}", diff.len(), &diff[..diff.len().min(5)]);
++        assert!(yes > 1000, "mask {mask}: only {yes} overlay-only words, the comparison is empty");
++        // the three colloquial-tagged rows of overlay-add.tsv are counted like the old set did (unless the base has the word)
++        for l in read(dir.join("overlay-add.tsv")).lines().filter(|l| l.ends_with("\tcolloq")) {
++            let w = l.split('\t').nth(1).unwrap();
++            assert_eq!(lex.is_overlay_only(w), old.k(&[w]) > 0, "{w}");
++        }
++    }
++}
+diff --git a/docs/spec/lexicon-and-packs.md b/docs/spec/lexicon-and-packs.md
+index 20da3b2..3abf073 100644
+--- a/docs/spec/lexicon-and-packs.md
++++ b/docs/spec/lexicon-and-packs.md
+@@ -24,9 +24,9 @@
+ - `rerank-protect.tsv`（重排保護詞，§2.12）不是詞庫的一層，不加詞、不改分數：上表各層合併之後才讀，缺檔或有一列不成立都是載入失敗。
+ - `names-english.txt`（名單層的英文寫法，§3.1）屬於名單層，但不是解碼的一層：一行一個英文寫法、沒有讀音與標籤欄，編進核心而不是載入的檔，所以沒有缺檔的情況，評測 CLI 的 `--no-names` 也不影響它；只在英文段結束時換大小寫（`docs/spec/english-mixed.md` §4.4）。
+ - `mixed-words.tsv`（中英混合詞，`docs/spec/english-mixed.md` §5.7）也不是詞庫的一層：候選清單多一項，解碼器在英文 token 後面把它的列當成一個可以選的詞（`docs/spec/decoder.md` §4.7），Shift＋字母的英文段照它切分、列預測；選用，缺檔或有一列不合規就整張不載入、不回錯誤。
+-- 載入順序（`engine::load_lexicon_split`）：基底；接著疊加層文字 = `overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`、詞包列（動漫詞包先讀，其餘詞包依 `PACK_FILES` 的順序：動漫、經典台詞、資訊、迷因、美妝）、評測專用的 `--extra-overlay` 檔；每一段之間補一個換行。同一個讀音下的所有列最後一起穩定排序（見 §1.3）。
++- 載入順序（`engine::load_lexicon_split`）：基底（`mcbpmf-data.txt`）；接著依序 `overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`（評測 CLI 的 `--no-names` 略過名單層）、詞包列（動漫詞包先讀，其餘詞包依 `PACK_FILES` 的順序：動漫、經典台詞、資訊、迷因、美妝）、評測專用的 `--extra-overlay` 檔。每一層依序串流餵給 `Builder`（`feed_base_line`／`feed_overlay_line`，層別 `OverlayLayer`），不再把各層接成一個 21 MB 的大字串；效果等同依這個順序把各層文字串接成一份，每一段之間補一個換行。基底與前三層（`mcbpmf-data.txt`、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`）單趟用 64 KiB 的 `BufReader`（`engine::stream_lines`）逐行讀進 `Builder`，沒有任何一個檔案的整份文字留在記憶體裡；詞包列與 `--extra-overlay` 檔在它們之後讀（`feed_overlay`）。讀檔失敗回報的是依這個順序最先壞的檔；壞列與壞基底分數的停止規則照舊：壞基底分數最先回報，壞疊加層列使後面所有層的列都不再餵入（檔案照樣讀完），`OverlayDuplicate` 先於 `BadOverlayRow`。同一個讀音下的所有列最後一起穩定排序（見 §1.3）。
+ - 一個要求的詞包，檔案不存在時什麼都不貢獻（引擎和沒有它逐位元組相同）；檔案存在卻讀不了或解析失敗是載入失敗。C ABI 與評測 CLI 的差別在 §4.1。
+-- 封頂用的文字（`engine::capping_overlay`）= `overlay-add.tsv`、`names-add.tsv`、詞包列（沒有 `sandhi-add.tsv`）。封頂規則見 §1.4。
++- 封頂用的文字（`engine::capping_overlay`）= `overlay-add.tsv`、`names-add.tsv`、詞包列（沒有 `sandhi-add.tsv`）。封頂規則見 §1.4。封頂用的文字另外讀、另外接（`capping_overlay` 與 `pack_text` 仍留著，串流化歸 ITEM-F4），不是詞庫載入的那一份。
+ - 疊加層、名單層、詞包彼此的詞串不可重複：同一個（讀音, 詞）在兩個檔都有，核心載入時回 `OverlayDuplicate`（引擎建立失敗）；封頂又是依字串封頂所有讀音，所以各建置工具另外要求「新層的詞串不在任何既有層的任何讀音下」。`data/packs/meme-add.tsv`（迷因詞包，位元 8）存在時，各工具把它的詞也當作已佔用；它的內容與建置見 §9。
+ 
+ ### 1.2 檔案格式與解析規則
+@@ -42,6 +42,7 @@
+ 
+ - 每個讀音下的詞依分數由高到低排；同分時基底在前、疊加層依檔案順序。實作是「先照檔案順序收齊所有列，再對每個讀音各做一次穩定排序」，沒有另外建舊式的對照表。
+ - 每個詞字串另有一個「勝出的列」（`by_word`）：同一個詞出現在好幾列時取分數最高的；同分取檔案裡最前面的（嚴格較大才取代）。
++- 建置（`Builder::finish`）照實際數量一次配好完成後的表：`by_word` 的暫存 `winners` 與兩張位元表照不同詞數、`readings` 與 `fkeys` 照讀音數與讀音鍵總長（含常談列的讀音）、`ents` 照主表列數加上常談補位列數、`words` 照常談詞的位元組數，所以建好的 `ents`、`key_pool`、`readings`、`by_word` 容量等於長度（`builder_finish_equals_the_c837ac4f_oracle` 斷言）。原因：macOS 的配置器對超過約 1 MiB 的區塊，釋放之後仍把它算在行程的足跡裡到結束，所以降低尖峰靠的是不留整份文字、不讓表倍增再留下舊區塊，不是提早釋放；以前 `ents` 剛好配滿之後又被 13 筆常談列倍增（8.6 → 17.3 MB）。
+ - 結構（`core/src/lib.rs`，`Lexicon`）：
+ 
+ | 欄位 | 內容 |
+@@ -52,12 +53,15 @@
+ | `ents` | 每個詞一筆（`off`、`len`、`score`），16 位元組，依讀音分組、組內分數由高到低 |
+ | `words` | 一整塊 UTF-8，`(off, len)` 切出詞 |
+ | `by_word` | 每個不同詞的勝出列的位置，依詞的位元組排序，每個 4 位元組 |
++| `overlay_bits` | 每個 `by_word` 項一個位元（`Vec<u64>`）：該詞有疊加層（`overlay-add.tsv`）或詞包的列、`mcbpmf-data.txt` 在任何讀音下都沒有它；`sandhi-add.tsv`、`names-add.tsv` 與 `--extra-overlay` 的列不設這個位元。標籤 `colloq` 的列照它所在層的規則算（建置時補位）。`Lexicon::is_overlay_only(w)` 讀它（對 `by_word` 二分搜尋，命中就查位元），是常談項 k 的詞集（`docs/spec/semantic-rerank.md` §4.1） |
++| `overlay_extra` | 同一種詞、但詞庫丟掉了它的列（`colloq` 列的字數不等於音節數），所以不在 `by_word` 裡：排序的字串陣列，正式資料是空的、不佔堆；`is_overlay_only` 在 `by_word` 找不到時二分搜尋它 |
+ 
+ - 查詢全用二分搜尋：讀音（`&[String]` 每次解碼先轉成編號，不認得的音節是 `u32::MAX`）、詞（依位元組）；由詞反查讀音用 `readings[].start` 的 `partition_point`。
+ - 分數維持 `f64`；只用標準函式庫，沒有 `unsafe`、沒有 mmap；資料在執行時從文字檔解析。
+ - 公開的只有 `max_len`、`reading_count()`、`entries(&[String])`、`word_info(&str)` 等讀取函式，欄位都是私有的。
+ - 記憶體：這個結構落地時量過，載入 50 萬列疊加後的 `shanjie-eval --set dev --limit 302` 峰值常駐記憶體約 87 MB（只載基底約 37 MB）；詞庫之後變大（疊加層約 36 萬列、名單層約 2 千列、詞包再加），這些數字只當量級。
+-- 驗證：`core/src/tests.rs` 的 `learner_word_score_takes_last_duplicate`、`overlay_duplicate_within_overlay_is_error`、`overlay_bad_rows_report_length_only`（結構改寫不能改變這三個行為）；`cli/tests/golden.rs` 的 `matches_s1_references_byte_for_byte` 逐位元組比 `eval/golden/s1-dev302.txt`、`s1-dev302-nooverlay.txt`、`s1-overlay-sets.txt`，`unigram.txt` 在 `--no-overlay` 下比對。
++- ITEM-F2 的量測（Mac、交錯 3 輪、量測時 1 分鐘負載 4.3–5.9，對 F2 之前的 `ae8779ea`）：建詞庫的尖峰（`/usr/bin/time -l shanjie-eval --rows <單列檔>`，不帶 `--lm`，peak memory footprint）84.38／84.13／84.07 MB → 62.83／57.44／57.57 MB（中位數少約 25.3 MiB）；一個引擎常駐（`pack_switch_bench memory data/lexicon data/packs data/lm 31 0 2 shared` 的 `one_engine_mib`）180／180／180 → 151／151／151；載入常談表（`pack_switch_bench phases … 31 5` 的 `load_colloquial` ms_median）152／183／126 → 15.6／13.0／13.1；`new_with_packs` ms_median 216／227／183 → 249／190／224（中位數比 1.04）。同一批對照：只做 c837ac4f 的版本尖峰 78.09／74.94／74.96 MB；另一種做法（建置前多讀一趟只數數量、原地重排、不穩定排序）尖峰 41.2 MB，但 `new_with_packs` 約 310–333 ms（慢約 50%），所以沒有採用。macOS 的配置器不歸還大區塊，這些數字是這個平台的；其他平台沒有量。
++- 驗證：`core/src/tests.rs` 的 `learner_word_score_takes_last_duplicate`、`overlay_duplicate_within_overlay_is_error`、`overlay_bad_rows_report_length_only`（結構改寫不能改變這三個行為）；`core/src/tests.rs` 的 `builder_finish_equals_the_c837ac4f_oracle`（把改前的 `Builder::finish`——`Raw` 版、穩定排序——原樣留成測試用的對照，對正式資料（無詞包與全詞包）與同讀音同分超過 32 列、同詞同分散在不同讀音的合成輸入，逐項比對 `readings`、`key_pool`、`ents`、`words`、`by_word`、`colloq`、`overlay_bits`、`overlay_extra`，錯誤路徑比整個 `Result`，並斷言建好的表沒有多餘容量）、`layered_build_equals_the_joined_text`、`layered_error_order`、`overlay_only_follows_the_layers`；`core/tests/colloquial_overlay_bits.rs` 逐詞比對 `is_overlay_only` 與檔案詞集；`cli/tests/golden.rs` 的 `matches_s1_references_byte_for_byte` 逐位元組比 `eval/golden/s1-dev302.txt`、`s1-dev302-nooverlay.txt`、`s1-overlay-sets.txt`，`unigram.txt` 在 `--no-overlay` 下比對。
+ 
+ ### 1.4 封頂（只寫與詞包有關的部分）
+ 
+diff --git a/docs/spec/semantic-rerank.md b/docs/spec/semantic-rerank.md
+index 9fb3e44..f209323 100644
+--- a/docs/spec/semantic-rerank.md
++++ b/docs/spec/semantic-rerank.md
+@@ -152,7 +152,7 @@ k（前文鍵）怎麼來見 5.2。k 對版本 1 到 4 的模型：`SENTINEL`（
+ 對一個候選的斷詞 `words`（詞列）：
+ 
+ - `lc(words)`：從 `<s>` 起，對每個詞 w_i 加 log10 P(w_i | w_{i−1})，最後加 log10 P(`</s>` | w_k)。P 用表自己的二元機率，退到 (c(w) + 1) / (N + V + 1)（N 為總數、V 含 `<s>` 與 `</s>`；表外的詞 c = 0）；結尾項退到表的句末率（`Lm::eos`，λ = 1）。
+-- `k(words)`：詞在疊加層集合、不在基本詞表的詞數（重複算）。疊加層 = `overlay-add.tsv` 加上引擎建立時讀進來的詞包列；不含 `names-add.tsv`、`sandhi-add.tsv`。基本詞表讀 `mcbpmf-data.txt`：三欄、第一字元不是 `#`、`_`、每個音節一個字（`-` 分隔的音節數等於詞的字數）、分數欄是數字（不是數字回 `ColloquialError::Lexicon`）；疊加層與詞包列是恰好四欄的 tab 分隔列，詞在第二欄。載入後只留「疊加層有、基本詞表沒有」的詞（兩個完整集合不留，留著會多約 10 MiB 尖峰記憶體）。
++- `k(words)`：詞在疊加層集合、不在基本詞表的詞數（重複算）。疊加層 = `overlay-add.tsv` 加上引擎建立時讀進來的詞包列；不含 `names-add.tsv`、`sandhi-add.tsv`、評測專用的 `--extra-overlay` 檔。引擎與評測 CLI 的詞集直接取自已建好的詞庫：`Lexicon` 建置時（`Builder::finish`）依每個詞字串的來源記一個位元（疊加層或詞包有列、基本詞表任何讀音下都沒有該詞；標籤 `colloq` 的列照它所在層的規則算，詞庫丟掉的列記在 `overlay_extra`），查詢是 `Lexicon::is_overlay_only`，不另讀 `mcbpmf-data.txt`、`overlay-add.tsv`，也不留兩個完整的字串集合。基本詞表的列是 `mcbpmf-data.txt` 裡三欄、第一字元不是 `#`、`_`、每個音節一個字（`-` 分隔的音節數等於詞的字數）的列（分數欄不是數字是載入失敗，見 `docs/spec/lexicon-and-packs.md` §1.2）；疊加層與詞包列是恰好四欄的 tab 分隔列，詞在第二欄。沒有詞庫的測試與工具走 `Colloquial::load_from_dir`／`with_table`（`OverlayMask::Set`）：從檔案讀同樣的兩個詞集、只留「疊加層有、基本詞表沒有」的詞，分數欄不是數字回 `ColloquialError::Lexicon`；`core/tests/colloquial_overlay_bits.rs` 的 `bits_equal_the_file_sets_for_every_word` 逐詞比對兩條路徑（正式資料，無詞包與全詞包），`core/src/tests.rs` 的 `overlay_only_follows_the_layers`、`overlay_only_of_colloquial_rows` 用合成輸入鎖住各層的算法。
+ - `col(words) = lc − GAMMA_PER_MU·k`，`GAMMA_PER_MU = 0.5`。
+ 
+ ### 4.2 融合
+@@ -188,12 +188,12 @@ k（前文鍵）怎麼來見 5.2。k 對版本 1 到 4 的模型：`SENTINEL`（
+ 
+ ### 4.6 載入、打包、CLI 與重播
+ 
+-- `Engine::load_colloquial(path)`：從引擎建立時的詞庫資料夾讀 `mcbpmf-data.txt` 與 `overlay-add.tsv`，詞包列用引擎自己留著的 `pack_text`（不另找詞包檔）；可在 `load_lm`、`load_tinylm` 之前或之後呼叫。失敗（沒有資料夾、檔案讀不到或格式錯）回 `LoadFailed`，原本的表（或沒有）保持不變，並作廢進行中的工作。載入常談表時尖峰記憶體多 16 至 21 MiB（Mac、3 次、`/usr/bin/time -l`）。
+-- 表與詞集分開：讀進來的表（`ColloquialTable`，建好後不變）可以由多個引擎共用（`Arc`）；k 的詞集（`overlay_only`）依每個引擎自己的詞包列各建一份（`Colloquial::with_table`）。從另一個引擎的共用部分建引擎（`Engine::new_shared`，`docs/spec/c-abi.md` §5.4）時沿用來源引擎的表、重建詞集，和 `load_colloquial` 建詞集是同一段程式。
++- `Engine::load_colloquial(path)`：k 的詞集直接取自引擎自己的 `Lexicon`（`Colloquial::with_table_lexicon`，`Lexicon::is_overlay_only`；引擎建立時的 `mcbpmf-data.txt`、`overlay-add.tsv` 與詞包列都已併在裡面），不再重讀這兩個檔，也不用 `pack_text`；可在 `load_lm`、`load_tinylm` 之前或之後呼叫。失敗（沒有詞庫資料夾，或 `colloquial.sjlm` 讀不到或格式錯）回 `LoadFailed`，原本的表（或沒有）保持不變，並作廢進行中的工作。載入常談表的額外尖峰記憶體見 `docs/spec/lexicon-and-packs.md` §1.3 的量測。
++- 表與詞集分開：讀進來的表（`ColloquialTable`，建好後不變）可以由多個引擎共用（`Arc`）；k 的詞集在每個引擎自己的 `Lexicon` 裡（`overlay_bits`、`overlay_extra`；`OverlayMask::Bits(Arc<Lexicon>)`），所以依每個引擎自己的詞包各有一份，不另外配置集合。`Colloquial::with_table`（`OverlayMask::Set`）保留給沒有 `Lexicon` 的測試與工具。從另一個引擎的共用部分建引擎（`Engine::new_shared`，`docs/spec/c-abi.md` §5.4）時沿用來源引擎的表、詞集取自新引擎自己的 `Lexicon`，和 `load_colloquial` 是同一段程式（`Engine::colloquial_on`）。
+ - FFI `shanjie_engine_load_colloquial(engine, path)`：回傳碼同 `load_tinylm`（見 7）；子程序輸出不帶路徑。
+ - App：殼的 `build()` 在 `load_tinylm` **成功之後**才載入 `Resources/colloquial.sjlm`；失敗只記一行（靜態字串加回傳碼），照沒有常談表重排。沒有獨立的設定開關：跟著語意校正開關與強度走。
+ - selftest（8.4）要求常談在效：載入回 0，且在聊天、標準強度、前文「這間店的蛋糕很好吃」下打 dev302 第 108 列的讀音，第一次顯示是「你要不要嚐嚐看」（n-gram 與不帶常談的重排都是「你要不要常常看」）。
+-- 評測 CLI `--colloquial-core FILE`：用同一個 `Colloquial::load_from_dir` 載入（詞包列是 `--packs` 讀的同一份），每列依 4.3 的條件用 `rerank_colloquial` 或 `rerank`，不拒絕任何設定（書面、沒有 `--tinylm` 就照條件不加常談項）；檔案不存在在開始前就報錯。`--tinylm-paired`（沒有值）把這次 `--tinylm` 載入的模型當成配對模型：模型雜湊的條件當成成立，聊天設定與載入常談表兩個條件照舊；要同時有 `--tinylm` 與 `--colloquial-core`，否則是用法錯誤；核心的 `colloquial::applies`、引擎、App 與重播都不受影響。摘要行設定標記 `+colloq:<表 SHA-256 前 8 碼>`，溫和版開著（出貨預設）不加尾碼，關掉加 `+us0`，`--colloquial-first-unigram` 加 `+fu`；給了 `--tinylm-paired` 時接著加 `+pair:<會意檔 SHA-256 前 8 碼>`（模型本來就是配對檔時選字不變，標記照樣加）。聊天設定載入了常談表、常談項卻沒有作用時（沒有 `--tinylm`，或會意檔不是配對檔又沒給 `--tinylm-paired`），標記寫成 `-colloq:<表 SHA-256 前 8 碼>`（尾碼照上），整行不含 `+colloq:`，stderr 印一行說明原因與 `--tinylm-paired`；書面設定照舊 `+colloq:`（書面本來就不套常談項）。`--tinylm-scores` 在常談實際跑過的列（聊天、配對檔或 `--tinylm-paired`、有 `ll`）最後多一個 `"col": [...]`，每個候選一項，不是有限值的是 `null`（這一列的 `c` 是退路的 plain pick）。
++- 評測 CLI `--colloquial-core FILE`：在 `load_with_packs` 之後用 `Colloquial::load_with_lexicon` 載入，詞集取自同一個 `Arc<Lexicon>`（所以是 `--packs` 的詞包列；`--extra-overlay` 的列不計入 k），每列依 4.3 的條件用 `rerank_colloquial` 或 `rerank`，不拒絕任何設定（書面、沒有 `--tinylm` 就照條件不加常談項）；檔案不存在在開始前就報錯。`--tinylm-paired`（沒有值）把這次 `--tinylm` 載入的模型當成配對模型：模型雜湊的條件當成成立，聊天設定與載入常談表兩個條件照舊；要同時有 `--tinylm` 與 `--colloquial-core`，否則是用法錯誤；核心的 `colloquial::applies`、引擎、App 與重播都不受影響。摘要行設定標記 `+colloq:<表 SHA-256 前 8 碼>`，溫和版開著（出貨預設）不加尾碼，關掉加 `+us0`，`--colloquial-first-unigram` 加 `+fu`；給了 `--tinylm-paired` 時接著加 `+pair:<會意檔 SHA-256 前 8 碼>`（模型本來就是配對檔時選字不變，標記照樣加）。聊天設定載入了常談表、常談項卻沒有作用時（沒有 `--tinylm`，或會意檔不是配對檔又沒給 `--tinylm-paired`），標記寫成 `-colloq:<表 SHA-256 前 8 碼>`（尾碼照上），整行不含 `+colloq:`，stderr 印一行說明原因與 `--tinylm-paired`；書面設定照舊 `+colloq:`（書面本來就不套常談項）。`--tinylm-scores` 在常談實際跑過的列（聊天、配對檔或 `--tinylm-paired`、有 `ll`）最後多一個 `"col": [...]`，每個候選一項，不是有限值的是 `null`（這一列的 `c` 是退路的 plain pick）。
+ - 重播 `shanjie-replay`：像 App 一樣，小模型開著且 `data/lm/colloquial.sjlm` 存在時預設在 `load_tinylm` 之後載入常談表（詞包照重播的 `build_engine`）；`--colloquial FILE` 改載另一份、`--no-colloquial` 不載（兩者並用是錯誤）；摘要行標記同 CLI。
+ - `tools/bench.py` 與 `tools/kpi.py` 依 `data/colloquial.sjlm.sha256` 有沒有，判斷這一版的設定是否帶常談標記。
+ 

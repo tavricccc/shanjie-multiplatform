@@ -84,7 +84,7 @@ function Replace-DigitsContract([string]$old,[string]$new) {
 }
 $mixedLegal = @'
         let s: String = keys.iter().map(|&k| symbol_of_key(k)).collect::<Option<String>>()?;
-        self.prefixes.contains(&s).then(|| units_of(&s))
+        self.has_prefix(&s).then(|| units_of(&s))
     }
 
     pub fn tail_units_mixed(&self, keys: &[char]) -> Option<Vec<Unit>> {
@@ -110,7 +110,7 @@ $mixedLegal = @'
             let mark = tone_mark_of_key(last);
             let mut full = s.clone();
             full.extend(mark);
-            if !self.han.contains(&full) {
+            if !self.has_han_syllable(&full) {
                 return None;
             }
             s.push(mark.unwrap_or(' '));
@@ -118,13 +118,13 @@ $mixedLegal = @'
         }
         let cols = ordered_cols(keys)?;
         let s: String = cols.into_iter().flatten().collect();
-        if self.prefixes.contains(&s) {
+        if self.has_prefix(&s) {
             return Some(units_of(&s));
         }
         if let [Some(c0), None, Some(c2)] = cols {
             for m in ['ㄧ', 'ㄨ', 'ㄩ'] {
                 let bridged = format!("{c0}{m}{c2}");
-                if self.prefixes.contains(&bridged) {
+                if self.has_prefix(&bridged) {
                     return Some(units_of(&bridged));
                 }
             }
@@ -132,7 +132,7 @@ $mixedLegal = @'
         None
     }
 '@
-Replace-DigitsContract "        let s: String = keys.iter().map(|&k| symbol_of_key(k)).collect::<Option<String>>()?;`n        self.prefixes.contains(&s).then(|| units_of(&s))`n    }" $mixedLegal.Replace("`r`n","`n").TrimEnd()
+Replace-DigitsContract "        let s: String = keys.iter().map(|&k| symbol_of_key(k)).collect::<Option<String>>()?;`n        self.has_prefix(&s).then(|| units_of(&s))`n    }" $mixedLegal.Replace("`r`n","`n").TrimEnd()
 Replace-DigitsContract '    pub fn decide(&self, c: &str, emitted: &[char], buf: &[char], extra: Option<char>, prev_d: Option<usize>, closing: bool, complete: bool, reorder: Option<(f64, f64)>) -> Decision {' "    pub fn decide(&self, c: &str, emitted: &[char], buf: &[char], extra: Option<char>, prev_d: Option<usize>, closing: bool, complete: bool, reorder: Option<(f64, f64)>) -> Decision {`n        self.decide_mixed(c, emitted, buf, extra, prev_d, closing, complete, reorder, false)`n    }`n`n    #[allow(clippy::too_many_arguments)]`n    pub fn decide_mixed(&self, c: &str, emitted: &[char], buf: &[char], extra: Option<char>, prev_d: Option<usize>, closing: bool, complete: bool, reorder: Option<(f64, f64)>, mixed_order: bool) -> Decision {"
 Replace-DigitsContract '                if let Some(units) = self.legal.tail_units(&tail) {' '                if let Some(units) = if mixed_order { self.legal.tail_units_mixed(&tail) } else { self.legal.tail_units(&tail) } {'
 Set-Content $digitsFile $digitsContent -Encoding utf8NoBOM

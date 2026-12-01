@@ -22,7 +22,7 @@ $executables=@{};$sources=@{}
 # MSVC's linker still has path-length limits. Keep source/target trees short;
 # retained logs and first differences remain in the CTest result directory.
 foreach($arm in 'upstream','overlay'){
-    $inputs=@('UPSTREAM.json','MODEL-SOURCES.json','scripts/verify-rowstats.ps1','scripts/export-upstream.ps1')
+    $inputs=@('UPSTREAM.json','MODEL-SOURCES.json','scripts/verify-rowstats.ps1','scripts/export-upstream.ps1') + $upstreamCoreBackports + $upstreamLexiconBackports
     if($arm -eq 'overlay'){$inputs+=@('build/core/src','build/core/Cargo.toml')}
     $key=Get-ContentFingerprint -Root $root -Paths $inputs -Values @($arm)
     $tree=Join-Path $root "build/rowstats-$arm-$($key.Substring(0,12))"
@@ -31,7 +31,7 @@ foreach($arm in 'upstream','overlay'){
     $sourceHit=Test-ContentCache -Root $tree -ManifestPath "$tree/.source-cache.json" -Key $key -Paths $sourcePaths
     if(!$sourceHit){
     if(Test-Path -LiteralPath $tree){Preserve-Output $tree}
-    Export-Upstream $tree @('core','cli','Cargo.lock','data','eval')
+    Export-Upstream $tree @('core','cli','Cargo.lock','data','eval') -WithCoreBackport -WithLexiconBackport
     # Keep workspace-only host/MSI crates outside this isolated CLI build.
     "[workspace]`nmembers = [`"core`", `"cli`"]`nresolver = `"2`"`n[profile.release]`ndebug = false" | Set-Content "$tree/Cargo.toml" -Encoding utf8NoBOM
     # Integration tests also build every binary target. The unrelated replay CLI

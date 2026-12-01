@@ -145,7 +145,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
     if(!$paths.Count){return}
     # These are advisories, never execution results or another CTest inventory.
     # Only the upstream platform rule and known key/request modules require latency.
-    $keyPaths=@($paths|Where-Object{$_ -match '^(platform/|scripts/prepare-core\.ps1$|windows/src/(engine|input|broker)(\.rs$|/)|windows/src/tsf/(keys|resident|recovery|rerank)\.rs$|shared/src/(input|spacing|protocol)\.rs$)'})
+    $keyPaths=@($paths|Where-Object{$_ -match '^(platform/|scripts/prepare-core\.ps1$|windows/src/(engine|input|broker|prediction_worker)(\.rs$|/)|windows/src/tsf/(keys|resident|recovery|rerank|prediction)\.rs$|shared/src/(input|spacing|protocol)\.rs$)'})
     if($keyPaths.Count){
         [pscustomobject]@{id='engine-latency';kind='required-extra';status='not-run';command='pwsh -File scripts/measure-engine.ps1';paths=$keyPaths;reason='AGENTS.md requires latency measurement for key paths/core requests; functional CTest cases do not measure equivalent IPC/key latency. Requires matching x64 release library, dist data/core and MSVC; report the actual measurements.'}
     }
@@ -218,6 +218,20 @@ function Get-SubmissionCases([int]$Keyboard) {
     $prefix=if($Keyboard -eq 1){'SU3'}else{'NE3'}
     $cases=@(@('commit','ADB','adb'),@('commit','XYZ','xyz'),@('commit',$prefix,'你'),@('commit',($prefix+'ADB'),'你adb'),@('commit',('A'*96),('a'*96)),@('cancel','ADB',''),@('focus','ADB','adb'),@('toggle','ADB','adb'),@('refresh','ADB','adb'),@('return','ADB','adb'),@('cancel-generation','ADB',''),@('deactivate','ADB','adb'),@('refresh-twice','ADB','adb'),@('busy','A','adb'),@('busy-epoch','A','adb'),@('busy-cancel','A',''),@('busy-focus','A','a'),@('busy-expire','A','adb'),@('busy-pick',$prefix,'妳'),@('busy-mouse',$prefix,'妳'),@('retire-write-fail','ADB','adb'),@('retire-request-fail','ADB','adb'),@('retire-escape','ADB','adb'),@('retire-deactivate','ADB','adb'),@('retire-stale','ADB','adb'))
     $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-local',$prefix,'波尼'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
+    foreach($transport in 'local','pipe') {
+        foreach($mix in 1,2) {
+            foreach($ranking in 'chat','formal') {
+                $cases+=,@("prediction-$transport",$prefix,'你',$mix,'windows',$ranking)
+            }
+        }
+        foreach($mix in 1,2) {
+            foreach($interaction in 'windows','shanjie') {
+                foreach($ranking in 'chat','formal') {
+                    $cases+=,@("abbreviation-$transport",$(if($Keyboard -eq 1){'AW'}else{'MT'}),'明天',$mix,$interaction,$ranking)
+                }
+            }
+        }
+    }
     if($Keyboard -eq 1) {
         foreach($mix in 0,1,2) {
             $cases+=,@('input-digits','9 U. ','哎呦',$mix)
@@ -280,6 +294,8 @@ function Get-HarnessCasePlan([object[]]$Rows) {
                     if($case[0] -ne $mode){continue}
                     $parameters=@{architecture=$architecture;keyboard=$keyboard;mode=$mode;mix=if($case.Count -gt 3){$case[3]}else{1};keys=$case[1];expected=$case[2]}
                     if($mode -eq 'async-keys'){$parameters.interaction=if($case.Count -gt 4){$case[4]}else{'windows'}}
+                    if($mode -like 'abbreviation-*' -or $mode -like 'prediction-*'){$parameters.interaction=$case[4];$parameters.ranking=$case[5]}
+                    if($mode -like 'prediction-*'){$parameters.learning=$true}
                     [pscustomobject]@{
                         name="$($row.name)/keyboard$keyboard-case$index"
                         parent=$row.name; preset=$row.preset; category='submission.case'
