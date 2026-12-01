@@ -12,6 +12,10 @@
 
 #170 SLOWKEY-1 已完成 Windows 前綴表／DigitSums 原型與雙架構評估，保留原作者的數值測試與逐詞加總對照，適配現有 .winmap 及原鍵混打。部分一般鍵未通過原訂 p95 退步不得超過 5% 的門檻，另有數字起始鍵及記憶體成本；使用者確認採用方案 C，正式核心沿用既有逐詞加總。研究補丁不進工作樹，需要時從 `ee12c12` 取回（以 `93aa66d` 為基準，含核心、Python 參考、Golden、規格及 Windows prepare 適配）。來源提交為 `5aa2ab3d` 與 `f6b4b2d4`，原始量測、退步紀錄與 SHA-256 證據維持不變。[原作者 #170](https://github.com/Nanako0129/BopoMola/pull/170)
 
+接入 #191 的 WORD_BOOST。出貨的 CC0 詞表包含 19 筆學校簡稱，Beam Search 預設對每次符合詞與讀音的使用加 2.0，沿用原作者的啟用條件。Windows Core 在詞包切換與個人詞典的各配置中重用相同詞表，檔案版本改變時重新載入，最後一個 Engine 釋放後允許回收。來源為 `5cfdd61c`、`c7768373`，CLI 註解修正取自 `254574a7`。[原作者 #191](https://github.com/Nanako0129/BopoMola/pull/191) · [原作者 #195](https://github.com/Nanako0129/BopoMola/pull/195)
+
+交接時以出貨 F32 模型在兩架構各比較 22 句學校資料，完全相符句數在聊天由 4 增至 10，在書面由 5 增至 11。打字測驗、錯字回報及 dev302 的相符句數維持相同。三輪交錯量測的首次 Engine 建立時間中位數增加約 61 ms（x64）及 57 ms（x86），第二、第三個 Engine 增幅約 1–3 ms，所有組合仍只各載入一次詞庫及模型。三個 Engine 的私用記憶體與尖峰工作集的中位差均小於 0.3 MiB。
+
 Windows 的過期 Engine、已完成預載與重建結果沿用既有背景釋放執行緒，避免最後一個本機模型的同步回收占用 TSF 執行緒。這是檢查 #174 後的 Windows 修正，沒有移植 Swift。#176 的記錄競爭只作量測工具檢查；效能紀錄遺失與工作過期、工作失敗分開計數，不重試正式產品錯誤。[原作者 #174](https://github.com/Nanako0129/BopoMola/pull/174) · [原作者 #176](https://github.com/Nanako0129/BopoMola/pull/176)
 
 新增第六個模糊輸入選項「單一注音打錯」（[engine] fuzzy_one_sym=0），預設關閉，標準與倚天均可使用。原鍵混打也接受相同替代讀音，學習只記錄已確認的合法讀音。 [原作者 #142](https://github.com/Nanako0129/BopoMola/pull/142)
