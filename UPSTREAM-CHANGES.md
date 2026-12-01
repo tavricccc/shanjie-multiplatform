@@ -4,6 +4,8 @@
 
 固定點仍為 de7d69c5。經審查的核心功能在 platform/upstream/ 以來源 patch 回補，先套上游改動，再套 Windows 覆蓋。原作者新增的單元、整合及評測測試會一起匯出。已接入 #134 的高信心片段跳過語意模型、#136 的緊密數字／英文表、#149 的串流詞庫及 #152 的 24-byte 預測索引。Windows 的 .winmap、個人詞典、詞包共用、TSF 與重排排程由原有模組處理。
 
+回補 #171 與 #175 的 SJLX 主詞庫，以出貨的五個文字來源產生 `lexicon-core.sjlx`，並保留相同文字資料供缺少映像的舊版資料夾使用。載入器會拒絕已存在但損毀、超過 64 MiB 或來源不同的映像。Windows 持有唯讀檔案控制代碼直到最後一個共用核心或背景工作釋放，更新程式會保留仍在使用的舊版本目錄。個人詞典的分數覆寫沿用原有流程，語言模型仍以 `.winmap` 載入。來源為上游合併提交 `d90a8ed0`、`1e1600ec`。[原作者 #171](https://github.com/Nanako0129/BopoMola/pull/171) · [原作者 #175](https://github.com/Nanako0129/BopoMola/pull/175)
+
 已接入 #162 的 install_lm 串流／詞包位元索引與 #168 的共用唯讀 Core／個別 Pack Layer。不同詞包 Engine 共用主詞庫、主預測索引及相同模型，個人詞典保留覆寫分數、手動保護與獨立 Core；聯想、口語、混合詞及數字表依相符詞庫建立或共用。快取以 Weak 持有資源，最後一個 Engine 關閉後可釋放，再開啟時重建。使用者模型依實際來源獨立載入，傳入共享模型時另核對 .winmap 標頭的來源 SHA-256。上游來源提交為 `0acae605`、`5f323896`、`bb32c5fb`。 [原作者 #162](https://github.com/Nanako0129/BopoMola/pull/162) · [原作者 #168](https://github.com/Nanako0129/BopoMola/pull/168)
 
 #161 的 Prefix KV Cache 按模型截斷後的有效前文分組，在單次語意重排內共用各層 K／V 與第一個候選字元 logits；節省列數少於 32 時沿用原批次路徑。權重維持既有 F32 展開，工作結束即釋放 KV，原有 TooLong／Format、選字及學習分數規則沿用。來源為 `b92e7d63`、`34c95b04`、`a435dea6` 的可攜式部分。 [原作者 #161](https://github.com/Nanako0129/BopoMola/pull/161)

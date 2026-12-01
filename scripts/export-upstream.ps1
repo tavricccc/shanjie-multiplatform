@@ -16,6 +16,7 @@ $upstreamCoreBackports = @(
     'platform/upstream/pack-layer.patch'
     'platform/upstream/prefix-kv.patch'
     'platform/upstream/pred-async.patch'
+    'platform/upstream/sjlx-lexicon.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {

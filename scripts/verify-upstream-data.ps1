@@ -49,7 +49,45 @@ foreach ($id in $upstreamPacks | Where-Object { $packs.ContainsKey($_) }) {
 }
 
 # --- Lexicon: prepare-data.ps1 copies the whole upstream lexicon folder, not a picked list. ---
-if ($prepareData -notmatch 'data/lexicon/\*') { Fail 'prepare-data.ps1 must copy every file of upstream data/lexicon (the folder, not a list).' }
+if ($prepareData -notmatch 'Get-ChildItem -LiteralPath "\$exportRoot/data/lexicon" -File') {
+    Fail 'prepare-data.ps1 must enumerate every file of upstream data/lexicon.'
+}
+
+function Test-CompiledLexicon([string]$Data) {
+    # SJLX0001 has a fixed 544-byte header. The producer and the Windows
+    # loader also validate section layout and lexicon invariants in Core.
+    $imagePath = Join-Path $Data 'lexicon-core.sjlx'
+    if (!(Test-Path -LiteralPath $imagePath -PathType Leaf)) {
+        Fail 'dist/data is missing lexicon-core.sjlx.'
+        return
+    }
+    $file = Get-Item -LiteralPath $imagePath -Force
+    if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 544 -or $file.Length -gt 64MB) {
+        Fail 'dist/data/lexicon-core.sjlx is linked or has an invalid size.'
+        return
+    }
+    $image = [IO.File]::ReadAllBytes($imagePath)
+    if ([Text.Encoding]::ASCII.GetString($image, 0, 8) -cne 'SJLX0001' -or
+        [BitConverter]::ToUInt32($image, 8) -ne 1) {
+        Fail 'dist/data/lexicon-core.sjlx has an invalid format or version.'
+        return
+    }
+    $recordedHash = [Convert]::ToHexString($image, 512, 32)
+    [Array]::Clear($image, 512, 32)
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image)) -cne $recordedHash) {
+        Fail 'dist/data/lexicon-core.sjlx has an invalid content SHA-256.'
+    }
+    $sourceAt = 80
+    foreach ($name in 'mcbpmf-data.txt','overlay-add.tsv','sandhi-add.tsv','names-add.tsv','variant-order.tsv') {
+        $source = Join-Path $Data $name
+        if (!(Test-Path -LiteralPath $source -PathType Leaf) -or
+            (Get-Item -LiteralPath $source).Length -ne [BitConverter]::ToUInt64($image, $sourceAt) -or
+            (Get-FileHash -LiteralPath $source).Hash -cne [Convert]::ToHexString($image, $sourceAt + 8, 32)) {
+            Fail "dist/data/lexicon-core.sjlx does not match $name."
+        }
+        $sourceAt += 40
+    }
+}
 
 # --- Built output (after a build): compare every upstream file with its source. ---
 if ($Dist) {
@@ -72,6 +110,7 @@ if ($Dist) {
         'names-kept-c.tsv' = '9d5cf43452f6930bc16f496907d3774d9ea23ffc'
     }
     $data = Join-Path $RuntimeRoot 'data'
+    Test-CompiledLexicon $data
     $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv')
     foreach ($name in $lexiconNames) {
         $file = [pscustomobject]@{ Name=$name }

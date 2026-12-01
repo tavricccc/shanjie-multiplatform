@@ -133,7 +133,8 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         Copy-Item "$root/windows/target/$target/release/shanjie-pack.exe" "$root/dist/setup" -Force
     }
     # The data is the same for both architectures; the x64 pass (first in an 'all' build) prepares it.
-    if (!$SkipSharedData -and ($Architecture -eq 'x64' -or !(Test-Path "$root/dist/data/models/builtin/bigram.winmap"))) {
+    if (!$SkipSharedData -and ($Architecture -eq 'x64' -or !(Test-Path "$root/dist/data/models/builtin/bigram.winmap") -or
+        !(Test-Path "$root/dist/data/lexicon-core.sjlx"))) {
         Invoke-Timed -Name 'Prepare built-in models' -Category 'models.prepare' -Details @{ architecture=$Architecture } -Action { & "$PSScriptRoot/prepare-models.ps1" }
         Invoke-Timed -Name 'Prepare runtime data and licenses' -Category 'data.prepare' -Details @{ architecture=$Architecture } -Action { & "$PSScriptRoot/prepare-data.ps1" -Licenses 'dist/LICENSES' }
     }

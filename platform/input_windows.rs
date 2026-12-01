@@ -28,11 +28,17 @@ impl Engine {
         let pack_dir = data.join("packs");
         let lex = if let Some(personal) = personal {
             let (personal_rows, personal_keys) = windows_parse_personal(personal)?;
-            let owned_core;
+            let mut owned_core;
             let core = match shared_core {
                 Some(core) => core,
                 None => {
+                    let shipped = load_lexicon_core_mapped(data, true).map_err(|_| EngineError::LoadFailed)?;
                     owned_core = windows_load_personal_core(data, &personal_rows, &personal_keys)?;
+                    if let Some(shipped) = shipped {
+                        if !owned_core.windows_keep_shipped_core(shipped) {
+                            return Err(EngineError::LoadFailed);
+                        }
+                    }
                     &owned_core
                 }
             };
