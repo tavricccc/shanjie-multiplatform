@@ -10,7 +10,7 @@
 
 #169 的 prediction plan／run／apply 與 C ABI 採用 `64458263`、`2e7e3441`、`47e967bd`、`4735288b`。Windows 另行實作獨立 Prediction Worker，保留最多一個等待工作，以 generation 丟棄過期結果；語意校正 Worker、Enter 政策及同步預設保留。只有隔離測試同時設定 `SHANJIE_TEST_PROFILE=1` 與 `SHANJIE_TEST_PRED_ASYNC=1` 才啟用 TSF 非同步原型，沒有新增一般使用者選項。雙架構原型的候選顯示 p95 在部分情境增加，尚未通過正式啟用門檻。完成通知只接受實際 Pipe 客戶端所屬視窗；不同桌面無法驗證視窗時回報通知不可用，沿用有期限的輪詢。候選等待畫面保留不可選取的淡色前一列，完成後只更新候選，不重寫組字；點選、取消、重連及重建仍由現有 TSF 生命週期管理。[原作者 #169](https://github.com/Nanako0129/BopoMola/pull/169)
 
-#170 SLOWKEY-1 已製作 Windows 前綴表／DigitSums 原型，保留原作者的數值測試與逐詞加總對照，適配現有 .winmap 及原鍵混打。部分 TSF 一般鍵 p95 未通過原訂「退步不得超過 5%」門檻；產品採用另評估絕對延遲、數字鍵收益、三輪穩定性、記憶體及建立成本，待雙架構分析與使用者確認，正式核心先沿用既有逐詞加總。以 `93aa66d` 為基準的 [研究補丁](platform/upstream/slowkey-experiment.patch) 包含核心、Python 參考、Golden、規格及 Windows prepare 適配，供獨立研究工作副本手動套用；預設 Core 匯出不套用它。來源提交為 `5aa2ab3d` 與 `f6b4b2d4`。[原作者 #170](https://github.com/Nanako0129/BopoMola/pull/170)
+#170 SLOWKEY-1 已完成 Windows 前綴表／DigitSums 原型與雙架構評估，保留原作者的數值測試與逐詞加總對照，適配現有 .winmap 及原鍵混打。部分一般鍵未通過原訂 p95 退步不得超過 5% 的門檻，另有數字起始鍵及記憶體成本；使用者確認採用方案 C，正式核心沿用既有逐詞加總。以 `93aa66d` 為基準的 [研究補丁](platform/upstream/slowkey-experiment.patch) 與 `ee12c12`、`b138afe` 提交保留，包含核心、Python 參考、Golden、規格及 Windows prepare 適配，供獨立研究工作副本手動套用；預設 Core 匯出不套用它。來源提交為 `5aa2ab3d` 與 `f6b4b2d4`，原始量測、退步紀錄與 SHA-256 證據維持不變。[原作者 #170](https://github.com/Nanako0129/BopoMola/pull/170)
 
 Windows 的過期 Engine、已完成預載與重建結果沿用既有背景釋放執行緒，避免最後一個本機模型的同步回收占用 TSF 執行緒。這是檢查 #174 後的 Windows 修正，沒有移植 Swift。#176 的記錄競爭只作量測工具檢查；效能紀錄遺失與工作過期、工作失敗分開計數，不重試正式產品錯誤。[原作者 #174](https://github.com/Nanako0129/BopoMola/pull/174) · [原作者 #176](https://github.com/Nanako0129/BopoMola/pull/176)
 
