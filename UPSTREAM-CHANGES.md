@@ -63,6 +63,8 @@ Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，
 
 原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 與 macOS 設定介面 #133 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。
 
+使用者投稿詞彙採用 Nanako Tsai 的提交 `fa19c2fbbce8c13ff2f15553f167d3a8ee24f18c`。回補手動詞 76 個、網路用語 22 個、店家名稱 5 個，共 107 組詞與讀音。五個自動產生的舊列由手動詞條替換，既有罕詞裁剪照常套用。資料來源、授權及安裝包的 CC BY-SA 4.0 告示保留投稿出處。正式解碼沿用 Windows 的逐詞加總。 [原作者 #196](https://github.com/Nanako0129/BopoMola/pull/196)
+
 [上游 PR #102](https://github.com/Nanako0129/BopoMola/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
 
 `^en:` 共用既有學習 TSV、Windows 原子替換與跨行程協調。舊版略過此鍵，完整改寫時會移除新鍵紀錄，其他紀錄沿用原格式。原上游 [#103](https://github.com/Nanako0129/BopoMola/pull/103)、[#104](https://github.com/Nanako0129/BopoMola/pull/104)、[#105](https://github.com/Nanako0129/BopoMola/pull/105) 的 Swift timing、macOS 重排優先度及 Orca 前文只保留在子模組。

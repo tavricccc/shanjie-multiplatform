@@ -43,6 +43,53 @@ fn pruned_overlay_readings_are_absent_from_the_runtime_lexicon() {
 }
 
 #[test]
+#[ignore = "Reads the built lexicon in dist/data"]
+fn submitted_words_are_available_only_at_the_intended_readings() {
+    let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();
+    let has_word = |word: &str, reading: &str| {
+        let syllables: Vec<_> = reading.split_whitespace().map(str::to_owned).collect();
+        lexicon.entries(&syllables).iter().any(|(entry, _)| *entry == word)
+    };
+
+    for (word, reading) in [
+        ("整新機", "ㄓㄥˇ ㄒㄧㄣ ㄐㄧ"),
+        ("幣托", "ㄅㄧˋ ㄊㄨㄛ"),
+        ("圖奇", "ㄊㄨˊ ㄑㄧˊ"),
+        ("健保快易通", "ㄐㄧㄢˋ ㄅㄠˇ ㄎㄨㄞˋ ㄧˋ ㄊㄨㄥ"),
+        ("莫德納", "ㄇㄛˋ ㄉㄜˊ ㄋㄚˋ"),
+        ("隱適美", "ㄧㄣˇ ㄕˋ ㄇㄟˇ"),
+        ("星巴", "ㄒㄧㄥ ㄅㄚ"),
+        // These additions must keep the readings already in the base lexicon.
+        ("迷你", "ㄇㄧˇ ㄋㄧˇ"),
+        ("迷你", "ㄇㄧˊ ㄋㄧˇ"),
+        ("倒垃圾", "ㄉㄠˋ ㄌㄚ ㄐㄧ"),
+        ("倒垃圾", "ㄉㄠˋ ㄌㄜˋ ㄙㄜˋ"),
+        ("關係", "ㄍㄨㄢ ㄒㄧ"),
+        ("關係", "ㄍㄨㄢ ㄒㄧˋ"),
+        ("傾斜", "ㄑㄧㄥˇ ㄒㄧㄝˊ"),
+        ("傾斜", "ㄑㄧㄥ ㄒㄧㄝˊ"),
+        // 空白頁 is re-added with both the dictionary reading and the submitted reading.
+        ("重開", "ㄔㄨㄥˊ ㄎㄞ"),
+        ("官將首", "ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ"),
+        ("空白頁", "ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ"),
+        ("空白頁", "ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ"),
+        ("鑭系", "ㄌㄢˊ ㄒㄧˋ"),
+        ("錒系", "ㄚ ㄒㄧˋ"),
+    ] {
+        assert!(has_word(word, reading), "{word} must be available at {reading}");
+    }
+
+    for (word, reading) in [
+        ("重開", "ㄓㄨㄥˋ ㄎㄞ"),
+        ("官將首", "ㄍㄨㄢ ㄐㄧㄤ ㄕㄡˇ"),
+        ("鑭系", "ㄌㄢˋ ㄒㄧˋ"),
+        ("錒系", "ㄜ ㄒㄧˋ"),
+    ] {
+        assert!(!has_word(word, reading), "{word} must not be available at {reading}");
+    }
+}
+
+#[test]
 #[ignore = "Reads the built lexicon and model in dist/data"]
 fn expanded_names_are_available_at_their_readings() {
     let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();

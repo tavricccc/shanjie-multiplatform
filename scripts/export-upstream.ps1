@@ -5,6 +5,9 @@ $upstreamLexiconBackports = @(
     'data/names-expansion.patch'
     'data/names-and-slang.patch'
     'data/school-names.patch'
+    'data/user-submitted-lexicon.patch'
+    'data/user-submitted-cli-goldens.patch'
+    'data/user-submitted-digit-goldens.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'

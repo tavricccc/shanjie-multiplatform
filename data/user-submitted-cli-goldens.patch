@@ -1,0 +1,155 @@
+diff --git a/cli/tests/golden.rs b/cli/tests/golden.rs
+index 67633e54..b8cefa20 100644
+--- a/cli/tests/golden.rs
++++ b/cli/tests/golden.rs
+@@ -480,6 +480,10 @@ fn predict_no_kn_scores_differently_from_the_golden() {
+ /// the command above (`--packs acg`): three rows are not first, and are pinned as misses like row 8. Row 23 is 樺加沙 under ㄏㄨㄚˋ (first: 畫家殺; its other
+ /// reading ㄏㄨㄚˊ, row 22, is first), row 25 is 北士科 (first: 北市科, a base word; at standard and aggressive strength in formal the rerank picks 北士科), row 31
+ /// is 氛圍開發 in formal only (first: 分為開發; chat is first). The other 18 new rows are first at all nine settings.
++/// Rows 43-122 (2026-12-01) are the manual words of issue #194 (76 words, 5 of them re-added after a wrong generated row was dropped; with the readings the rows add; rows 43-120 in the order of overlay-manual.tsv,
++/// rows 121-122 the two readings of 空白頁), measured with the command above on the final files; rows 1-42 are unchanged. Not first: row 55 靠齊 (first:
++/// 靠其), 60 試寫 (是寫), 62 互盯 (戶町), 65 戰錘 (戰鎚), 97 字級 (字集) at all nine settings; row 66 漸退 (件退) in chat without the colloquial table at all three
++/// strengths and with it at conservative; row 120 錒系 (阿細) in chat without the colloquial table at all three strengths and at conservative in the other two.
+ #[test]
+ fn manual_words_come_first_in_the_shipping_setting() {
+     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+@@ -489,10 +493,19 @@ fn manual_words_come_first_in_the_shipping_setting() {
+     let stats = std::env::temp_dir().join(format!("shanjie-manual-words-{}.rowstats", std::process::id()));
+     let lm = lm_path();
+     // (profile, with the colloquial table, [conservative, standard, aggressive] misses)
++    let chat_misses = vec!["8", "23", "25", "55", "60", "62", "65", "66", "97", "120"];
+     let settings = [
+-        ("chat", false, [vec!["8", "23", "25"], vec!["8", "23", "25"], vec!["8", "23", "25"]]),
+-        ("chat", true, [vec!["23", "25"], vec!["23", "25"], vec!["23", "25"]]),
+-        ("formal", false, [vec!["23", "25", "31"], vec!["23", "31"], vec!["23", "31"]]),
++        ("chat", false, [chat_misses.clone(), chat_misses.clone(), chat_misses]),
++        (
++            "chat",
++            true,
++            [vec!["23", "25", "55", "60", "62", "65", "66", "97", "120"], vec!["23", "25", "55", "60", "62", "65", "97"], vec!["23", "25", "55", "60", "62", "65", "97"]],
++        ),
++        (
++            "formal",
++            false,
++            [vec!["23", "25", "31", "55", "60", "62", "65", "97", "120"], vec!["23", "31", "55", "60", "62", "65", "97"], vec!["23", "31", "55", "60", "62", "65", "97"]],
++        ),
+     ];
+     for (profile, with_colloquial, per_level) in settings {
+         for (level, misses) in ["conservative", "standard", "aggressive"].into_iter().zip(per_level) {
+@@ -504,7 +517,7 @@ fn manual_words_come_first_in_the_shipping_setting() {
+             args.extend(["--rowstats", stats.to_str().unwrap()]);
+             run(&args);
+             let got = std::fs::read_to_string(&stats).unwrap();
+-            assert_eq!(got.lines().count(), 42, "{profile} {level}");
++            assert_eq!(got.lines().count(), 122, "{profile} {level}");
+             let got: Vec<&str> = got.lines().map(|l| l.split('\t').collect::<Vec<_>>()).filter(|f| f[1] == "0").map(|f| f[0]).collect();
+             assert_eq!(got, misses, "{profile} colloquial {with_colloquial} {level}: rows whose manual word is not first");
+         }
+diff --git a/cli/tests/reading_decode.rs b/cli/tests/reading_decode.rs
+index f33b94aa..b5ae60f8 100644
+--- a/cli/tests/reading_decode.rs
++++ b/cli/tests/reading_decode.rs
+@@ -66,9 +66,13 @@ const DUMP_BEFORE: [(&str, &str, &str); 4] = [
+     // Both dev302 dumps remade when 部署 got its ㄕㄨˇ reading (docs/spec/lexicon-and-packs.md §2.9; was 0ee1bb92… chat, aab77cf7… formal)
+     // and again when names-next added 臺北車站 to data/lexicon/names-add.tsv (was f62110c0… chat, 6813a594… formal): only row 161
+     // (下一站是台北車站) differs, where candidates containing 臺北車站 entered below the first; every first candidate is unchanged.
+-    ("chat", "dev302", "1c78649a9b4f5cd3eb3608caff2eec050c7165d97455141eaeb3f42a628a4394"),
++    // Remade again when the issue #194 words entered overlay-manual.tsv and slang-add.tsv: only rows 93 and 94 differ, in candidates from the 14th on; every first
++    // candidate is unchanged (was 1c78649a…, the value origin/main still gives).
++    ("chat", "dev302", "00c70bb6403a3cd567f80ceb56becd888d583fade89558a811a1f204e51eff64"),
+     ("chat", "typing76", "cb58ab34d6319882e7e1b448236895bf75e9bbd5f503254109b14b2af92842d5"),
+-    ("formal", "dev302", "c78cc23d29274cd46cfb73cbffcc471a4d1e32a0b4d5a4f0ea1cadf301ddeff6"),
++    // Remade again with the issue #194 words (formal dev302): only rows 93 and 94 differ, in candidates from the 12th on; every first candidate is unchanged
++    // (was c78cc23d…, the value origin/main still gives).
++    ("formal", "dev302", "a10e7e96b34a6e2d86bc44314834d4fb7cd39332246d8c3c41bb2b3f41331761"),
+     // Remade when the overlay lost its whole-word Simplified forms (docs/spec/lexicon-and-packs.md §2.3): row 66 held a candidate with 想象 (was fb7dcfce…); every first candidate is unchanged.
+     ("formal", "typing76", "8cefd23c0ad0fa750b0f11ea690e5910170b838a999c50714b0f99dd23d98b59"),
+ ];
+diff --git a/eval/golden/manual-words-rows.txt b/eval/golden/manual-words-rows.txt
+index cb6f493e..6c777acb 100644
+--- a/eval/golden/manual-words-rows.txt
++++ b/eval/golden/manual-words-rows.txt
+@@ -40,3 +40,83 @@
+ |豎啣埤站|ㄕㄨˋ ㄒㄧㄢˊ ㄆㄧˊ ㄓㄢˋ
+ |微針精華|ㄨㄟˊ ㄓㄣ ㄐㄧㄥ ㄏㄨㄚˊ
+ |飯春花|ㄈㄢˋ ㄔㄨㄣ ㄏㄨㄚ
++|整新機|ㄓㄥˇ ㄒㄧㄣ ㄐㄧ
++|倒廚餘|ㄉㄠˇ ㄔㄨˊ ㄩˊ
++|迷你|ㄇㄧˇ ㄋㄧˇ
++|椒麻|ㄐㄧㄠ ㄇㄚˊ
++|蝦尾|ㄒㄧㄚ ㄨㄟˇ
++|碌碌一生|ㄌㄨˋ ㄌㄨˋ ㄧ ㄕㄥ
++|難賺|ㄋㄢˊ ㄓㄨㄢˋ
++|程式學習|ㄔㄥˊ ㄕˋ ㄒㄩㄝˊ ㄒㄧˊ
++|二擇一|ㄦˋ ㄗㄜˊ ㄧ
++|理組|ㄌㄧˇ ㄗㄨˇ
++|倒垃圾|ㄉㄠˋ ㄌㄚ ㄐㄧ
++|藍字|ㄌㄢˊ ㄗˋ
++|靠齊|ㄎㄠˋ ㄑㄧˊ
++|知識量|ㄓ ㄕˋ ㄌㄧㄤˋ
++|徵人|ㄓㄥ ㄖㄣˊ
++|沒電|ㄇㄟˊ ㄉㄧㄢˋ
++|暗色系|ㄢˋ ㄙㄜˋ ㄒㄧˋ
++|試寫|ㄕˋ ㄒㄧㄝˇ
++|自檢|ㄗˋ ㄐㄧㄢˇ
++|互盯|ㄏㄨˋ ㄉㄧㄥ
++|試用期間|ㄕˋ ㄩㄥˋ ㄑㄧˊ ㄐㄧㄢ
++|評測|ㄆㄧㄥˊ ㄘㄜˋ
++|戰錘|ㄓㄢˋ ㄔㄨㄟˊ
++|漸退|ㄐㄧㄢˋ ㄊㄨㄟˋ
++|綜整|ㄗㄨㄥ ㄓㄥˇ
++|綜整|ㄗㄨㄥˋ ㄓㄥˇ
++|交通幹道|ㄐㄧㄠ ㄊㄨㄥ ㄍㄢˋ ㄉㄠˋ
++|微冰微糖|ㄨㄟ ㄅㄧㄥ ㄨㄟ ㄊㄤˊ
++|微冰微糖|ㄨㄟˊ ㄅㄧㄥ ㄨㄟˊ ㄊㄤˊ
++|厚奶茶|ㄏㄡˋ ㄋㄞˇ ㄔㄚˊ
++|取件碼|ㄑㄩˇ ㄐㄧㄢˋ ㄇㄚˇ
++|實聯制|ㄕˊ ㄌㄧㄢˊ ㄓˋ
++|普發現金|ㄆㄨˇ ㄈㄚ ㄒㄧㄢˋ ㄐㄧㄣ
++|預約叫車|ㄩˋ ㄩㄝ ㄐㄧㄠˋ ㄔㄜ
++|快篩試劑|ㄎㄨㄞˋ ㄕㄞ ㄕˋ ㄐㄧˋ
++|換電站|ㄏㄨㄢˋ ㄉㄧㄢˋ ㄓㄢˋ
++|防疫險|ㄈㄤˊ ㄧˋ ㄒㄧㄢˇ
++|黃斑部病變|ㄏㄨㄤˊ ㄅㄢ ㄅㄨˋ ㄅㄧㄥˋ ㄅㄧㄢˋ
++|淨灘|ㄐㄧㄥˋ ㄊㄢ
++|綠電|ㄌㄩˋ ㄉㄧㄢˋ
++|離岸風電|ㄌㄧˊ ㄢˋ ㄈㄥ ㄉㄧㄢˋ
++|致災性|ㄓˋ ㄗㄞ ㄒㄧㄥˋ
++|國家級警報|ㄍㄨㄛˊ ㄐㄧㄚ ㄐㄧˊ ㄐㄧㄥˇ ㄅㄠˋ
++|置板凳|ㄓˋ ㄅㄢˇ ㄉㄥˋ
++|買榜|ㄇㄞˇ ㄅㄤˇ
++|爆氣|ㄅㄠˋ ㄑㄧˋ
++|邊界感|ㄅㄧㄢ ㄐㄧㄝˋ ㄍㄢˇ
++|鎖帳|ㄙㄨㄛˇ ㄓㄤˋ
++|藍底|ㄌㄢˊ ㄉㄧˇ
++|宮格|ㄍㄨㄥ ㄍㄜˊ
++|三視圖|ㄙㄢ ㄕˋ ㄊㄨˊ
++|關係|ㄍㄨㄢ ㄒㄧ
++|傾斜|ㄑㄧㄥˇ ㄒㄧㄝˊ
++|公版|ㄍㄨㄥ ㄅㄢˇ
++|字級|ㄗˋ ㄐㄧˊ
++|罷免案|ㄅㄚˋ ㄇㄧㄢˇ ㄢˋ
++|罷免潮|ㄅㄚˋ ㄇㄧㄢˇ ㄔㄠˊ
++|白營|ㄅㄞˊ ㄧㄥˊ
++|憲法法庭|ㄒㄧㄢˋ ㄈㄚˇ ㄈㄚˇ ㄊㄧㄥˊ
++|國會改革|ㄍㄨㄛˊ ㄏㄨㄟˋ ㄍㄞˇ ㄍㄜˊ
++|藐視國會罪|ㄇㄧㄠˇ ㄕˋ ㄍㄨㄛˊ ㄏㄨㄟˋ ㄗㄨㄟˋ
++|財劃法|ㄘㄞˊ ㄏㄨㄚˋ ㄈㄚˇ
++|認知作戰|ㄖㄣˋ ㄓ ㄗㄨㄛˋ ㄓㄢˋ
++|柯粉|ㄎㄜ ㄈㄣˇ
++|不分區|ㄅㄨˋ ㄈㄣ ㄑㄩ
++|不在場投票|ㄅㄨˋ ㄗㄞˋ ㄔㄤˇ ㄊㄡˊ ㄆㄧㄠˋ
++|特別預算|ㄊㄜˋ ㄅㄧㄝˊ ㄩˋ ㄙㄨㄢˋ
++|較低|ㄐㄧㄠˋ ㄉㄧ
++|副把手|ㄈㄨˋ ㄅㄚˇ ㄕㄡˇ
++|副把手|ㄈㄨˋ ㄅㄚˊ ㄕㄡˇ
++|完成率|ㄨㄢˊ ㄔㄥˊ ㄌㄩˋ
++|國碼|ㄍㄨㄛˊ ㄇㄚˇ
++|毛刺感|ㄇㄠˊ ㄘˋ ㄍㄢˇ
++|冷光美白|ㄌㄥˇ ㄍㄨㄤ ㄇㄟˇ ㄅㄞˊ
++|重開|ㄔㄨㄥˊ ㄎㄞ
++|官將首|ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ
++|鑭系|ㄌㄢˊ ㄒㄧˋ
++|錒系|ㄚ ㄒㄧˋ
++|空白頁|ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ
++|空白頁|ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ
