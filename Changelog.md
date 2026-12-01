@@ -2,6 +2,15 @@
 
 各版詳細說明見 [docs/releases/](docs/releases/)。
 
+## 0.16.1-beta.3（Windows pre-release）
+
+詳見 [0.16.1-beta.3 版本說明](docs/releases/RELEASE-NOTES-0.16.1-beta.3.md)。
+
+- 回補原作者 BopoMola 主線：可省略韻母、單一注音打錯（皆預設關閉）、專名與 2026 新詞、學校專名。
+- 新增自訂字體、候選 Page Up／Page Down 翻頁、英文補全列再按 Tab 補字。
+- 詞包共用唯讀詞庫與模型，記憶體約降四成、切換詞包約 0.2 秒；長前文語意校正大幅加速。
+- 修正原鍵混打小數被解成聲調或漢字。
+
 ## 0.16.1-beta.2（Windows pre-release）
 
 詳見 [0.16.1-beta.2 版本說明](docs/releases/RELEASE-NOTES-0.16.1-beta.2.md)。
