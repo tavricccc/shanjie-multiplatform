@@ -26,6 +26,9 @@ pub struct Snapshot {
     /// The core is reranking this output in the background; `Op::Rerank` applies the result once it is ready.
     #[serde(default)]
     pub rerank: bool,
+    /// A prediction row is being computed for the current composition.
+    #[serde(default)]
+    pub prediction_pending: bool,
     /// Last learning-file rewrite failed; input itself remains usable.
     #[serde(default)]
     pub learning_unavailable: bool,
@@ -148,6 +151,10 @@ pub enum Op {
     Associate(String),
     Reading,
     Prediction(bool),
+    /// Per-engine prediction worker opt-in. Older callers keep synchronous prediction.
+    PredictionAsync(bool),
+    /// Window in the requesting process, for a registered prediction-completion message.
+    PredictionNotify(u64),
     Demote(bool),
     Punctuation(String),
     Cycle,
@@ -166,6 +173,8 @@ pub enum Op {
     /// Applies the rerank of the last output, waiting for it if it is still running. The shell sends it only once the
     /// core says the job is done, so replaying it after a restart gives what was shown.
     Rerank,
+    /// Applies a completed prediction result, guarded by the core's prediction generation.
+    PredictionApply,
 }
 
 #[cfg(test)]
@@ -183,6 +192,12 @@ mod pack_tests {
         for allowed in [false,true] {
             assert!(serde_json::from_str::<Op>(&serde_json::to_string(&Op::Privacy(allowed)).unwrap()).unwrap()==Op::Privacy(allowed));
         }
+        let state = Snapshot { prediction_pending: true, ..Snapshot::default() };
+        let mut old = serde_json::to_value(&state).unwrap();
+        assert!(serde_json::from_value::<Snapshot>(old.clone()).unwrap().prediction_pending);
+        old.as_object_mut().unwrap().remove("prediction_pending");
+        assert!(!serde_json::from_value::<Snapshot>(old).unwrap().prediction_pending);
+        assert!(serde_json::from_str::<Op>(&serde_json::to_string(&Op::PredictionAsync(true)).unwrap()).unwrap() == Op::PredictionAsync(true));
     }
 
     #[test]

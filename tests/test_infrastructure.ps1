@@ -64,7 +64,7 @@ Assert-Check ($english.Count -eq 37 -and @($english | Where-Object {$_[1] -eq 's
 Assert-Check ($verbatimWritingCases.Count -eq 2 -and @($verbatimWritingCases | Where-Object {$_[0] -eq 1 -and $_[2] -eq 1}).Count -eq 2 -and @(Compare-Object @('shift','shift-caps-zh') @($verbatimWritingCases | ForEach-Object {$_[1]})).Count -eq 0) 'Exercise official-writing opt-out in both raw-key Shift regressions'
 foreach($keyboard in 1,2) {
     $submissionCases=Get-SubmissionCases $keyboard
-    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){82}else{46})) 'Preserve existing submission combinations and add all R3 abbreviation configurations'
+    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){90}else{54})) 'Preserve existing submission combinations and add isolated prediction configurations'
     $asyncCases=@($submissionCases | Where-Object {$_[0] -eq 'async-keys'})
     Assert-Check ($asyncCases.Count -eq 2 -and @($asyncCases | Where-Object {$_[4] -eq 'shanjie'}).Count -eq 1) "Keep both async lock interaction profiles with keyboard $keyboard"
     foreach($mode in 'async-keys','rebuild-local','rebuild-pipe','segment') {
@@ -74,6 +74,9 @@ foreach($keyboard in 1,2) {
         $abbreviations=@($submissionCases|Where-Object {$_[0] -eq "abbreviation-$transport"})
         $combinations=@($abbreviations|ForEach-Object {"$($_[3])/$($_[4])/$($_[5])"}|Sort-Object -Unique)
         Assert-Check ($abbreviations.Count -eq 8 -and $combinations.Count -eq 8) "Abbreviation $transport covers both mixing, interaction and ranking modes with keyboard $keyboard"
+        $predictions=@($submissionCases|Where-Object {$_[0] -eq "prediction-$transport"})
+        $combinations=@($predictions|ForEach-Object {"$($_[3])/$($_[5])"}|Sort-Object -Unique)
+        Assert-Check ($predictions.Count -eq 4 -and $combinations.Count -eq 4) "Prediction $transport covers both mixing and ranking modes with keyboard $keyboard"
     }
 }
 $rows=@(

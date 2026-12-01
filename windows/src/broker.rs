@@ -27,6 +27,7 @@ unsafe extern "system" {
     ) -> Raw;
     fn ConnectNamedPipe(pipe: Raw, overlapped: Raw) -> i32;
     fn GetNamedPipeServerProcessId(pipe: Raw, pid: *mut u32) -> i32;
+    fn GetNamedPipeClientProcessId(pipe: Raw, pid: *mut u32) -> i32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Raw;
     fn QueryFullProcessImageNameW(
         process: Raw,
@@ -201,6 +202,7 @@ enum Request {
     InspectWord { word: String, reading: Option<String> },
     /// Unsequenced: whether the attached session's rerank is done (`Reply::rerank_ready`).
     RerankReady,
+    PredictionReady,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Reply {
@@ -221,6 +223,8 @@ pub struct Reply {
     #[serde(default)]
     pub rerank_ready: bool,
     #[serde(default)]
+    pub prediction_ready: bool,
+    #[serde(default)]
     pub learning_unavailable: bool,
     #[cfg(feature = "rerank-timing")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,6 +244,7 @@ fn reply(engine: Option<&Engine>, snapshot: Option<Snapshot>, ok: bool) -> Reply
         profile: None,
         word_result: None,
         rerank_ready: false,
+        prediction_ready: false,
         learning_unavailable: engine.is_some_and(Engine::learning_unavailable),
         #[cfg(feature = "rerank-timing")]
         rerank_job_id: engine.and_then(Engine::current_rerank_job_id),

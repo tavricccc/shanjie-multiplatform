@@ -677,6 +677,7 @@ impl Host {
         visible: bool,
     ) -> Result<()> {
         unsafe {
+            let state = crate::input::prediction_wait_view(state, &self.state);
             self.sequence = self.sequence.wrapping_add(1);
             if !visible || (state.candidates.is_empty() && state.preedit.is_empty() && state.english_run_utf16_len == 0) {
                 self.hide();
@@ -954,11 +955,9 @@ impl Host {
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
-            self.brush.SetColor(if selected {
-                &self.palette.selected
-            } else {
-                &self.palette.text
-            });
+            let mut ink = if selected { self.palette.selected } else { self.palette.text };
+            if self.state.prediction_pending { ink.a *= 0.6; }
+            self.brush.SetColor(&ink);
             self.target.DrawTextLayout(
                 Vector2 {
                     X: x + 4.0 * ratio + item.tag,
@@ -1014,7 +1013,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
         }
         if message == WM_LBUTTONUP {
             let host = &mut *ptr;
-            if host.state.reading_hint { return LRESULT(0); }
+            if host.state.reading_hint || host.state.prediction_pending { return LRESULT(0); }
             let x = (lp.0 as u16 as i16) as f32 / host.scale - SIDE;
             let y = ((lp.0 >> 16) as u16 as i16) as f32 / host.scale - TOP;
             for i in host.start..host.end {

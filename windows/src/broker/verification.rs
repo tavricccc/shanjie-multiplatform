@@ -121,6 +121,192 @@ pub fn pipe_deadlines() {
 fn config(learning: bool) -> Config {
     Config { learning, prediction: false, ..Config::default() }
 }
+
+/// Real model, owned profiles: replay fast input without waiting, then compare the latest row.
+pub fn prediction_worker(data: &Path, route: &str) {
+    use shanjie_core::engine::Layout;
+    let profile = crate::profile::Document::parse(include_str!("../../../profiles/windows.ini")).unwrap();
+    let options = profile.input_options() | 1 << 23 | 1 << 24;
+    if route == "pipe" { start_fixture(data); }
+    let anchor = Engine::open(data, &config(false)).unwrap();
+    let normalized = |mut s: Snapshot| {
+        s.candidates.clear(); s.selected = None; s.total = 0; s.first = 0; s.columns = 0;
+        s.prediction = false; s.reading_hint = false; s.prediction_pending = false;
+        serde_json::to_value(s).unwrap()
+    };
+    let drain = |e: &mut Engine, mut state: Snapshot| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.prediction_pending {
+            assert!(Instant::now() < deadline, "prediction result deadline");
+            if e.prediction_ready() { state = e.perform(Op::PredictionApply).unwrap(); }
+            else { std::thread::sleep(Duration::from_millis(1)); }
+        }
+        state
+    };
+    let mut cases = 0;
+    let mut drop_ms = Vec::new();
+    for layout in [Layout::Standard, Layout::Eten] {
+        for ranking in 0..2 {
+            for raw in [false, true] {
+                for right in [false, true] {
+                    let cfg = Config { layout: if layout == Layout::Eten { 1 } else { 0 }, ranking,
+                        prediction: true, rerank: false, right, learning: false, fuzzy: if raw { 32 } else { 0 }, ..Config::default() };
+                    let mut sync = Engine::open(data, &cfg).unwrap();
+                    let mut background = Engine::open(data, &cfg).unwrap();
+                    background.perform(Op::PredictionAsync(true)).unwrap();
+                    let mut ops = vec![Op::Options(options), Op::English(if raw { 0 } else { 13 }), Op::Mixed(raw)];
+                    let phonetic = |reading: &str| {
+                        let mut ops = Vec::new();
+                        for syllable in reading.split_whitespace() {
+                            let mut toned = false;
+                            for symbol in syllable.chars() {
+                                let ch = if let Some(tone) = layout.key_of_tone(symbol) { toned = true; tone }
+                                    else { layout.key_of_symbol(symbol).unwrap() };
+                                ops.push(key(ch));
+                            }
+                            if !toned { ops.push(Op::Key { kind: 2, ch: 0, modifiers: 0, latin: None }); }
+                        }
+                        ops
+                    };
+                    let special = |kind| Op::Key { kind, ch: 0, modifiers: 0, latin: None };
+                    ops.extend(phonetic("ㄋㄧˇ ㄏㄠˇ"));
+                    ops.extend([special(7), special(3), special(4), special(6), Op::Reset(true)]);
+                    ops.extend(phonetic("ㄕˋ"));
+                    ops.extend([special(10), Op::Page { forward: true, wrap: true }, Op::Page { forward: false, wrap: true }, Op::Pick(0),
+                        Op::ShiftMode { to_english: true }, Op::ShiftMode { to_english: false }, Op::Reset(true)]);
+                    ops.push(Op::Key { kind: 1, ch: 'K' as u32, modifiers: 1, latin: Some('K') });
+                    ops.extend("ara".chars().map(key));
+                    ops.extend([special(13), special(13), Op::Reset(false)]);
+                    if raw { ops.extend("3.14".chars().map(key)); ops.push(Op::Reset(false)); }
+                    // Leave a real prediction owed while new initials replace it, then cancel it.
+                    ops.extend(phonetic("ㄋㄧˇ ㄏㄠˇ"));
+                    ops.extend([Op::Privacy(false), Op::Privacy(true), special(4), special(6), Op::Reset(true)]);
+                    let mut reference = Vec::new();
+                    let mut last = Snapshot::default();
+                    for op in &ops {
+                        let adjusted = match op {
+                            Op::Key { kind, ch, modifiers, latin } => {
+                                let k = crate::input::candidate_key(shanjie_core::ffi::ShanjieKey { kind: *kind, ch: *ch, modifiers: *modifiers }, &last, true);
+                                Op::Key { kind: k.kind, ch: k.ch, modifiers: k.modifiers, latin: *latin }
+                            }
+                            other => other.clone(),
+                        };
+                        last = sync.perform(adjusted).unwrap();
+                        reference.push(last.clone());
+                    }
+                    let mut last = Snapshot::default();
+                    for (index, op) in ops.iter().enumerate() {
+                        let adjusted = match op {
+                            Op::Key { kind, ch, modifiers, latin } => {
+                                let k = crate::input::candidate_key(shanjie_core::ffi::ShanjieKey { kind: *kind, ch: *ch, modifiers: *modifiers }, &last, true);
+                                Op::Key { kind: k.kind, ch: k.ch, modifiers: k.modifiers, latin: *latin }
+                            }
+                            other => other.clone(),
+                        };
+                        last = background.perform(adjusted).unwrap();
+                        assert_eq!(normalized(last.clone()), normalized(reference[index].clone()),
+                            "composition mismatch {route} layout={} ranking={ranking} raw={raw} right={right} step={index}", cfg.layout);
+                        if !last.prediction_pending && !matches!(op, Op::Options(_) | Op::English(_) | Op::Mixed(_) | Op::Privacy(_)) {
+                            assert_eq!(serde_json::to_value(&last).unwrap(), serde_json::to_value(&reference[index]).unwrap(),
+                                "completed row mismatch {route} layout={} ranking={ranking} raw={raw} right={right} step={index}", cfg.layout);
+                        }
+                    }
+                    let done = drain(&mut background, last);
+                    assert_eq!(serde_json::to_value(done).unwrap(), serde_json::to_value(reference.last().unwrap()).unwrap());
+                    // A completed row is also applied and compared at each phonetic key.
+                    sync.reset(true).unwrap(); background.reset(true).unwrap();
+                    for op in phonetic("ㄋㄧˇ ㄏㄠˇ") {
+                        let expected = sync.perform(op.clone()).unwrap();
+                        let answer = background.perform(op).unwrap();
+                        let answer = drain(&mut background, answer);
+                        assert_eq!(serde_json::to_value(answer).unwrap(), serde_json::to_value(expected).unwrap());
+                    }
+                    let started = Instant::now();
+                    drop(background); drop(sync);
+                    drop_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+                    cases += 1;
+                }
+            }
+        }
+    }
+    let drain_rerank = |e: &mut Engine, mut state: Snapshot| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while state.rerank {
+            assert!(Instant::now() < deadline, "semantic rerank deadline");
+            if e.rerank_ready() { state = e.perform(Op::Rerank).unwrap(); }
+            else { std::thread::sleep(Duration::from_millis(1)); }
+        }
+        state
+    };
+    for ranking in 0..2 {
+        for prediction_first in [false, true] {
+            let cfg = Config { prediction: true, rerank: true, ranking, learning: false, right: true, ..Config::default() };
+            let mut sync = Engine::open(data, &cfg).unwrap();
+            let mut background = Engine::open(data, &cfg).unwrap();
+            if route == "local" { sync.rerank_in_background(); background.rerank_in_background(); }
+            background.perform(Op::PredictionAsync(true)).unwrap();
+            for e in [&mut sync, &mut background] {
+                e.perform(Op::Options(options)).unwrap();
+                e.perform(Op::Context("昨天下午我和朋友在台北信義區逛街的時候，突然下了一場午後雷陣雨，我們趕快跑進旁邊的咖啡廳避雨，順便點了一杯熱拿鐵，聊著聊著發現今天天氣".into())).unwrap();
+            }
+            let mut saw_rerank = false;
+            for ch in "jp6vu06g42u3".chars() {
+                let expected = sync.perform(key(ch)).unwrap();
+                let expected = drain_rerank(&mut sync, expected);
+                let mut actual = background.perform(key(ch)).unwrap();
+                saw_rerank |= actual.rerank;
+                if prediction_first { actual = drain(&mut background, actual); }
+                actual = drain_rerank(&mut background, actual);
+                actual = drain(&mut background, actual);
+                assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap(),
+                    "independent workers {route} ranking={ranking} prediction_first={prediction_first} key={ch}");
+            }
+            assert!(saw_rerank, "real semantic worker must run alongside prediction");
+            assert_eq!(sync.reset(false).unwrap().commit, background.reset(false).unwrap().commit);
+        }
+    }
+    let started = Instant::now();
+    drop(anchor);
+    println!("PASS prediction worker {route}: {cases} layout/profile/mixing/anchor cases, four real dual-worker apply-order cases, latest-row parity, key lifecycle; pair_drop_ms={drop_ms:?} final_owner_drop_ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
+}
+
+pub fn prediction_reply_recovery(data: &Path, restart: bool) {
+    use windows::Win32::{Foundation::{CloseHandle, WAIT_OBJECT_0}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+    let cfg = Config { prediction: true, rerank: false, learning: false, ..Config::default() };
+    start_fixture(data);
+    let mut client = Client::open(data, cfg.clone(), None).unwrap();
+    client.perform(Op::PredictionAsync(true)).unwrap();
+    let first = client.perform(key('s')).unwrap();
+    assert!(first.prediction_pending, "a real prediction job is queued");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !client.prediction_ready() {
+        assert!(Instant::now() < deadline, "prediction worker did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(client.perform(Op::PredictionApply).is_none(), "injected fault loses the result reply");
+    if restart {
+        let status = control(data, false).unwrap();
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, status.pid) }.unwrap();
+        control(data, true).unwrap();
+        assert_eq!(unsafe { WaitForSingleObject(process, 5000) }, WAIT_OBJECT_0);
+        unsafe { CloseHandle(process).unwrap(); }
+        // The injection belongs to the retired core. The replacement must answer the replay.
+        std::env::remove_var("SHANJIE_TEST_FAULT");
+        start_fixture(data);
+    }
+    for ch in "u3".chars() {
+        let answer = client.perform(key(ch));
+        assert!(answer.is_some(), "row-only recovery precedes key={ch}, failure={:?}", client.failure);
+    }
+    assert!(client.failure.is_none());
+    let commit = client.perform(Op::Reset(false)).unwrap().commit;
+    assert_eq!(commit, "你");
+    assert_eq!(client.perform(Op::Reset(false)).unwrap().commit, "", "prediction completion never commits twice");
+    let mut reference = Client::open(data, cfg, None).unwrap();
+    for ch in "su3".chars() { reference.perform(key(ch)).unwrap(); }
+    assert_eq!(reference.perform(Op::Reset(false)).unwrap().commit, commit);
+    println!("PASS prediction reply recovery restart={restart}: lost/delayed row completion, replay, next key and exactly-once commit");
+}
 fn key(ch: char) -> Op {
     Op::Key {
         kind: 1,

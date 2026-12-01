@@ -653,6 +653,50 @@ int wmain(int argc,wchar_t** argv) {
      pump();require(store->text==expected&&store->endedText.empty(),62);press(VK_RETURN);require(store->endedText==expected,63);
    }
  }
+ else if(mode.starts_with(L"prediction-")) {
+   auto row=[&] {
+     ComPtr<ITfUIElementMgr> manager;ComPtr<IEnumTfUIElements> elements;
+     require(SUCCEEDED(thread.As(&manager))&&SUCCEEDED(manager->EnumUIElements(&elements)),420);
+     ComPtr<ITfUIElement> element;ULONG count=0;ComPtr<ITfCandidateListUIElementBehavior> list;
+     if(elements->Next(1,&element,&count)==S_OK&&count==1)require(SUCCEEDED(element.As(&list)),421);
+     return list;
+   };
+   auto wait=[&](auto ready) {
+     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+     while(!ready()) {
+       require(std::chrono::steady_clock::now()<deadline,422);
+       MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}
+       MsgWaitForMultipleObjectsEx(0,nullptr,10,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+     }
+   };
+   wait([&]{return store->text==expected&&store->composing;});
+   press(VK_RETURN);wait([&]{return !store->composing;});
+   require(store->text==expected&&store->endedText==expected,423);
+   store->text.clear();store->endedText.clear();store->externalCaret(0);
+   // Complete a row without another key, then navigate and pick through real TSF callbacks.
+   press(sequence.front());
+   wait([&]{auto list=row();UINT count=0;return list&&SUCCEEDED(list->GetCount(&count))&&count>0;});
+   press(VK_ESCAPE);
+   for(wchar_t vk:sequence)press(vk);
+   press(VK_DOWN);
+   wait([&]{auto list=row();UINT count=0;return list&&SUCCEEDED(list->GetCount(&count))&&count>1;});
+   auto list=row();BSTR firstWord=nullptr;require(SUCCEEDED(list->GetString(0,&firstWord)),424);
+   const std::wstring original=firstWord;SysFreeString(firstWord);
+   // Windows exposes the current nine-item viewport, so page changes are observed by content.
+   auto top=[&]{BSTR word=nullptr;require(SUCCEEDED(list->GetString(0,&word)),425);std::wstring text=word;SysFreeString(word);return text;};
+   press(VK_NEXT);wait([&]{return top()!=original;});
+   press(VK_PRIOR);wait([&]{return top()==original;});
+   require(SUCCEEDED(list->SetSelection(0))&&SUCCEEDED(list->Finalize()),426);
+   press(VK_RETURN);wait([&]{return !store->composing;});
+   require(store->text==original,427);
+   store->text.clear();store->endedText.clear();store->externalCaret(0);
+   // Cancel while work is still owed. A late notification must not resurrect a row or text.
+   for(int i=0;i<3;++i){press(sequence.front());press(VK_BACK);press(sequence.front());press(VK_ESCAPE);}
+   pump();require(store->text.empty()&&!store->composing&&!row(),428);
+   for(wchar_t vk:sequence)press(vk);
+   press(VK_RETURN);wait([&]{return !store->composing;});
+   require(store->text==expected&&store->endedText==expected,429);
+ }
  else if(mode.starts_with(L"abbreviation-")) {
    press(VK_TAB);
    ComPtr<ITfUIElementMgr> manager;require(SUCCEEDED(thread.As(&manager)),401);

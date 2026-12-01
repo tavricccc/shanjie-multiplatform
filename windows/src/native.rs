@@ -16,6 +16,8 @@ pub struct ControlChannel {
     legacy_message: u32,
     legacy_restart: u32,
     word_closed:std::cell::Cell<usize>,
+    prediction_message: u32,
+    prediction_notified: std::cell::Cell<bool>,
 }
 impl ControlChannel {
     pub unsafe fn new(
@@ -27,6 +29,8 @@ impl ControlChannel {
             callback,
             context,
             word_closed:std::cell::Cell::new(0),
+            prediction_message: RegisterWindowMessageW(PCWSTR(crate::wide(crate::prediction_worker::READY_MESSAGE).as_ptr())),
+            prediction_notified: std::cell::Cell::new(false),
             message: RegisterWindowMessageW(PCWSTR(crate::wide(crate::profile::CHANGED_MESSAGE).as_ptr())),
             restart: RegisterWindowMessageW(PCWSTR(crate::wide(crate::profile::RESTART_MESSAGE).as_ptr())),
             legacy_message: RegisterWindowMessageW(w!("Shanjie.ProfileChanged.v1")),
@@ -83,6 +87,11 @@ impl ControlChannel {
         if pending { SetTimer(Some(self.window),45,15,None); }
         else { let _=KillTimer(Some(self.window),45); }
     } }
+    pub fn prediction_notification(&self, accepted:bool) { self.prediction_notified.set(accepted); }
+    pub fn prediction_poll(&self, pending:bool) { unsafe {
+        if pending { SetTimer(Some(self.window),47,if self.prediction_notified.get() {50}else{10},None); }
+        else { let _=KillTimer(Some(self.window),47); }
+    } }
     pub fn rebuild_poll(&self, pending:bool) { unsafe {
         if pending { SetTimer(Some(self.window),46,25,None); }
         else { let _=KillTimer(Some(self.window),46); }
@@ -138,6 +147,8 @@ unsafe extern "system" fn watcher_proc(
     if !p.is_null() && message == WM_TIMER && wp.0 == 44 { ((*p).callback)((*p).context,8); return LRESULT(0); }
     if !p.is_null() && message == WM_TIMER && wp.0 == 45 { ((*p).callback)((*p).context,10); return LRESULT(0); }
     if !p.is_null() && message == WM_TIMER && wp.0 == 46 { ((*p).callback)((*p).context,11); return LRESULT(0); }
+    if !p.is_null() && message == WM_TIMER && wp.0 == 47 { ((*p).callback)((*p).context,12); return LRESULT(0); }
+    if !p.is_null() && message == (*p).prediction_message { ((*p).callback)((*p).context,12); return LRESULT(0); }
     DefWindowProcW(window, message, wp, lp)
 }
 

@@ -224,6 +224,8 @@ pub struct Engine {
     pub last_rerank_ns: Option<u64>,
     /// Set in the resident core: jobs run there instead of before the reply.
     reranks: Option<Runner>,
+    predictions: Option<crate::prediction_worker::Runner>,
+    prediction_async: bool,
     /// The last output, which `Op::Rerank` reranks.
     last: Snapshot,
     remote: Option<crate::broker::Client>,
@@ -259,6 +261,8 @@ impl Default for Engine {
             learning_loaded: false,
             privacy_allowed: true,
             replaying: false,
+            predictions: None,
+            prediction_async: false,
             failure: None,
             attempt: Vec::new(),
             attempt_cursor: None,
@@ -404,6 +408,81 @@ impl Engine {
         }
         self.reranks.as_ref().is_none_or(|r| !r.0.lock().unwrap().busy())
     }
+    pub fn prediction_ready(&mut self) -> bool {
+        if let Some(remote) = self.remote.as_mut() { return remote.prediction_ready(); }
+        self.predictions.as_ref().is_some_and(|r| r.ready())
+    }
+    fn set_prediction_worker(&mut self, on: bool) -> Option<Snapshot> {
+        if self.handle.is_null() { return None; }
+        if on && self.predictions.is_none() { self.predictions = Some(crate::prediction_worker::Runner::new()?); }
+        if unsafe { shanjie_engine_set_pred_async(self.handle, (on && !self.replaying) as u32) } != 0 { return None; }
+        self.prediction_async = on;
+        Some(Snapshot::default())
+    }
+    pub(crate) fn set_prediction_notification(&mut self, window: u64, owner: u32) -> Option<Snapshot> {
+        let notification = if window == 0 { None } else { crate::prediction_worker::Notification::for_window(window, owner) };
+        let accepted = window == 0 || notification.is_some();
+        // HWNDs on another desktop cannot be validated from the resident process.
+        // No message is sent there; the host can continue polling the same job.
+        if !accepted {
+            if let Some(runner) = &self.predictions { runner.notify(None); }
+            return Some(Snapshot::default());
+        }
+        if self.predictions.is_none() { self.predictions = Some(crate::prediction_worker::Runner::new()?); }
+        self.predictions.as_ref().unwrap().notify(notification);
+        Some(Snapshot { handled: true, ..Snapshot::default() })
+    }
+    fn queue_prediction(&mut self, out: &mut Snapshot) {
+        let Some(runner) = &self.predictions else { return; };
+        let mut pending = 0;
+        if unsafe { shanjie_engine_pred_pending(self.handle, &mut pending) } != 0 { return; }
+        out.prediction_pending = pending != 0;
+        let mut job = ptr::null_mut();
+        let code = unsafe { shanjie_engine_pred_take(self.handle, &mut job) };
+        if code == 0 && !job.is_null() {
+            runner.queue(crate::prediction_worker::Job(job));
+        } else if pending == 0 {
+            runner.discard();
+        }
+    }
+    fn apply_prediction(&mut self) -> Option<Snapshot> {
+        let finished = self.predictions.as_ref().and_then(|r| r.take());
+        let Some((job, code)) = finished else {
+            let mut out = self.last.clone();
+            out.commit.clear();
+            return Some(out);
+        };
+        if code != 0 {
+            // A failed job owns no result. Future input uses the core's synchronous catch-up.
+            self.prediction_async = false;
+            unsafe { shanjie_engine_set_pred_async(self.handle, 0); }
+            self.predictions.as_ref().unwrap().discard();
+            self.last.prediction_pending = false;
+            let mut out = self.last.clone();
+            out.commit.clear();
+            return Some(out);
+        }
+        let mut raw = ptr::null_mut();
+        let code = unsafe { shanjie_engine_pred_apply(self.handle, job.0, &mut raw) };
+        #[cfg(any(test, feature = "input-diagnostics"))]
+        self.predictions.as_ref().unwrap().applied(code == 0);
+        if code == SHANJIE_NO_CHANGE {
+            let mut out = self.last.clone();
+            out.commit.clear();
+            self.queue_prediction(&mut out);
+            self.last.prediction_pending = out.prediction_pending;
+            return Some(out);
+        }
+        self.operation(|_, out| { unsafe { *out = raw; } code })
+    }
+    #[cfg(feature = "input-diagnostics")]
+    pub fn prediction_stats(&self) -> serde_json::Value {
+        let stats = self.predictions.as_ref().map(|r| r.stats()).unwrap_or_default();
+        let mut catch_ups = 0;
+        if !self.handle.is_null() { unsafe { shanjie_engine_pred_catch_ups(self.handle, &mut catch_ups); } }
+        serde_json::json!({"started":stats.started,"finished":stats.finished,"failed":stats.failed,"notifications_failed":stats.notifications_failed,"dropped":stats.dropped,
+            "applied":stats.applied,"max_waiting":stats.max_waiting,"catch_ups":catch_ups})
+    }
     #[cfg(feature = "rerank-timing")]
     pub fn current_rerank_job_id(&self) -> Option<u64> {
         if let Some(remote) = self.remote.as_ref() {
@@ -434,6 +513,7 @@ impl Engine {
             out.reading_hint = shanjie_windows_is_mixed_hint(self.handle) != 0;
             out.phonetic_pending = shanjie_windows_phonetic_pending(self.handle) != 0;
             shanjie_output_free(ranked);
+            self.queue_prediction(out);
             #[cfg(feature = "rerank-timing")]
             {
                 return out.preedit != old_preedit;
@@ -598,6 +678,7 @@ impl Engine {
                     .collect(),
                 associated: false,
                 rerank: false,
+                prediction_pending: false,
                 learning_unavailable: self.learning_unavailable(),
             };
             shanjie_output_free(raw);
@@ -708,6 +789,7 @@ impl Engine {
                     self.apply_rerank(&job,&mut out);
                 }
             }
+            self.queue_prediction(&mut out);
             self.last=out.clone();
             Some(out)
         }
@@ -964,6 +1046,8 @@ impl Engine {
             Op::Privacy(allowed) => {
                 if !allowed {
                     unsafe { windows_pause_learning(&mut *self.handle); }
+                    if let Some(runner) = &self.predictions { runner.discard(); }
+                    self.last.prediction_pending = false;
                     if let Some(runner) = &self.reranks {
                         let mut r = runner.0.lock().unwrap();
                         #[cfg(feature = "rerank-timing")]
@@ -1020,6 +1104,10 @@ impl Engine {
             Op::English(on) => (unsafe { shanjie_windows_set_upstream_english(self.handle, on) }
                 == 0)
                 .then(Snapshot::default),
+            Op::PredictionAsync(on) => self.set_prediction_worker(on),
+            Op::PredictionNotify(window) => self.set_prediction_notification(window, std::process::id()),
+            Op::PredictionApply if !self.handle.is_null() => self.apply_prediction(),
+            Op::PredictionApply => None,
             Op::Rerank if !self.handle.is_null() => self.rerank(None),
             Op::Rerank => None,
         }
@@ -1030,11 +1118,13 @@ impl Engine {
         self.replaying = true;
         unsafe {
             shanjie_engine_set_learning(self.handle, 0);
+            shanjie_engine_set_pred_async(self.handle, 0);
         }
         let ok = ops.iter().all(|op| self.perform(op.clone()).is_some());
         self.replaying = false;
         unsafe {
             shanjie_engine_set_learning(self.handle, (self.mutex.is_some() && self.privacy_allowed) as u32);
+            shanjie_engine_set_pred_async(self.handle, self.prediction_async as u32);
         }
         self.learning_loaded = false;
         ok

@@ -11,6 +11,7 @@ mod privacy;
 mod recovery;
 mod retirement;
 mod rerank;
+mod prediction;
 mod resident;
 mod service;
 use std::sync::{

@@ -239,7 +239,7 @@ fn frame(s: Snapshot) -> *mut Frame {
     let raw = Frame {
         handled: s.handled as u32,
         associated: s.associated as u32,
-        prediction: s.prediction as u32 | ((s.reading_hint as u32) << 1) | ((s.phonetic_pending as u32) << 2) | ((s.learning_unavailable as u32) << 3),
+        prediction: s.prediction as u32 | ((s.reading_hint as u32) << 1) | ((s.phonetic_pending as u32) << 2) | ((s.learning_unavailable as u32) << 3) | ((s.prediction_pending as u32) << 4),
         commit: strings[0].as_ptr(),
         preedit: strings[1].as_ptr(),
         cursor: s.cursor,
@@ -268,6 +268,7 @@ unsafe fn snapshot(r: *const Frame) -> Snapshot {
         reading_hint: r.prediction & 2 != 0,
         phonetic_pending: r.prediction & 4 != 0,
         learning_unavailable: r.prediction & 8 != 0,
+        prediction_pending: r.prediction & 16 != 0,
         commit: text(r.commit).into(),
         preedit: text(r.preedit).into(),
         cursor: r.cursor,
@@ -327,7 +328,7 @@ pub unsafe extern "C" fn sj_engine_action(
         return ptr::null_mut();
     }
     let e = &mut *p;
-    if [5, 6, 9].contains(&action) && value > 1 {
+    if [5, 6, 9, 11].contains(&action) && value > 1 {
         return ptr::null_mut();
     }
     let out = match action {
@@ -358,6 +359,10 @@ pub unsafe extern "C" fn sj_engine_action(
             }
             e.reset(true)
         }
+        11 => e.perform(crate::broker::Op::PredictionAsync(value != 0)),
+        12 => e.perform(crate::broker::Op::PredictionApply),
+        13 => Some(Snapshot { handled: e.prediction_ready(), ..Snapshot::default() }),
+        15 => text(string).parse::<u64>().ok().and_then(|window| e.perform(crate::broker::Op::PredictionNotify(window))),
         _ => None,
     };
     out.map_or(ptr::null_mut(), frame)

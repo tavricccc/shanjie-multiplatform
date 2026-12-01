@@ -15,6 +15,8 @@ function Invoke-Owned([string]$Executable,[string[]]$Arguments,[switch]$AllowFai
  if($code -and !$AllowFailure){throw "Core check failed ($code): $log"};$log
 }
 $results=@()
+$selectedCases=@($Cases)
+if('prediction' -in $Cases){$selectedCases+=@('prediction-fault','prediction-unknown')}
 try {
  $env:SHANJIE_HEADLESS='1';$env:SHANJIE_TEST_PROFILE='1';$env:SHANJIE_CORE_LOCAL=$null
  foreach($arch in $Architectures) {
@@ -27,11 +29,13 @@ try {
    if(Test-Path -LiteralPath $sealedProbe){$exe=$sealedProbe}
   }
   $checks=@(@('pipe',''),@('fault','drop-reply'),@('fault','before-apply'),@('fault','after-apply'),@('busy',''),@('restart',''),@('ambiguous','drop-reply'),@('rerank','drop-reply'),@('rerank','before-apply'),@('rerank','after-apply'),@('rerank-unknown','drop-reply'),@('outstanding','drop-reply'),@('privacy-lost','drop-reply'),@('privacy-lost','before-apply'),@('capacity',''))
-  foreach($check in 'learning-status','privacy'){if($check -in $Cases){$checks+=@(@($check,'local'),@($check,'pipe'))}}
+  foreach($check in 'learning-status','privacy','prediction'){if($check -in $Cases){$checks+=@(@($check,'local'),@($check,'pipe'))}}
+  if('prediction' -in $Cases -or 'prediction-fault' -in $Cases){$checks+=@(@('prediction-fault','drop-reply'),@('prediction-fault','before-apply'),@('prediction-fault','after-apply'))}
+  if('prediction' -in $Cases -or 'prediction-unknown' -in $Cases){$checks+=,@('prediction-unknown','drop-reply')}
   if('learning-status-ui' -in $Cases){$checks+=,@('learning-status-ui','')}
   if('pack-switch' -in $Cases){$checks+=@(@('pack-switch','sync-local'),@('pack-switch','background-local'),@('pack-switch','sync-pipe'),@('pack-switch','background-pipe'))}
   foreach($case in $checks) {
-   if($Cases -and $case[0] -notin $Cases){continue}
+   if($Cases -and $case[0] -notin $selectedCases){continue}
    $label="$arch-$($case[0])-$($case[1])";$folder=Join-Path $ResultRoot $label
    if(Test-Path -LiteralPath $folder){throw 'Use a fresh result directory to isolate this core'}
    New-Item -ItemType Directory -Path "$folder/profile/Shanjie" -Force | Out-Null
@@ -40,10 +44,10 @@ try {
     # The resident process preloads its profile. Give both strategies the same starting pack.
     (Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^acg_pack=.*','acg_pack=0' | Set-Content "$folder/profile/Shanjie/profile.ini" -Encoding utf8NoBOM
    }else{Copy-Item "$root/profiles/windows.ini" "$folder/profile/Shanjie/profile.ini"}
-   $env:SHANJIE_CORE_LOCAL=if($isPackSwitch -and $case[1] -like '*-local'){'1'}else{$null}
-   $env:LOCALAPPDATA="$folder/profile";$env:SHANJIE_TEST_FAULT=if($isPackSwitch){$null}else{$case[1]};$env:SHANJIE_TEST_FAULT_OP=if($case[0] -like 'rerank*'){'rerank'}else{$null};$env:SHANJIE_TEST_FAULT_SEQUENCE=if($case[0] -eq 'ambiguous'){'8'}else{'5'}
+   $env:SHANJIE_CORE_LOCAL=if(($isPackSwitch -and $case[1] -like '*-local') -or ($case[0] -eq 'prediction' -and $case[1] -eq 'local')){'1'}else{$null}
+   $env:LOCALAPPDATA="$folder/profile";$env:SHANJIE_TEST_FAULT=if($isPackSwitch){$null}else{$case[1]};$env:SHANJIE_TEST_FAULT_OP=if($case[0] -like 'rerank*'){'rerank'}elseif($case[0] -like 'prediction-*'){'prediction-apply'}else{$null};$env:SHANJIE_TEST_FAULT_SEQUENCE=if($case[0] -eq 'ambiguous'){'8'}else{'5'}
    try {
-    $arguments=@("$RuntimeRoot/data",$case[0]);if($isPackSwitch){$arguments+=($case[1] -split '-')[0]}elseif($case[0] -in @('learning-status','privacy')){$arguments+=$case[1];$env:SHANJIE_TEST_FAULT=$null}elseif($case[0] -eq 'learning-status-ui'){$env:SHANJIE_TEST_FAULT=$null}
+    $arguments=@("$RuntimeRoot/data",$case[0]);if($isPackSwitch){$arguments+=($case[1] -split '-')[0]}elseif($case[0] -in @('learning-status','privacy','prediction')){$arguments+=$case[1];$env:SHANJIE_TEST_FAULT=$null}elseif($case[0] -eq 'learning-status-ui'){$env:SHANJIE_TEST_FAULT=$null}
     $log=Invoke-Owned $exe $arguments
     Set-Content "$folder/result.log" $log -Encoding utf8NoBOM
     if($log -notmatch 'PASS '){throw "Missing verification result: $label"}

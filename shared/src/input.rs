@@ -91,6 +91,21 @@ pub fn pending(s: &Snapshot) -> bool {
 }
 /// What the candidate panel draws. Without the reading panel it only gets what upstream's panel shows: the composition
 /// stays in the App, so a state with no candidates and no hint closes the panel. Hints always draw.
+/// Presentation while the current prediction is owed. The input state keeps the real empty row.
+pub fn prediction_wait_view(mut state: Snapshot, previous: &Snapshot) -> Snapshot {
+    if state.prediction_pending && state.candidates.is_empty() && previous.prediction
+        && !previous.reading_hint && !previous.associated
+    {
+        state.candidates = previous.candidates.clone();
+        state.total = previous.total;
+        state.first = previous.first;
+        state.columns = previous.columns;
+        state.prediction = true;
+        state.selected = None;
+    }
+    state
+}
+
 pub fn panel_view(mut s: Snapshot, reading_panel: bool, english_hint: bool) -> Snapshot {
     if !reading_panel && !s.reading_hint {
         s.preedit.clear();
@@ -160,6 +175,20 @@ pub fn candidate_key(mut k: ShanjieKey, s: &Snapshot, windows: bool) -> ShanjieK
 #[cfg(test)]
 mod candidate_tests {
     use super::*;
+    #[test]
+    fn waiting_prediction_is_a_separate_inert_presentation() {
+        let old = Snapshot { prediction: true, candidates: vec!["舊候選".into()], selected: Some(0), total: 1, ..Snapshot::default() };
+        let pending = Snapshot { preedit: "新組字".into(), prediction_pending: true, ..Snapshot::default() };
+        let view = prediction_wait_view(pending.clone(), &old);
+        assert!(pending.candidates.is_empty());
+        assert_eq!(view.preedit, pending.preedit);
+        assert_eq!(view.candidates, old.candidates);
+        assert!(view.prediction_pending && view.selected.is_none());
+        let ready = Snapshot { candidates: vec!["新候選".into()], ..Snapshot::default() };
+        assert_eq!(prediction_wait_view(ready.clone(), &view).candidates, ready.candidates);
+        assert!(prediction_wait_view(pending.clone(), &Snapshot { associated: true, ..old.clone() }).candidates.is_empty());
+        assert!(prediction_wait_view(pending, &Snapshot { reading_hint: true, ..old }).candidates.is_empty());
+    }
     #[test]
     fn tab_shares_the_right_action_in_the_windows_interaction_only() {
         let key = |kind, modifiers| ShanjieKey { kind, ch: 0, modifiers };
