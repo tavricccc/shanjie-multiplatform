@@ -5,6 +5,24 @@
 use std::sync::{Mutex, OnceLock, Weak};
 static WINDOWS_LEX_LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WINDOWS_MODEL_LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+// Unit tests run in parallel threads: count this thread's loads too, so another
+// test's cache miss cannot leak into an exact reuse assertion.
+#[cfg(test)]
+thread_local! { static THREAD_LOADS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) }; }
+fn count_windows_load(model: bool) {
+    let counter = if model { &WINDOWS_MODEL_LOADS } else { &WINDOWS_LEX_LOADS };
+    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_LOADS.with(|loads| {
+        let (lex, lm) = loads.get();
+        loads.set(if model { (lex, lm + 1) } else { (lex + 1, lm) });
+    });
+}
+/// (lexicon, model) loads made by the current thread.
+#[cfg(test)]
+fn thread_loads() -> (u64, u64) {
+    THREAD_LOADS.with(std::cell::Cell::get)
+}
 
 pub struct WindowsBenchmarkSettings {
     pub tinylm_sha256: String,
@@ -98,14 +116,14 @@ mod windows_pack_cache_tests {
             // 12 consecutive pack switches keep sharing the core and drop retired layers.
             let mut current = anchor;
             let mut retired_lexes = Vec::new();
-            let loads_before = WINDOWS_LEX_LOADS.load(std::sync::atomic::Ordering::Relaxed);
+            let loads_before = thread_loads().0;
             for mask in [PACK_ACG, PACK_BEAUTY, PACK_IT, PACK_QUOTES, PACK_ACG | PACK_IT, PACK_BEAUTY | PACK_QUOTES, 0, PACK_ACG | PACK_BEAUTY, PACK_IT | PACK_QUOTES, PACK_ACG, PACK_BEAUTY, PACK_ALL] {
                 let next = Engine::new_with_personal(&dir, Layout::Standard, personal, mask).unwrap();
                 assert!(next.lex.same_core(&current.lex));
                 retired_lexes.push(Arc::downgrade(&current.lex));
                 current = next;
             }
-            assert_eq!(WINDOWS_LEX_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_before);
+            assert_eq!(thread_loads().0, loads_before);
             assert!(retired_lexes.iter().all(|w| w.upgrade().is_none() || w.upgrade().is_some_and(|l| Arc::ptr_eq(&l, &current.lex))));
             drop(current);
             assert!(weak_core.upgrade().is_none(), "core releases once all engines drop");
@@ -189,14 +207,14 @@ mod windows_pack_cache_tests {
         Lm::parse(&raw_a).unwrap().write_windows_map(&map_a, &raw_a, None).unwrap();
         Lm::parse(&raw_b).unwrap().write_windows_map(&map_b, &raw_b, None).unwrap();
 
-        let loads_start = WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed);
+        let loads_start = thread_loads().1;
         let mut eng_a = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
         eng_a.load_lm(&map_a).unwrap();
-        assert_eq!(WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_start + 1);
+        assert_eq!(thread_loads().1, loads_start + 1);
 
         let mut eng_b = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
         eng_b.load_lm(&map_b).unwrap();
-        assert_eq!(WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_start + 2);
+        assert_eq!(thread_loads().1, loads_start + 2);
 
         // Both engines share the lexicon core/layer, while LM and CappedCore/CappedLexicon stay isolated.
         assert!(Arc::ptr_eq(&eng_a.lex, &eng_b.lex));
@@ -218,7 +236,7 @@ mod windows_pack_cache_tests {
         eng_b_same.load_lm(&map_b).unwrap();
         let mut eng_b_diff_pack = Engine::new_with_personal(&dir, Layout::Standard, None, PACK_ACG).unwrap();
         eng_b_diff_pack.load_lm(&map_b).unwrap();
-        assert_eq!(WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_start + 2);
+        assert_eq!(thread_loads().1, loads_start + 2);
         assert!(Arc::ptr_eq(&eng_b.lm.as_ref().unwrap().lm, &eng_b_same.lm.as_ref().unwrap().lm));
         assert!(Arc::ptr_eq(&eng_b.lm.as_ref().unwrap().capped, &eng_b_same.lm.as_ref().unwrap().capped));
         assert!(eng_b_diff_pack.lex.same_core(&eng_a.lex));
@@ -233,7 +251,7 @@ mod windows_pack_cache_tests {
         let shared_b = eng_b.share().unwrap();
         assert!(Engine::new_with_personal_shared(&shared_a, &map_b, Layout::Standard, None, PACK_ACG).is_err());
         let mut eng_b_shared = Engine::new_with_personal_shared(&shared_b, &map_b, Layout::Standard, None, PACK_ACG | PACK_BEAUTY).unwrap();
-        assert_eq!(WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_start + 2);
+        assert_eq!(thread_loads().1, loads_start + 2);
         assert!(Arc::ptr_eq(&eng_b.lm.as_ref().unwrap().lm, &eng_b_shared.lm.as_ref().unwrap().lm));
         assert!(Arc::ptr_eq(eng_b.lm.as_ref().unwrap().capped.core(), eng_b_shared.lm.as_ref().unwrap().capped.core()));
         assert_eq!(decode_nihao(&mut eng_b_shared), "妳好");
@@ -248,7 +266,7 @@ mod windows_pack_cache_tests {
         // Reopening model B reloads it cleanly and keeps both models isolated.
         let mut eng_b_reopen = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
         eng_b_reopen.load_lm(&map_b).unwrap();
-        assert_eq!(WINDOWS_MODEL_LOADS.load(std::sync::atomic::Ordering::Relaxed), loads_start + 3);
+        assert_eq!(thread_loads().1, loads_start + 3);
         assert_eq!(eng_b_reopen.lm.as_ref().unwrap().lm.sha256(), sha_b);
         assert_eq!(decode_nihao(&mut eng_b_reopen), "妳好");
         assert_eq!(decode_nihao(&mut eng_a), "你好");
@@ -490,7 +508,7 @@ impl Engine {
             Engine::new_with_personal_over(data, layout, personal, packs, Some(&core), Some(tables))?
         } else {
             let engine = Engine::new_with_personal_uncached(data, layout, personal, packs)?;
-            WINDOWS_LEX_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            count_windows_load(false);
             engine
         };
         remember_lex_entry(core_stamp, full_stamp, &engine)?;
@@ -611,7 +629,7 @@ impl Engine {
                 lm
             } else {
                 let loaded = Arc::new(Lm::load(path).map_err(|_| EngineError::LoadFailed)?);
-                WINDOWS_MODEL_LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                count_windows_load(true);
                 let mut cache = LM_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
                 cache.retain(|(key, lm)| lm.strong_count() > 0 && key != &stamp);
                 cache.push((stamp.clone(), Arc::downgrade(&loaded)));
