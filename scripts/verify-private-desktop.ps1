@@ -3,7 +3,8 @@ param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Harn
  'handoff-same','handoff-timeout','handoff-generation','handoff-context','handoff-different','cmd-commit',
  'status-writable-disjoint','status-writable-regions','status-readonly','status-readonly-disjoint',
  'word-deferred','word-natural','word-disjoint','word-stale','word-readonly','word-password','word-invalid','word-empty',
- 'modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition'))
+ 'modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition',
+ 'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-local','privacy-pin-set-pipe','privacy-query-failed-local','privacy-query-failed-pipe'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
@@ -54,7 +55,7 @@ try {
   New-Item -ItemType Directory -Path "$fixture/temp" -Force|Out-Null
   $start.Environment['TEMP']="$fixture/temp";$start.Environment['TMP']="$fixture/temp"
   foreach($key in @('SHANJIE_TEST_PROFILE','SHANJIE_HEADLESS')){$start.Environment[$key]='1'}
-  $residentCase=$scenario -in 'shift-retain-shanjie','punctuation-mcbopomofo','half-punctuation-pipe'
+  $residentCase=$scenario -in 'shift-retain-shanjie','punctuation-mcbopomofo','half-punctuation-pipe','privacy-pin-set-pipe','privacy-query-failed-pipe'
   if($residentCase){[void]$start.Environment.Remove('SHANJIE_CORE_LOCAL')}else{$start.Environment['SHANJIE_CORE_LOCAL']='1'}
   $start.Environment['SHANJIE_TEST_ROOT']=$fixture
   $arch=if($Harness -match 'x86'){'x86'}else{'x64'}

@@ -1,6 +1,6 @@
 # Windows 驗收流程
 
-`full.core.learning-status.x64`、`full.core.privacy.x64` 及對應的 x86 RELEASE 案例以隔離檔案驗證 local／pipe 學習失敗、恢復、明確關閉及隱私暫停。`private.tsf-compat` 的 `privacy-*` 用啟用前文的普通欄位做正向控制，確認前文查詢發生於第一次組字寫入前。同一階段在關閉前文、private、password 與 PIN 案例須為零讀取，隱私案例另驗證零學習寫入。組字後 TSF 自身的讀取次數另行記錄。`modifiers-*` 使用 `SetKeyboardState` 加真實 TSF callback；`range-refresh` 記錄未變文字重寫及最終組字結果。均不代表前景 App 或實體鍵盤已驗收。
+`full.core.learning-status.x64`、`full.core.privacy.x64` 及對應的 x86 RELEASE 案例以隔離檔案驗證 local／pipe 學習失敗、恢復、明確關閉及隱私暫停。`private.tsf-compat` 的 `privacy-*` 以預設 scope 及明確回傳空 scope 的普通欄位作正向控制，確認前文查詢發生於第一次組字寫入前。同一階段在關閉前文、private、password、PIN 與屬性值查詢失敗的案例須為零讀取，隱私案例另驗證零學習寫入。PIN 設定欄、組字途中 scope 查詢失敗及恢復的案例涵蓋 Local 和 Named Pipe，核對提交文字、保護期間的前文存取與恢復學習。組字後 TSF 自身的讀取次數另行記錄。`modifiers-*` 使用 `SetKeyboardState` 加真實 TSF callback；`range-refresh` 記錄未變文字重寫及最終組字結果。這些案例在隔離桌面的 TSF 測試宿主執行。
 
 `measure-tinylm-compare.ps1 -Comparison FixedCoreModelSwap` 只替換模型；`ShippingConfigurations` 另需 `-OldRoot`、`-OldChecker`、`-OldData`，使用舊版各自核心與完整配套。報告保留原始輪次、來源／執行檔與配套雜湊、實際融合及三檔參數。父程序先驗證 hash，再啟動量測程序；首次開啟不是 OS 冷快取，同程序再次開啟才代表資源快取。核心按鍵／rerank 與 `measure-engine.ps1` 的 IPC 按鍵分開解讀。 正式長上下文量測若超過每個子程序預設 300 秒，可用 `-ArmTimeoutSeconds` 明訂較長的期限，保留樣本數與配對順序。
 
@@ -97,8 +97,8 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | submission harness | Rust＋提交 | 31 項 |
 | platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 61 項與全部混打案例。IPC 延遲另行量測 |
 | 加詞／浮層 | Rust＋add-word＋popup lifecycle | 19 項，不把全部 TSF／WinUI 加進來 |
-| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 48 項 |
-| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項輕羽注音 TSF／interaction |
+| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 54 項 |
+| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 132 項與全部混打案例。shared input 另含兩項輕羽注音 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
 | CI workflow／交易選測規則／test planner | 對應 Rust／交易或規則自檢 | 1 項，`fast.infrastructure` |
 
