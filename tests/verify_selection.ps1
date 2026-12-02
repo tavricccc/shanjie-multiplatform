@@ -19,6 +19,8 @@ Expect 'release workflow' @('.github/workflows/release.yml') $false @('fast','te
 Expect 'platform release workflows and composite actions' @('.github/workflows/release-windows.yml','.github/actions/release-setup/action.yml','.github/actions/release-snapshot/action.yml') $false @('fast','test-framework')
 Expect 'parallel release dispatcher' @('scripts/release-pipeline.ps1','scripts/core-shards.psm1') $false @('fast','test-framework')
 Expect 'release artifact transport' @('scripts/release_artifacts.py') $false @('fast','test-framework')
+Expect 'release guard self-tests' @('tests/release_guard.ps1','tests/release_parallel.ps1') $false @('fast','test-framework')
+Expect 'mixed-input case list and runner keep the mixed regression scope' @('tests/mixed_regression_cases.txt','scripts/test-mixed.ps1') $false @('fast','rust','english')
 Expect 'CI-only full Release evidence and sharding' @('scripts/release_evidence.py','scripts/release_ci.py','scripts/release-ci.psm1','scripts/release-costs.json') $false @('fast','test-framework')
 Expect 'Cargo cache keys and content-verified metadata are workflow-only changes' @('scripts/cargo-cache-key.ps1','scripts/cargo-input-cache.ps1') $false @('fast','test-framework')
 Expect 'ui' @('ui/Controls/Switch.cs') $false @('fast','settings-ui','candidate-host')
