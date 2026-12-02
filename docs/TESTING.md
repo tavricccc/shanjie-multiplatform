@@ -86,17 +86,17 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 
 上游未界定影響的 shared／TSF／profile 共用邏輯、模型、資料、依賴與未知路徑仍保守 FULL；保留需要的 UI／interaction 附加集合，避免把原本的未知 fallback 改成漏測。CMake 重構若仍在 Branch 差異內也會合理擴大，不能悄悄忽略；日常用 Worktree 或 Commit 明確限定範圍。CI 固定集合不使用影響規則。
 
-下列是目前 x64 清冊的 AFFECTED 計畫數，包含固定 FAST 基線與必要 fixture，不代表已執行，也不換算成速度提升。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
+下列是 x64 清冊的 AFFECTED 計畫數，包含固定 FAST 基線與必要 fixture。混打案例數以 `tests/mixed_regression_cases.txt` 為準，表內固定項已包含該組的編譯 fixture。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
 
 | 變更範例 | 上游自動選測 | 本版 CTest 計畫（含 fixture） |
 | --- | --- | --- |
 | `ui/` | Rust＋settings UI／native host | 16 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
-| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 44 項，包含雙操作範本的上游混合詞與英文補全 |
+| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 29 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
 | submission harness | Rust＋提交 | 36 項 |
-| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 78 項。IPC 延遲另行量測 |
+| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 63 項與全部混打案例。IPC 延遲另行量測 |
 | 加詞／浮層 | Rust＋add-word＋popup lifecycle | 22 項，不把全部 TSF／WinUI 加進來 |
 | 原生候選 | Rust＋native candidate-host＋TSF compatibility | 51 項 |
-| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 141 項。shared input 另含善解 TSF／interaction，共 143 項 |
+| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項善解 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
 | CI workflow／交易選測規則 | 對應 Rust／交易或規則自檢 | 固定 FAST 基線 5 項；相較原本只跑 Python／選測的情境會多基線檢查，不聲稱每條路徑都更少 |
 
