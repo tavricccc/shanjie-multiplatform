@@ -20,7 +20,7 @@ use windows::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub(crate) const PICK_MESSAGE: u32 = WM_APP + 42;
-pub(crate) const PAGE_MESSAGE: u32 = WM_APP + 43;
+pub(crate) const SCROLL_MESSAGE: u32 = WM_APP + 43;
 
 fn rgb(value: u32) -> D2D1_COLOR_F {
     rgba(value, 1.0)
@@ -408,9 +408,10 @@ impl Host {
     pub fn shown(&self) -> bool {
         unsafe { IsWindowVisible(self.window).as_bool() }
     }
-    pub(crate) fn can_page(&self) -> bool {
+    pub(crate) fn can_scroll(&self) -> bool {
+        let minimum = if self.vertical_order() { 1 } else { crate::input::CANDIDATE_PAGE_SIZE };
         !self.state.reading_hint && !self.state.prediction_pending
-            && self.state.total as usize > crate::input::CANDIDATE_PAGE_SIZE
+            && self.state.total as usize > minimum
             && crate::input::pages_candidates(&self.state, 0)
     }
     fn measure(&mut self, work_width: f32) -> Result<f32> {
@@ -637,7 +638,7 @@ impl Host {
         index >= self.start && index < self.end && (self.state.columns == 0 || !self.vertical_order()
             || (self.start % COLUMN_ROWS..self.start % COLUMN_ROWS + self.visible_rows).contains(&(index % COLUMN_ROWS)))
     }
-    fn vertical_order(&self) -> bool {
+    pub(crate) fn vertical_order(&self) -> bool {
         if self.state.columns == 0 { self.vertical } else { self.state.columns == 1 }
     }
     fn horizontal_columns(&self) -> usize {
@@ -1134,14 +1135,14 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
         }
         if message == WM_MOUSEWHEEL {
             let host = &mut *ptr;
-            if host.shown() && host.can_page() {
-                // A wheel notch may arrive in small increments. Match #192's one page per message.
+            if host.shown() && host.can_scroll() {
+                // A wheel notch may arrive in small increments.
                 host.wheel_delta += i32::from((wp.0 >> 16) as u16 as i16);
                 if host.wheel_delta.unsigned_abs() >= WHEEL_DELTA {
                     let forward = host.wheel_delta < 0;
                     host.wheel_delta = 0;
                     let _ = PostMessageW(
-                        Some(host.callback), PAGE_MESSAGE, WPARAM(usize::from(forward)), LPARAM(host.sequence as isize),
+                        Some(host.callback), SCROLL_MESSAGE, WPARAM(usize::from(forward)), LPARAM(host.sequence as isize),
                     );
                 }
             }

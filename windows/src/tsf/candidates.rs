@@ -1,5 +1,5 @@
 use super::{service::Data, Count};
-use crate::{candidate::{Host, PAGE_MESSAGE, PICK_MESSAGE}, engine::Snapshot};
+use crate::{candidate::{Host, PICK_MESSAGE, SCROLL_MESSAGE}, engine::Snapshot};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -16,7 +16,7 @@ const TF_INVALID_UIELEMENTID: u32 = u32::MAX;
 #[derive(Clone, Copy)]
 pub(super) enum CandidateAction {
     Pick(u32),
-    Page { forward: bool },
+    Scroll { forward: bool, vertical: bool },
 }
 
 pub struct Candidates {
@@ -263,7 +263,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
         p = (*(lp.0 as *const CREATESTRUCTW)).lpCreateParams.cast();
         SetWindowLongPtrW(window, GWLP_USERDATA, p as _);
     }
-    if !p.is_null() && matches!(message, PICK_MESSAGE | PAGE_MESSAGE) {
+    if !p.is_null() && matches!(message, PICK_MESSAGE | SCROLL_MESSAGE) {
         let c = &*p;
         let action = {
             let host = c.host.borrow();
@@ -272,8 +272,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
                     PICK_MESSAGE if wp.0 < c.snapshot.borrow().candidates.len() => {
                         Some(CandidateAction::Pick(wp.0 as u32))
                     }
-                    PAGE_MESSAGE if wp.0 <= 1 && h.can_page() => {
-                        Some(CandidateAction::Page { forward: wp.0 == 1 })
+                    SCROLL_MESSAGE if wp.0 <= 1 && h.can_scroll() => {
+                        Some(CandidateAction::Scroll { forward: wp.0 == 1, vertical: h.vertical_order() })
                     }
                     _ => None,
                 })

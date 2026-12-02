@@ -5,7 +5,7 @@ use crate::{
     native::{ControlChannel, Indicator},
     profile::{self, Document},
 };
-use shanjie_core::ffi::*;
+use shanjie_core::{engine::KeyKind, ffi::*};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CString},
@@ -525,6 +525,38 @@ impl Data {
                 s.associated.page(forward, wrap)
             } else {
                 output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+            }
+        };
+        self.apply(context, cookie, out, false)
+    }
+    pub(super) fn step_candidate_at(
+        self: &Rc<Self>,
+        context: &ITfContext,
+        cookie: u32,
+        forward: bool,
+    ) -> Result<()> {
+        let out = {
+            let mut s = self.state.borrow_mut();
+            let Some(selected) = s.snapshot.selected else { return Ok(()); };
+            let position = s.snapshot.first as usize + selected;
+            // Up at the start of an expanded list would collapse it.
+            if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
+                return Ok(());
+            }
+            // In a collapsed list, Right advances one item while Down expands the list.
+            let kind = match (forward, s.snapshot.columns) {
+                (false, _) => KeyKind::Up,
+                (true, 0) => KeyKind::Right,
+                (true, _) => KeyKind::Down,
+            };
+            let key = ShanjieKey { kind: kind as u32, ch: 0, modifiers: 0 };
+            let State { special, associated, engine, prefs, .. } = &mut *s;
+            if special.mode != 0 {
+                special.key(key, prefs)
+            } else if associated.active() {
+                associated.key(key)
+            } else {
+                output(engine.key(key))?
             }
         };
         self.apply(context, cookie, out, false)

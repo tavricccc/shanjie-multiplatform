@@ -10,12 +10,12 @@ long objects = 0;
 unsigned picks = 0;
 LONG pickedSequence = 0;
 WPARAM pickedIndex = 0;
-unsigned pages = 0;
-bool pageForward = false;
-LONG pageSequence = 0;
+unsigned scrolls = 0;
+bool scrollForward = false;
+LONG scrollSequence = 0;
 LRESULT CALLBACK receive(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     if (message == WM_APP+42) { ++picks; pickedSequence = (LONG)lp; pickedIndex = wp; return 0; }
-    if (message == WM_APP+43) { ++pages; pageForward = wp != 0; pageSequence = (LONG)lp; return 0; }
+    if (message == WM_APP+43) { ++scrolls; scrollForward = wp != 0; scrollSequence = (LONG)lp; return 0; }
     return DefWindowProcW(window,message,wp,lp);
 }
 double clockMs() { LARGE_INTEGER value{},frequency{}; QueryPerformanceCounter(&value); QueryPerformanceFrequency(&frequency); return value.QuadPart*1000.0/frequency.QuadPart; }
@@ -64,9 +64,12 @@ int wmain(int argc,wchar_t** argv) {
             pump();
         };
         wheel(-WHEEL_DELTA);
-        assert(pages == 0 && "A single page cannot scroll");
-        // Five horizontal columns retain the core indices, including clicks in later rows.
+        assert(scrolls == 1 && scrollForward && scrollSequence == presenter.sequence());
         preferences.verticalCandidates = false;
+        presenter.publish(frame,preferences,caret,96,true);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 1 && "A single horizontal page cannot scroll");
+        // Five horizontal columns retain the core indices, including clicks in later rows.
         frame.columns = 5; frame.total = 27;
         for(int i=9;i<27;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
         frame.selected = 10; presenter.publish(frame,preferences,caret,96,true);
@@ -78,11 +81,11 @@ int wmain(int argc,wchar_t** argv) {
         pump();
         assert(picks == 2 && pickedIndex == 15);
         wheel(-WHEEL_DELTA/2);
-        assert(pages == 0);
+        assert(scrolls == 1);
         wheel(-WHEEL_DELTA/2);
-        assert(pages == 1 && pageForward && pageSequence == presenter.sequence());
+        assert(scrolls == 2 && scrollForward && scrollSequence == presenter.sequence());
         wheel(2*WHEEL_DELTA);
-        assert(pages == 2 && !pageForward && pageSequence == presenter.sequence());
+        assert(scrolls == 3 && !scrollForward && scrollSequence == presenter.sequence());
         SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
         presenter.publish(frame,preferences,caret,96,true);
         SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
@@ -90,7 +93,7 @@ int wmain(int argc,wchar_t** argv) {
         assert(picks == 2 && "A replaced frame ends the previous click");
         presenter.hide();
         wheel(-WHEEL_DELTA);
-        assert(pages == 2);
+        assert(scrolls == 3);
         preferences.verticalCandidates = true;
         shanjie::Snapshot englishHint;
         englishHint.englishRunLen = 5;

@@ -308,6 +308,7 @@ int wmain(int argc,wchar_t** argv) {
        SendMessageW(nativeWindow(),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),0);
      };
      for(const wchar_t* layout:{L"vertical",L"horizontal"}) {
+       const bool vertical=std::wstring_view(layout)==L"vertical";
        clear();
        require(WritePrivateProfileStringW(L"candidates",L"layout",layout,profile.c_str())
          && WritePrivateProfileStringW(L"candidates",L"right_action",L"expand",profile.c_str())
@@ -320,25 +321,56 @@ int wmain(int argc,wchar_t** argv) {
        wheel(WHEEL_DELTA);
        pump();
        require(count()==pageSize&&word(0)==firstWord&&selection()==0,1344);
-       wheel(-WHEEL_DELTA);
-       wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"mouse wheel pages the collapsed list");
-       const auto secondWord=word(0);
-       wheel(WHEEL_DELTA);
-       wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==0;},"mouse wheel returns to the first page");
+       if(!vertical) {
+         wheel(-WHEEL_DELTA);
+         wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"mouse wheel pages the collapsed list");
+         wheel(WHEEL_DELTA);
+         wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==0;},"mouse wheel returns to the first page");
+       }
        require(press(VK_RIGHT),1345);
        wait([&]{return count()>2*pageSize;},"expand the candidate list");
        require(press(VK_DOWN),1346);
-       const UINT offset=std::wstring_view(layout)==L"vertical"?1:5;
+       const UINT offset=vertical?1:5;
        wait([&]{return selection()==offset;},"move the expanded selection");
-       const auto nextWord=word(pageSize+offset);
-       wheel(-WHEEL_DELTA);
-       wait([&]{return selection()==pageSize+offset&&word(selection())==nextWord;},"wheel keeps the expanded selection offset");
+       if(vertical) {
+         wheel(-WHEEL_DELTA);
+         wait([&]{return selection()!=offset;},"roll down in the expanded vertical list");
+         const auto afterDown=selection();
+         wheel(WHEEL_DELTA);
+         wait([&]{return selection()!=afterDown;},"roll up in the expanded vertical list");
+         std::printf("CANDIDATE_MOUSE vertical expanded: candidate %u -> %u -> %u\n",offset+1,afterDown+1,selection()+1);
+         require(count()>2*pageSize&&afterDown==offset+1&&selection()==offset,1350);
+         wheel(WHEEL_DELTA);
+         wait([&]{return selection()==0;},"roll up to the first candidate");
+         wheel(WHEEL_DELTA);
+         pump();
+         require(count()>2*pageSize&&selection()==0,1351);
+         for(UINT index=1;index<=pageSize;++index) {
+           wheel(-WHEEL_DELTA);
+           wait([&]{return count()>2*pageSize&&selection()==index;},"vertical wheel follows candidate order into the next column");
+         }
+         wheel(WHEEL_DELTA);
+         wait([&]{return count()>2*pageSize&&selection()==pageSize-1;},"vertical wheel returns to the previous column");
+       } else {
+         const auto nextWord=word(pageSize+offset);
+         wheel(-WHEEL_DELTA);
+         wait([&]{return selection()==pageSize+offset&&word(selection())==nextWord;},"wheel keeps the expanded selection offset");
+       }
        require(first->text==composing,1347);
 
-       if(std::wstring_view(layout)==L"vertical") {
+       if(vertical) {
          clear();
          const auto prefix=first->text;
          open();
+         for(UINT index=1;index<pageSize;++index) {
+           wheel(-WHEEL_DELTA);
+           wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==index;},"wheel advances one candidate in the collapsed vertical list");
+         }
+         wheel(-WHEEL_DELTA);
+         wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"vertical wheel advances from candidate ten to eleven");
+         const auto secondWord=word(0);
+         wheel(WHEEL_DELTA);
+         wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==pageSize-1;},"vertical wheel returns from candidate eleven to ten");
          wheel(-WHEEL_DELTA);
          wait([&]{return count()==pageSize&&word(0)==secondWord;},"open the second page for a mouse pick");
          const auto window=nativeWindow();

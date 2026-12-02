@@ -110,7 +110,7 @@ impl Data {
         self.update_privacy(&key.context, cookie)?;
         if let Some((action, old)) = &key.candidate {
             let current = &self.state.borrow().snapshot;
-            let page_changed = matches!(action, CandidateAction::Page { .. })
+            let selection_changed = matches!(action, CandidateAction::Scroll { .. })
                 && (current.columns != old.columns || current.selected != old.selected);
             if current.preedit != old.preedit
                 || current.cursor != old.cursor
@@ -118,7 +118,7 @@ impl Data {
                 || current.first != old.first
                 || current.total != old.total
                 || current.prediction != old.prediction
-                || page_changed
+                || selection_changed
             {
                 return Ok(true);
             }
@@ -137,7 +137,8 @@ impl Data {
         } else if let Some((action, _)) = key.candidate.as_ref() {
             match *action {
                 CandidateAction::Pick(index) => self.pick_at(&key.context, cookie, index),
-                CandidateAction::Page { forward } => self.page_at(&key.context, cookie, forward),
+                CandidateAction::Scroll { forward, vertical: true } => self.step_candidate_at(&key.context, cookie, forward),
+                CandidateAction::Scroll { forward, vertical: false } => self.page_at(&key.context, cookie, forward),
             }
             .map(|_| true)
         } else {
