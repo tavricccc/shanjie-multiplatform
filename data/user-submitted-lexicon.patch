@@ -1,0 +1,591 @@
+diff --git a/LICENSES/data.md b/LICENSES/data.md
+index 6620778d88cd9c511b60a2e316f00fd9ce1a63cd..67f1d1b64107896a1f51d4c6d08fd5f3c860bd7a 100644
+--- a/LICENSES/data.md
++++ b/LICENSES/data.md
+@@ -10,10 +10,10 @@
+ |---|---|---|---|
+ | `data/lexicon/mcbpmf-data.txt` | 小麥注音 McBopomofo 3.1.1 的 `data.txt`（片語源自 libtabe `tsi.src`） | MIT（全文 `LICENSES/McBopomofo-MIT.txt`）；libtabe 為 BSD | 小麥注音、libtabe |
+ | `data/lexicon/overlay-add.tsv` | 由 `tools/build_overlay.py` 從 Wikimedia 2026-10-01 的標題 dump 產生：中文維基、英文維基詞典、中文維基詞典（`all-titles-in-ns0`）。OpenCC `STCharacters.txt`、`JPShinjitaiCharacters.txt`（Apache-2.0）只用來過濾，不在檔案內。讀音的依據之一是教育部《國語辭典簡編本》（只取詞名、注音一式、變體類型與變體注音來決定讀音，原資料不散布、不在檔案內）。含「一」「不」的詞另有依 `tools/build_sandhi.py` 規則推出的變調讀音列；`tools/colloq-words.tsv` 列出的疊字詞另有疊字陰平化的讀音列（標籤 `colloq`，詞由那份詞表決定、讀音由規則從這一層自己的讀音推出，見該檔那一列）；檔尾依序接 `overlay-manual.tsv`（手動加的詞）與 `slang-add.tsv`（網路用語）的列。隨 App 內附 | **CC BY-SA 4.0**（整個檔 share-alike）；《國語辭典簡編本》為 CC BY-ND 3.0 臺灣（教育部，只用於決定讀音，資料本身不散布） | Wikipedia 與 Wiktionary 貢獻者；網路用語列另見 `slang-add.tsv` 一列 |
+-| `data/lexicon/overlay-manual.tsv` | 手動加的詞（詞、讀音、備註），建置輸入，接在 `overlay-add.tsv` 檔尾 | CC0；併入 `overlay-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
++| `data/lexicon/overlay-manual.tsv` | 手動加的詞（詞、讀音、備註，含上游 issue #194 投稿詞），建置輸入，接在 `overlay-add.tsv` 檔尾 | CC0；併入 `overlay-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/overlay-drop.tsv` | 疊加層不寫的詞（詞、基底的正確寫法或 -、備註），建置輸入，不隨 App 內附 | CC0 | — |
+ | `data/lexicon/overlay-twin-keep.tsv` | 疊加層整詞簡體規則（`phrase_twin`）的台灣正常寫法例外清單（詞、讀音、理由），建置輸入，不隨 App 內附 | CC0 | — |
+-| `data/lexicon/slang-add.tsv` | 網路用語詞表（詞、讀音、來源，部分列有第四欄加分）。詞取自中文維基的網路用語與流行語列表、中英文維基詞典的分類（MediaWiki API）、Fandom 上 PTT 鄉民百科與迷因 Wiki 的分類標題、台灣公開論壇的用量（只取詞，不含原文）、Muse（Meta 平台的流行語建議，收錄前都用論壇用量確認，只取詞）、Discord 提供的詞；建置輸入，由 `tools/build_overlay.py` 接進 `overlay-add.tsv` | **CC BY-SA 4.0**；PTT 鄉民百科與迷因 Wiki 的文字是 CC BY-SA 3.0，依 3.0 的「後續版本」條款以 4.0 散布；Discord 提供的詞 CC0 | Wikipedia 與 Wiktionary 貢獻者、PTT 鄉民百科 contributors（Fandom）、Fandom 迷因 Wiki 貢獻者 |
++| `data/lexicon/slang-add.tsv` | 網路用語詞表（詞、讀音、來源，部分列有第四欄加分）。詞取自中文維基的網路用語與流行語列表、中英文維基詞典的分類（MediaWiki API）、Fandom 上 PTT 鄉民百科與迷因 Wiki 的分類標題、台灣公開論壇的用量（只取詞，不含原文）、Muse（Meta 平台的流行語建議，收錄前都用論壇用量確認，只取詞）、Discord 提供的詞及上游 issue #194 投稿詞；建置輸入，由 `tools/build_overlay.py` 接進 `overlay-add.tsv` | **CC BY-SA 4.0**；PTT 鄉民百科與迷因 Wiki 的文字是 CC BY-SA 3.0，依 3.0 的「後續版本」條款以 4.0 散布；Discord 提供的詞 CC0 | Wikipedia 與 Wiktionary 貢獻者、PTT 鄉民百科 contributors（Fandom）、Fandom 迷因 Wiki 貢獻者 |
+ | `data/lexicon/sandhi-add.tsv` | 由 `tools/build_sandhi.py` 從 `mcbpmf-data.txt` 的多字詞產生：「一」「不」的另一種合規讀音（本調↔變調）、「法」的 ㄈㄚˋ 改成 ㄈㄚˇ、「紮」的口語讀音 ㄓㄚ、詞首「這／那／哪」接量詞的合音讀音（標籤 `fusion`）、基底輕聲詞的本調讀音列（標籤 `neutral`）、疊字陰平化的口語讀音列（標籤 `colloq`）。前幾類的規則依據教育部《國語辭典簡編本》〈單一音讀〉與 88 年《國語一字多音審訂表》，規則是事實，那些列只依規則；`colloq` 列的詞由 `tools/colloq-words.tsv` 決定（教育部《重編國語辭典修訂本》，見該檔那一列），讀音由規則從基底讀音推出，辭典的注音字串不在檔內。隨 App 內附 | MIT（小麥基底的衍生；全文 `LICENSES/McBopomofo-MIT.txt`）；`colloq` 列的詞的依據《重編國語辭典修訂本》為 CC BY-ND 3.0 臺灣（只用於決定哪些詞的哪個位置有口語讀音，資料本身不散布） | 小麥注音；中華民國教育部（Ministry of Education, R.O.C.）。《重編國語辭典修訂本》（版本編號：dict_revised_2015_20260625）網址：http://dict.revised.moe.edu.tw/ |
+ | `tools/colloq-words.tsv` | 疊字陰平化的詞表（詞、位置、改法、來源；13 個詞），由 `tools/colloq_words.py` 產生：教育部《重編國語辭典修訂本》的「變體注音」欄（變體類型「變」）決定哪些疊字詞的哪個位置讀陰平（同一列同時標輕聲的音節也記）。只記詞與位置，辭典的注音字串與釋義不在檔內；`sandhi-add.tsv` 與 `overlay-add.tsv` 的 `colloq` 列由它和規則產生。檔頭記版本編號與試算表的 SHA-256。建置輸入，不隨 App 內附；使用說明全文在 `LICENSES/MOE-dict-revised-terms.txt`（隨 App 與 Windows 安裝程式內附） | 《重編國語辭典修訂本》為 **CC BY-ND 3.0 臺灣**（教育部），照使用說明一(三)標示；只用於決定哪些詞的哪個位置有口語讀音 | 中華民國教育部（Ministry of Education, R.O.C.）。《重編國語辭典修訂本》（版本編號：dict_revised_2015_20260625）網址：http://dict.revised.moe.edu.tw/ |
+ | `data/lexicon/variant-order.tsv` | 本專案自寫的異體寫法排序表（溼／濕、姐／姊等 35 組），依台灣公開論壇與 g0v 打字文字的次數排序；不含任何第三方資料，收錄規則寫在檔頭 | **CC0 1.0** | — |
+@@ -25,12 +25,12 @@
+ | `data/lexicon/mixed-words.tsv`、`mixed-words-sources.tsv` | 本專案自寫的中英混合詞表（CP值、SIM卡等英文接中文的詞，各列是英文、中文部分的讀音、寫法與次數，後面可以多一欄標記）與每列寫法的依據。詞取自台灣公開論壇裡英文詞後面常接的中文詞（只取詞與次數，不含原文），寫法對照中文維基百科的條目標題；單一字母開頭的字母詞（T恤、K書）也取自同一份論壇的計數。`mixed-words.tsv` 隨 App 內附 | **CC0 1.0** | — |
+ | `data/lexicon/digits.tsv` | 數字語境的計數表：由 `tools/build_digits.py` 從中文維基百科 2026-10-01 dump 的前 200,000 篇條目（zh-tw 轉換）與口語語料（Mozilla Common Voice、Tatoeba 的句子）數出詞與數字串前後相接的次數；不含合成句、不含私人對話資料。隨 App 內附 | **CC BY-SA 4.0** | Wikipedia contributors、Tatoeba contributors |
+ | `data/lexicon/english.tsv` | 「英文或注音」比較用的計數表：由 `tools/build_english.py` 從和通語同一批語料（中文維基百科 2026-10-01 dump 的前 200,000 篇條目、Mozilla Common Voice 與 Tatoeba 的句子、gpt-oss-120b 產生的台灣口語合成句、g0v Slack `#rand0m` 頻道的公開訊息、台灣公開論壇的文章與推文）數出夾在中文旁的英文字串、它前面的詞與英文字串的次數，加上字母三元組與長度的詞型計數；只有字串與次數，不含原文。隨 App 內附 | **CC BY-SA 4.0**（來源同 `data/lm/bigram.sjlm`） | Wikipedia contributors、Tatoeba contributors |
+-| `data/lexicon/names-add.tsv` | 名單層，由 `tools/build_names.py` 產生：name-suggestion-index（commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`）的台灣品牌名（`/data/brands/` 下 `amenity/` 9 類、`office/` 2 類、`shop/` 20 類、`tourism/` 1 類，共 32 類）、這些品牌在中文維基的 zh-tw 條目標題（經 Wikidata sitelink）、中文維基分類（既有 3 類：台灣手搖茶飲品牌、台灣餐飲公司、台灣公司，`depth=1` 並排除傳記／職稱子分類；新增 27 類直屬頁 `depth=0`：臺灣電子商務、臺灣網路書店、台灣新聞網站、台灣零售商、臺灣電信業公司、台灣航空公司、台灣房屋仲介業、臺灣物流公司、台灣購物中心、台灣百貨公司、台灣暢貨中心、台灣連鎖電影院、台灣電影院、台灣夜市、台灣表演藝術場地、台灣音樂廳、台灣文化藝術中心、中華民國文化部指定文化園區、台灣當代藝術館、台灣百岳、台灣小百岳、台灣古道、臺灣國家步道、臺灣區域步道、台灣重劃區、市地重劃區、臺灣老街）的條目標題、教育部各級學校名錄（最大學年度）與中文維基重定向之學校簡稱、47 份政府開放資料集（橫跨 30 個提供機關，涵蓋軌道運輸車站 11 檔、醫院與大型醫療院所 5 檔、企業金融保險與券商 9 檔、商場影城夜市與藝文場館 13 檔、在地地名重劃區與山岳步道 9 檔）及經中文維基重定向擷取之醫院通用簡稱，另加 `names-manual.tsv`。檔尾標籤 `creator`、`store`、`school-list` 的列來自 `names-creators.tsv`（226 詞）、`names-stores.tsv`（238 詞）、`names-schools.tsv`（學校名稱與縮寫，1 詞）；`school-list` 的名稱候選參考 VanguardLexicon 的學校名稱清單（只取名稱字串、不取頻次與讀音；commit `d2b587032607cbfb483e807c68ac551d298a521c`，木蘭寬鬆許可證第 2 版，版權聲明照原文），用量由台灣公開論壇的文章與推文確認、名稱對教育部各級學校名錄核對。隨 App 內附（`Resources/names-add.tsv`），常開 | **CC BY-SA 4.0**，三方標示：(1) name-suggestion-index（https://github.com/osmlab/name-suggestion-index ，commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`，32 類），BSD-3-Clause，版權聲明與條款全文在 `LICENSES/name-suggestion-index-BSD-3-Clause.txt`，不以作者名義背書；(2) Wikipedia 貢獻者（CC BY-SA 4.0，含分類頁、條目標題與醫院／學校簡稱重定向；Wikidata 的結構化資料為 CC0）；(3) 政府資料開放授權條款第 1 版（https://data.gov.tw/license ）：2026 年 10 月取得之教育部統計處〈大專校院名錄〉（資料集 6091）與〈一般高級中等學校名錄〉（資料集 6089，學年度見 `names.json` 的 `moe` 欄），以及 2026 年 11 月取得之 47 份政府開放資料集（各檔雜湊與列數見 `names.json` 的 `opendata` 欄，共 30 個提供機關）：國營臺灣鐵路股份有限公司〈TRA official station registry／臺鐵車站基本資料〉（33425）、內政部國土測繪中心〈THSR stations／高鐵車站地標〉（73225）、〈TRA + Alishan Forest Railway stations／鐵路車站地標〉（73226）、〈Danhai LRT + Ankeng LRT + Kaohsiung Circular LRT／輕軌捷運車站地標〉（73230）、〈TRTC/NTMC/TYMetro/TMRT/KRTC/Maokong stations and exits／捷運車站地標〉（73233）、臺北大眾捷運股份有限公司〈Taipei Metro BR/R/G/O/BL stations／臺北捷運車站基本資料〉（131734）、臺北市政府捷運工程局〈Taipei Metro network point GeoJSON／臺北捷運路網車站點位〉（121140）、桃園市政府桃園捷運公司〈Taoyuan Airport MRT stations／桃園機場捷運車站資料〉（128394）、臺中捷運股份有限公司〈Taichung Metro Green Line stations／臺中捷運綠線車站資料〉（144164）、高雄市政府捷運工程局〈Kaohsiung Metro Red/Orange Line stations／高雄捷運紅橘線車站資料〉（88233）、〈Kaohsiung Circular LRT stations／高雄環狀輕軌車站資料〉（102184）、衛生福利部中央健康保險署〈NHI contracted medical centers／醫學中心〉（39280）、〈NHI contracted regional hospitals／區域醫院〉（39281）、〈NHI contracted district hospitals／地區醫院〉（39282）、勞動部勞工保險局〈衛生福利部評鑑合格之醫院名單／MOHW-accredited hospitals & teaching hospitals〉（6271）、國防部軍醫局〈國軍醫院基本資料／Military hospitals directory〉（136354）、金融監督管理委員會〈All FSC financial institutions／金融機構基本資料（總機構）〉（6041）、金融監督管理委員會證券期貨局〈TWSE listed companies／上市公司基本資料〉（18419）、〈TPEx OTC companies／上櫃公司基本資料〉（25036）、〈TPEx emerging (興櫃) companies／興櫃公司基本資料〉（28568）、〈FSC public reporting (公開發行) companies／公開發行公司基本資料〉（28567）、〈64 securities firms with short names／證券商基本資料〉（20765）、〈64 securities firm HQs／證券商總公司基本資料〉（11545）、金融監督管理委員會銀行局〈14 unique FHCs／金融控股公司及直接投資之子公司〉（28775）、金融監督管理委員會保險局〈52 insurers／保險公司基本資料〉（7186）、文化部〈全國博物館名錄〉（6242）、〈全國地方文化館名錄〉（6244）、文化部影視及流行音樂產業局〈2025年全國電影院位置資料〉（22213）、原住民族委員會〈臺灣原住民族地方文化館〉（164242）、〈原住民族相關博物館〉（164266）、交通部觀光署〈民營遊樂園基本資料〉（38257）、〈觀光資訊資料庫-景點〉（7777）、經濟部產業發展署〈全國觀光工廠名錄〉（6848）、農業部林業及自然保育署〈自然步道基本資料〉（71520）、〈所轄森林遊樂區基本資料〉（37675）、內政部國家公園署〈國家公園內遊憩資訊-步道簡介〉（9963）、〈國家公園景點-遊憩據點〉（9968）、臺北市市場處〈臺北市攤販集中場〉（121594）、桃園市政府經濟發展局〈桃園市內觀光夜市〉（25965）、桃園市政府地政局〈桃園市公辦市地重劃區〉（46397）、臺中市政府經濟發展局〈臺中市列管夜市〉（85028）、臺南市政府〈臺南市地名舊稱對照〉（140066）、臺南市政府經濟發展局〈臺南市已取得設置許可夜市名冊〉（53634）、臺南市政府地政局〈臺南市政府公辦市地重劃執行情形〉（53421）、高雄市政府經濟發展局〈高雄市攤集場名冊〉（47005）、新北市政府地政局〈新北市公辦市地重劃成果〉（125432）、〈新北市自辦市地重劃成果〉（123714）。上述開放資料依政府資料開放授權條款第 1 版 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之 | 三方標示寫進 App 的 `Resources/LICENSES/CC-BY-SA-4.0-attribution.txt`，NSI 的版權聲明全文另附 `Resources/LICENSES/name-suggestion-index-BSD-3-Clause.txt`；`school-list` 候選來源的致謝（VanguardLexicon 的版權聲明與授權名稱）同寫在該檔 |
++| `data/lexicon/names-add.tsv` | 名單層，由 `tools/build_names.py` 產生：name-suggestion-index（commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`）的台灣品牌名（`/data/brands/` 下 `amenity/` 9 類、`office/` 2 類、`shop/` 20 類、`tourism/` 1 類，共 32 類）、這些品牌在中文維基的 zh-tw 條目標題（經 Wikidata sitelink）、中文維基分類（既有 3 類：台灣手搖茶飲品牌、台灣餐飲公司、台灣公司，`depth=1` 並排除傳記／職稱子分類；新增 27 類直屬頁 `depth=0`：臺灣電子商務、臺灣網路書店、台灣新聞網站、台灣零售商、臺灣電信業公司、台灣航空公司、台灣房屋仲介業、臺灣物流公司、台灣購物中心、台灣百貨公司、台灣暢貨中心、台灣連鎖電影院、台灣電影院、台灣夜市、台灣表演藝術場地、台灣音樂廳、台灣文化藝術中心、中華民國文化部指定文化園區、台灣當代藝術館、台灣百岳、台灣小百岳、台灣古道、臺灣國家步道、臺灣區域步道、台灣重劃區、市地重劃區、臺灣老街）的條目標題、教育部各級學校名錄（最大學年度）與中文維基重定向之學校簡稱、47 份政府開放資料集（橫跨 30 個提供機關，涵蓋軌道運輸車站 11 檔、醫院與大型醫療院所 5 檔、企業金融保險與券商 9 檔、商場影城夜市與藝文場館 13 檔、在地地名重劃區與山岳步道 9 檔）及經中文維基重定向擷取之醫院通用簡稱，另加 `names-manual.tsv`。檔尾標籤 `creator`、`store`、`school-list` 的列來自 `names-creators.tsv`（226 詞）、`names-stores.tsv`（243 詞，含上游 issue #194 的 5 個店家名稱）、`names-schools.tsv`（學校名稱與縮寫，1 詞）；`school-list` 的名稱候選參考 VanguardLexicon 的學校名稱清單（只取名稱字串、不取頻次與讀音；commit `d2b587032607cbfb483e807c68ac551d298a521c`，木蘭寬鬆許可證第 2 版，版權聲明照原文），用量由台灣公開論壇的文章與推文確認、名稱對教育部各級學校名錄核對。隨 App 內附（`Resources/names-add.tsv`），常開 | **CC BY-SA 4.0**，三方標示：(1) name-suggestion-index（https://github.com/osmlab/name-suggestion-index ，commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`，32 類），BSD-3-Clause，版權聲明與條款全文在 `LICENSES/name-suggestion-index-BSD-3-Clause.txt`，不以作者名義背書；(2) Wikipedia 貢獻者（CC BY-SA 4.0，含分類頁、條目標題與醫院／學校簡稱重定向；Wikidata 的結構化資料為 CC0）；(3) 政府資料開放授權條款第 1 版（https://data.gov.tw/license ）：2026 年 10 月取得之教育部統計處〈大專校院名錄〉（資料集 6091）與〈一般高級中等學校名錄〉（資料集 6089，學年度見 `names.json` 的 `moe` 欄），以及 2026 年 11 月取得之 47 份政府開放資料集（各檔雜湊與列數見 `names.json` 的 `opendata` 欄，共 30 個提供機關）：國營臺灣鐵路股份有限公司〈TRA official station registry／臺鐵車站基本資料〉（33425）、內政部國土測繪中心〈THSR stations／高鐵車站地標〉（73225）、〈TRA + Alishan Forest Railway stations／鐵路車站地標〉（73226）、〈Danhai LRT + Ankeng LRT + Kaohsiung Circular LRT／輕軌捷運車站地標〉（73230）、〈TRTC/NTMC/TYMetro/TMRT/KRTC/Maokong stations and exits／捷運車站地標〉（73233）、臺北大眾捷運股份有限公司〈Taipei Metro BR/R/G/O/BL stations／臺北捷運車站基本資料〉（131734）、臺北市政府捷運工程局〈Taipei Metro network point GeoJSON／臺北捷運路網車站點位〉（121140）、桃園市政府桃園捷運公司〈Taoyuan Airport MRT stations／桃園機場捷運車站資料〉（128394）、臺中捷運股份有限公司〈Taichung Metro Green Line stations／臺中捷運綠線車站資料〉（144164）、高雄市政府捷運工程局〈Kaohsiung Metro Red/Orange Line stations／高雄捷運紅橘線車站資料〉（88233）、〈Kaohsiung Circular LRT stations／高雄環狀輕軌車站資料〉（102184）、衛生福利部中央健康保險署〈NHI contracted medical centers／醫學中心〉（39280）、〈NHI contracted regional hospitals／區域醫院〉（39281）、〈NHI contracted district hospitals／地區醫院〉（39282）、勞動部勞工保險局〈衛生福利部評鑑合格之醫院名單／MOHW-accredited hospitals & teaching hospitals〉（6271）、國防部軍醫局〈國軍醫院基本資料／Military hospitals directory〉（136354）、金融監督管理委員會〈All FSC financial institutions／金融機構基本資料（總機構）〉（6041）、金融監督管理委員會證券期貨局〈TWSE listed companies／上市公司基本資料〉（18419）、〈TPEx OTC companies／上櫃公司基本資料〉（25036）、〈TPEx emerging (興櫃) companies／興櫃公司基本資料〉（28568）、〈FSC public reporting (公開發行) companies／公開發行公司基本資料〉（28567）、〈64 securities firms with short names／證券商基本資料〉（20765）、〈64 securities firm HQs／證券商總公司基本資料〉（11545）、金融監督管理委員會銀行局〈14 unique FHCs／金融控股公司及直接投資之子公司〉（28775）、金融監督管理委員會保險局〈52 insurers／保險公司基本資料〉（7186）、文化部〈全國博物館名錄〉（6242）、〈全國地方文化館名錄〉（6244）、文化部影視及流行音樂產業局〈2025年全國電影院位置資料〉（22213）、原住民族委員會〈臺灣原住民族地方文化館〉（164242）、〈原住民族相關博物館〉（164266）、交通部觀光署〈民營遊樂園基本資料〉（38257）、〈觀光資訊資料庫-景點〉（7777）、經濟部產業發展署〈全國觀光工廠名錄〉（6848）、農業部林業及自然保育署〈自然步道基本資料〉（71520）、〈所轄森林遊樂區基本資料〉（37675）、內政部國家公園署〈國家公園內遊憩資訊-步道簡介〉（9963）、〈國家公園景點-遊憩據點〉（9968）、臺北市市場處〈臺北市攤販集中場〉（121594）、桃園市政府經濟發展局〈桃園市內觀光夜市〉（25965）、桃園市政府地政局〈桃園市公辦市地重劃區〉（46397）、臺中市政府經濟發展局〈臺中市列管夜市〉（85028）、臺南市政府〈臺南市地名舊稱對照〉（140066）、臺南市政府經濟發展局〈臺南市已取得設置許可夜市名冊〉（53634）、臺南市政府地政局〈臺南市政府公辦市地重劃執行情形〉（53421）、高雄市政府經濟發展局〈高雄市攤集場名冊〉（47005）、新北市政府地政局〈新北市公辦市地重劃成果〉（125432）、〈新北市自辦市地重劃成果〉（123714）。上述開放資料依政府資料開放授權條款第 1 版 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之 | 三方標示寫進 App 的 `Resources/LICENSES/CC-BY-SA-4.0-attribution.txt`，NSI 的版權聲明全文另附 `Resources/LICENSES/name-suggestion-index-BSD-3-Clause.txt`；`school-list` 候選來源的致謝（VanguardLexicon 的版權聲明與授權名稱）同寫在該檔 |
+ | `data/lexicon/names-sources.tsv`、`data/lexicon/names.json` | `names-add.tsv` 的出處紀錄：每個詞的來源（NSI 檔與 commit、維基頁面與 revision ID、開放資料與醫院簡稱重定向、名錄與學年度、Wikidata QID）；`names.json` 記版號、各來源數量、各過濾丟掉的數量、`opendata` 清單與 `NHI_AS_OF`、`skipped_subcategories` 與檔案的 SHA-256 | CC BY-SA 4.0，同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-collisions.tsv` | 名單內同音衝突的處置：讀音、保留與排除的詞（取自 `names-add.tsv` 的來源）與理由，人工維護的建置輸入 | CC BY-SA 4.0，三方標示同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-kept-c.tsv` | 「讓名單詞排第一」的已出貨名單名字（10 個，欄位為讀音、名字詞、被擠下的詞庫詞）；建置輸入，不隨 App 內附 | **CC BY-SA 4.0**，三方標示同 `names-add.tsv` | 同 `names-add.tsv` |
+ | `data/lexicon/names-creators.tsv` | 實況主、YouTuber、VTuber、節目與頻道名、戲劇與電影作品名與角色、歌曲、新聞與運動人物，以及台灣以外的中文圈名人與店家的人名（詞、讀音、備註）。名字字串來自 Muse（Meta 平台的建議，只取名稱）、Discord 提的名字；收錄依台灣公開論壇的用量（看板 ≥ 3、文章 ≥ 10，只取詞，不含原文）與同讀音規則。建置輸入，由 `tools/build_names.py --append-creators` 追加到 `names-add.tsv` 檔尾（標籤 `creator`） | CC0（名稱清單與用量判定）；追加進 `names-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
+-| `data/lexicon/names-stores.tsv` | 店家、餐廳、飯店、企業、軟體的名稱（詞、讀音、備註；共 238 詞，含跨 6 個月熱詞檢出併入之「凱渥」「威京集團」）。名稱來自 Muse（Meta 平台的建議，只取名稱）與台灣公開論壇跨 6 個月熱詞檢出；收錄依台灣公開論壇的用量（看板 ≥ 3、文章 ≥ 10，只取詞，不含原文）、出貨解碼器現在打錯、用量多於原本第一名。檔尾四列軟體名稱（善解、善解輸入法、唯音、唯音輸入法）是人工補的，不看論壇用量。建置輸入，追加到 `names-add.tsv` 檔尾（標籤 `store`） | CC0（名稱清單與用量判定）；追加後隨 `names-add.tsv` 以 CC BY-SA 4.0 散布 | — |
++| `data/lexicon/names-stores.tsv` | 店家、餐廳、飯店、企業、軟體的名稱（詞、讀音、備註；共 243 詞，含跨 6 個月熱詞檢出併入之「凱渥」「威京集團」，以及使用者投稿的「圖奇」「健保快易通」「莫德納」「隱適美」「星巴」）。名稱來自 Muse（Meta 平台的建議，只取名稱）與台灣公開論壇跨 6 個月熱詞檢出；收錄依台灣公開論壇的用量（看板 ≥ 3、文章 ≥ 10，只取詞，不含原文）、出貨解碼器現在打錯、用量多於原本第一名。四列軟體名稱（善解、善解輸入法、唯音、唯音輸入法）是人工補的，不看論壇用量。建置輸入，追加到 `names-add.tsv` 檔尾（標籤 `store`） | CC0（名稱清單與用量判定）；追加後隨 `names-add.tsv` 以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-schools.tsv` | 學校名稱與學校縮寫（詞、讀音、備註）。名稱候選參考 VanguardLexicon 的學校名稱清單（只取名稱字串）與手列的縮寫，收錄依台灣公開論壇的用量（全稱另對教育部名錄；縮寫沒有官方名錄可對，只取詞，不含原文）。目前 1 列（藝大：手列的縮寫；候選清單其餘的名稱用量不夠、輸給原本的第一名，或是好幾間學校共用的叫法）。建置輸入，追加到 `names-add.tsv` 檔尾（標籤 `school-list`） | CC0（名稱清單與用量判定）；追加後隨 `names-add.tsv` 以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-manual.tsv` | 手動補的常見專有名詞（詞、備註、讀音），建置輸入 | CC0；併入 `names-add.tsv` 後隨該檔以 CC BY-SA 4.0 散布 | — |
+ | `data/lexicon/names-readings.tsv` | 人工核對過的整名讀音表（名字、讀音），建置輸入 | CC0 | — |
+@@ -86,6 +86,7 @@
+ | `eval/rerank/s7e-function-words.txt` | 本專案自寫 | CC0 | — |
+ | `eval/dev/*.txt`、`eval/dev/holdout-2026-10-03/*`、`eval/holdout/.gitkeep`、`eval/learn/cases.tsv` | 本專案自寫 | CC0 | — |
+ | `eval/dev/user-reported.txt` | 使用者回報的真實句子 | CC0（回報者授權） | — |
++| `eval/dev/issue194/words.txt` | 使用者投稿（issue #194）詞彙的檢查集：第 1 片收進的每一對（詞, 讀音）一列（前文空白，共 107 列） | CC0 | — |
+ | `eval/learn/newword-probe-boundary.txt`、`eval/learn/newword-boundary-teach.txt` | 本專案自寫的新詞邊界探針與教學句；讀音由 `tools/readings.py` 產生 | CC0 | — |
+ | `eval/learn/newword-probe.txt` | 本專案自寫的新詞探針：詞庫沒有的詞出現在新前文；讀音由 `tools/readings.py` 產生 | CC0 | — |
+ | `eval/holdout/talk.txt`、`eval/holdout/next/**/talk.txt`、`eval/holdout/retired/**/talk.txt` | 從公開口語書寫切出的子句：中文維基百科討論頁與互助客棧（2026-10-01 dump 之後的修訂，API 取得）、vTaiwan UberX 的 Polis 留言、公共政策網路參與平臺「提點子」（data.gov.tw 58036，不含提議者欄位）；逐列出處在 `eval/holdout/next/sources.tsv`，不用來調參或訓練 | **CC BY-SA 4.0**（https://creativecommons.org/licenses/by-sa/4.0/ ）；vTaiwan 資料 CC BY 4.0；提點子依政府資料開放授權條款第 1 版 | Wikipedia contributors（頁名與 revid 見 `sources.tsv`）、The Computational Democracy Project；「本資料由國家發展委員會提供，依政府資料開放授權條款（https://data.gov.tw/license ）進行公眾釋出」 |
+diff --git a/data/lexicon/names-add.tsv b/data/lexicon/names-add.tsv
+index beb8ac1d4937c6d7bc949a27f92759c1ee3b434d..8035f157b2de9512314586899764c3d31f470182 100644
+--- a/data/lexicon/names-add.tsv
++++ b/data/lexicon/names-add.tsv
+@@ -8546,4 +8546,9 @@
+ ㄎㄞˇ-ㄋㄚˋ-ㄎㄜˋ-ㄎㄚ-ㄈㄟ	凱娜克咖啡	-4.17843815	store
+ ㄓㄨㄥ-ㄧㄤ-ㄏㄢˊ-ㄍㄨㄛ-ㄐㄧㄡˇ-ㄕㄜˋ	中央韓鍋酒舍	-3.74707439	store
+ ㄅㄚ-ㄕˊ-ㄅㄚ-ㄌㄧㄤˊ-ㄧㄝˋ-ㄕㄜˋ	八十八良葉舍	-3.74707439	store
++ㄊㄨˊ-ㄑㄧˊ	圖奇	-5.17149945	store
++ㄐㄧㄢˋ-ㄅㄠˇ-ㄎㄨㄞˋ-ㄧˋ-ㄊㄨㄥ	健保快易通	-4.17843815	store
++ㄇㄛˋ-ㄉㄜˊ-ㄋㄚˋ	莫德納	-5.04116568	store
++ㄧㄣˇ-ㄕˋ-ㄇㄟˇ	隱適美	-5.04116568	store
++ㄒㄧㄥ-ㄅㄚ	星巴	-5.17149945	store
+ ㄧˋ-ㄉㄚˋ	藝大	-5.17149945	school-list
+diff --git a/data/lexicon/names-sources.tsv b/data/lexicon/names-sources.tsv
+index 6494f1d37d65a2afb3c08355ec81ce6917b29e44..0e595b01596d6fe9c2efa23dfe3ab24a945a4a85 100644
+--- a/data/lexicon/names-sources.tsv
++++ b/data/lexicon/names-sources.tsv
+@@ -9078,4 +9078,9 @@ word	source_kind	sources	qid	note
+ 凱娜克咖啡	store	人工補		
+ 中央韓鍋酒舍	store	人工補：論壇 A 4 篇／1 板		
+ 八十八良葉舍	store	人工補：論壇 A 2 篇／1 板		
++圖奇	store	使用者投稿（issue #194）		
++健保快易通	store	使用者投稿（issue #194）		
++莫德納	store	使用者投稿（issue #194）		
++隱適美	store	使用者投稿（issue #194）		
++星巴	store	使用者投稿（issue #194）		
+ 藝大	school-list	手列學校縮寫（出貨解碼器打成 義大）：論壇 A 1390 篇／66 板		
+diff --git a/data/lexicon/names-stores.tsv b/data/lexicon/names-stores.tsv
+index 6c9ed4c55eaa1926dbc594cf42cc650abe1f00cf..ff9efb325fa66fa2432c75f1cf99acac5822e60f 100644
+--- a/data/lexicon/names-stores.tsv
++++ b/data/lexicon/names-stores.tsv
+@@ -237,3 +237,8 @@
+ 凱娜克咖啡	ㄎㄞˇ ㄋㄚˋ ㄎㄜˋ ㄎㄚ ㄈㄟ	人工補
+ 中央韓鍋酒舍	ㄓㄨㄥ ㄧㄤ ㄏㄢˊ ㄍㄨㄛ ㄐㄧㄡˇ ㄕㄜˋ	人工補：論壇 A 4 篇／1 板
+ 八十八良葉舍	ㄅㄚ ㄕˊ ㄅㄚ ㄌㄧㄤˊ ㄧㄝˋ ㄕㄜˋ	人工補：論壇 A 2 篇／1 板
++圖奇	ㄊㄨˊ ㄑㄧˊ	使用者投稿（issue #194）
++健保快易通	ㄐㄧㄢˋ ㄅㄠˇ ㄎㄨㄞˋ ㄧˋ ㄊㄨㄥ	使用者投稿（issue #194）
++莫德納	ㄇㄛˋ ㄉㄜˊ ㄋㄚˋ	使用者投稿（issue #194）
++隱適美	ㄧㄣˇ ㄕˋ ㄇㄟˇ	使用者投稿（issue #194）
++星巴	ㄒㄧㄥ ㄅㄚ	使用者投稿（issue #194）
+diff --git a/data/lexicon/names.json b/data/lexicon/names.json
+index d9263f4a4ab2fba0f8838162615922b98f381723..d2e7deaa4a41e6a53ac1065cdfc50287361f47e0 100644
+--- a/data/lexicon/names.json
++++ b/data/lexicon/names.json
+@@ -165,14 +165,14 @@
+  },
+  "files": {
+   "names-add.tsv": {
+-   "bytes": 688008,
+-   "lines": 8549,
+-   "sha256": "d70f79bab0f1bde6efad45abd00230ce9885386758dbcd7ae08916dedbe5dda7"
++   "bytes": 688283,
++   "lines": 8554,
++   "sha256": "4af62525d2e2c0b6ef1b3fd65677f43b768b8cd5f632e3c9479b5c81760f2e02"
+   },
+   "names-sources.tsv": {
+-   "bytes": 486611,
+-   "lines": 9081,
+-   "sha256": "e91e56999d754078638331f8db6eda423f6788045358e3934a91c678c125c714"
++   "bytes": 486861,
++   "lines": 9086,
++   "sha256": "49dfe6e04a7f58da814e1be24446fb215cc74db2b04c47df43721424fe42aee7"
+   }
+  },
+  "kept_c": 10,
+@@ -602,7 +602,7 @@
+    "sha256": "ee539b46ad7de069645d977628a92f8bd444a4f9e3ba1b4ba3a59a488f00a16d"
+   }
+  },
+- "rows": 8549,
++ "rows": 8554,
+  "skipped_subcategories": [
+   "Category:台灣各公司人物"
+  ],
+@@ -617,14 +617,14 @@
+   "school": 596,
+   "school-abbr": 258,
+   "school-list": 1,
+-  "store": 238
++  "store": 243
+  },
+  "unresolved_collision_readings": 0,
+- "version": "nsiac22bfd4-moe115.115-d70f79ba",
++ "version": "nsiac22bfd4-moe115.115-4af62525",
+  "wiki_revisions": {
+   "max": 95852924,
+   "min": 700780,
+   "pages": 2058
+  },
+- "words": 8511
++ "words": 8516
+ }
+diff --git a/data/lexicon/overlay-add.tsv b/data/lexicon/overlay-add.tsv
+index 38bedca92a979ac89af5729283bde8b9fe08f4fe..c0939853f669f336f1860d494f33e3e7d70e8510 100644
+--- a/data/lexicon/overlay-add.tsv
++++ b/data/lexicon/overlay-add.tsv
+@@ -86782,7 +86782,6 @@
+ ㄍㄨㄢ-ㄏㄨㄢˋ-ㄖㄣˊ-ㄐㄧㄚ	官宦人家	-6.60980192	wikt
+ ㄍㄨㄢ-ㄐㄧㄚ-ㄓㄢˋ	官家站	-7.04116568	zhwiki
+ ㄍㄨㄢ-ㄈㄨˋ-ㄕㄢ	官富山	-7.04116568	zhwiki
+-ㄍㄨㄢ-ㄐㄧㄤ-ㄕㄡˇ	官將首	-7.04116568	wikt
+ ㄍㄨㄢ-ㄔˇ	官尺	-7.17149945	wikt
+ ㄍㄨㄢ-ㄕㄢ	官山	-7.17149945	wikt
+ ㄍㄨㄢ-ㄕㄢ-ㄏㄞˇ	官山海	-7.04116568	zhwiki
+@@ -219356,7 +219355,6 @@
+ ㄎㄨㄥˋ-ㄅㄞˊ-ㄨㄣˊ-ㄗˋ	空白文字	-6.60980192	wikt
+ ㄎㄨㄥˋ-ㄅㄞˊ-ㄕㄨ	空白書	-7.04116568	zhwiki
+ ㄎㄨㄥˋ-ㄅㄞˊ-ㄅㄟˋ-ㄕㄨ	空白背書	-6.60980192	wikt
+-ㄎㄨㄥˋ-ㄅㄞˊ-ㄧㄝˋ	空白頁	-7.04116568	zhwiki
+ ㄎㄨㄥˋ-ㄅㄞˊ-ㄉㄧㄢˇ	空白點	-7.04116568	wikt
+ ㄎㄨㄥ-ㄉㄤˋ-ㄉㄤˋ	空盪盪	-7.04116568	wikt
+ ㄎㄨㄥ-ㄇㄨˋ	空目	-7.17149945	wikt
+@@ -293948,7 +293946,6 @@
+ ㄓㄨㄥˋ-ㄑㄧㄢˊ	重錢	-7.17149945	wikt
+ ㄓㄨㄥˋ-ㄙㄨㄛˇ	重鎖	-7.17149945	wikt
+ ㄔㄨㄥˊ-ㄇㄣˊ-ㄐㄧˊ-ㄊㄨㄛˋ	重門擊柝	-6.60980192	wikt
+-ㄓㄨㄥˋ-ㄎㄞ	重開	-7.17149945	wikt
+ ㄔㄨㄥˊ-ㄍㄨㄟ	重閨	-7.17149945	wikt
+ ㄔㄨㄥˊ-ㄨㄟˊ	重闈	-7.17149945	wikt
+ ㄔㄨㄥˊ-ㄍㄨㄢ	重關	-7.17149945	wikt
+@@ -297648,7 +297645,6 @@
+ ㄓㄨㄟ-ㄊㄧˇ-ㄕㄨˋ	錐體束	-7.04116568	zhwiki
+ ㄓㄨㄟ-ㄊㄧˇ-ㄉㄠˋ	錐體道	-7.04116568	zhwiki
+ ㄓㄨㄟ-ㄔˇ-ㄌㄨㄣˊ	錐齒輪	-7.04116568	wikt
+-ㄜ-ㄒㄧˋ	錒系	-7.17149945	wikt
+ ㄜ-ㄒㄧˋ-ㄩㄢˊ-ㄙㄨˋ	錒系元素	-6.60980192	wikt
+ ㄎㄨㄣ-ㄨˊ	錕鋘	-7.17149945	wikt
+ ㄎㄨㄣ-ㄨˊ	錕鋙	-7.17149945	wikt
+@@ -299739,7 +299735,6 @@
+ ㄌㄨˊ-ㄗˇ	鑪子	-7.17149945	wikt
+ ㄒㄧㄣ-ㄔㄤˊ-ㄗㄞˋ	鑫常在	-7.04116568	zhwiki
+ ㄒㄧㄣ-ㄆㄤˋ	鑫胖	-7.17149945	wikt
+-ㄌㄢˋ-ㄒㄧˋ	鑭系	-7.17149945	wikt
+ ㄌㄢˋ-ㄒㄧˋ-ㄩㄢˊ-ㄙㄨˋ	鑭系元素	-6.60980192	wikt
+ ㄧㄠˋ-ㄕ˙-ㄎㄚˇ	鑰匙卡	-7.04116568	wikt
+ ㄧㄠˋ-ㄕ˙-ㄎㄡˋ	鑰匙扣	-7.04116568	wikt
+@@ -353579,6 +353574,88 @@
+ ㄕㄨˋ-ㄒㄧㄢˊ-ㄆㄧˊ-ㄓㄢˋ	豎啣埤站	-5.85980192	manual
+ ㄨㄟˊ-ㄓㄣ-ㄐㄧㄥ-ㄏㄨㄚˊ	微針精華	-5.85980192	manual
+ ㄈㄢˋ-ㄔㄨㄣ-ㄏㄨㄚ	飯春花	-6.29116568	manual
++ㄓㄥˇ-ㄒㄧㄣ-ㄐㄧ	整新機	-6.29116568	manual
++ㄉㄠˇ-ㄔㄨˊ-ㄩˊ	倒廚餘	-6.29116568	manual
++ㄇㄧˇ-ㄋㄧˇ	迷你	-5.01313696	manual
++ㄐㄧㄠ-ㄇㄚˊ	椒麻	-6.42149945	manual
++ㄒㄧㄚ-ㄨㄟˇ	蝦尾	-6.42149945	manual
++ㄌㄨˋ-ㄌㄨˋ-ㄧ-ㄕㄥ	碌碌一生	-5.85980192	manual
++ㄌㄨˋ-ㄌㄨˋ-ㄧˋ-ㄕㄥ	碌碌一生	-6.35980192	manual
++ㄋㄢˊ-ㄓㄨㄢˋ	難賺	-6.42149945	manual
++ㄔㄥˊ-ㄕˋ-ㄒㄩㄝˊ-ㄒㄧˊ	程式學習	-5.85980192	manual
++ㄦˋ-ㄗㄜˊ-ㄧ	二擇一	-6.29116568	manual
++ㄌㄧˇ-ㄗㄨˇ	理組	-6.42149945	manual
++ㄉㄠˋ-ㄌㄚ-ㄐㄧ	倒垃圾	-5.8370457	manual
++ㄌㄢˊ-ㄗˋ	藍字	-6.42149945	manual
++ㄎㄠˋ-ㄑㄧˊ	靠齊	-6.42149945	manual
++ㄓ-ㄕˋ-ㄌㄧㄤˋ	知識量	-6.29116568	manual
++ㄓㄥ-ㄖㄣˊ	徵人	-6.42149945	manual
++ㄇㄟˊ-ㄉㄧㄢˋ	沒電	-6.42149945	manual
++ㄢˋ-ㄙㄜˋ-ㄒㄧˋ	暗色系	-6.29116568	manual
++ㄕˋ-ㄒㄧㄝˇ	試寫	-6.42149945	manual
++ㄗˋ-ㄐㄧㄢˇ	自檢	-6.42149945	manual
++ㄏㄨˋ-ㄉㄧㄥ	互盯	-6.42149945	manual
++ㄕˋ-ㄩㄥˋ-ㄑㄧˊ-ㄐㄧㄢ	試用期間	-5.85980192	manual
++ㄆㄧㄥˊ-ㄘㄜˋ	評測	-6.42149945	manual
++ㄓㄢˋ-ㄔㄨㄟˊ	戰錘	-6.42149945	manual
++ㄐㄧㄢˋ-ㄊㄨㄟˋ	漸退	-6.42149945	manual
++ㄗㄨㄥ-ㄓㄥˇ	綜整	-6.42149945	manual
++ㄗㄨㄥˋ-ㄓㄥˇ	綜整	-6.42149945	manual
++ㄐㄧㄠ-ㄊㄨㄥ-ㄍㄢˋ-ㄉㄠˋ	交通幹道	-5.85980192	manual
++ㄨㄟ-ㄅㄧㄥ-ㄨㄟ-ㄊㄤˊ	微冰微糖	-5.85980192	manual
++ㄨㄟˊ-ㄅㄧㄥ-ㄨㄟˊ-ㄊㄤˊ	微冰微糖	-5.85980192	manual
++ㄏㄡˋ-ㄋㄞˇ-ㄔㄚˊ	厚奶茶	-6.29116568	manual
++ㄑㄩˇ-ㄐㄧㄢˋ-ㄇㄚˇ	取件碼	-6.29116568	manual
++ㄕˊ-ㄌㄧㄢˊ-ㄓˋ	實聯制	-6.29116568	manual
++ㄆㄨˇ-ㄈㄚ-ㄒㄧㄢˋ-ㄐㄧㄣ	普發現金	-5.85980192	manual
++ㄩˋ-ㄩㄝ-ㄐㄧㄠˋ-ㄔㄜ	預約叫車	-5.85980192	manual
++ㄎㄨㄞˋ-ㄕㄞ-ㄕˋ-ㄐㄧˋ	快篩試劑	-5.85980192	manual
++ㄏㄨㄢˋ-ㄉㄧㄢˋ-ㄓㄢˋ	換電站	-6.29116568	manual
++ㄈㄤˊ-ㄧˋ-ㄒㄧㄢˇ	防疫險	-6.29116568	manual
++ㄏㄨㄤˊ-ㄅㄢ-ㄅㄨˋ-ㄅㄧㄥˋ-ㄅㄧㄢˋ	黃斑部病變	-5.42843815	manual
++ㄐㄧㄥˋ-ㄊㄢ	淨灘	-6.42149945	manual
++ㄌㄩˋ-ㄉㄧㄢˋ	綠電	-6.42149945	manual
++ㄌㄧˊ-ㄢˋ-ㄈㄥ-ㄉㄧㄢˋ	離岸風電	-5.85980192	manual
++ㄓˋ-ㄗㄞ-ㄒㄧㄥˋ	致災性	-6.29116568	manual
++ㄍㄨㄛˊ-ㄐㄧㄚ-ㄐㄧˊ-ㄐㄧㄥˇ-ㄅㄠˋ	國家級警報	-5.42843815	manual
++ㄓˋ-ㄅㄢˇ-ㄉㄥˋ	置板凳	-6.29116568	manual
++ㄇㄞˇ-ㄅㄤˇ	買榜	-6.42149945	manual
++ㄅㄠˋ-ㄑㄧˋ	爆氣	-6.42149945	manual
++ㄅㄧㄢ-ㄐㄧㄝˋ-ㄍㄢˇ	邊界感	-6.29116568	manual
++ㄙㄨㄛˇ-ㄓㄤˋ	鎖帳	-6.42149945	manual
++ㄌㄢˊ-ㄉㄧˇ	藍底	-6.42149945	manual
++ㄍㄨㄥ-ㄍㄜˊ	宮格	-6.42149945	manual
++ㄙㄢ-ㄕˋ-ㄊㄨˊ	三視圖	-6.29116568	manual
++ㄍㄨㄢ-ㄒㄧ	關係	-3.44047507	manual
++ㄑㄧㄥˇ-ㄒㄧㄝˊ	傾斜	-5.19377584	manual
++ㄍㄨㄥ-ㄅㄢˇ	公版	-6.42149945	manual
++ㄗˋ-ㄐㄧˊ	字級	-6.42149945	manual
++ㄅㄚˋ-ㄇㄧㄢˇ-ㄢˋ	罷免案	-6.29116568	manual
++ㄅㄚˋ-ㄇㄧㄢˇ-ㄔㄠˊ	罷免潮	-6.29116568	manual
++ㄅㄞˊ-ㄧㄥˊ	白營	-6.42149945	manual
++ㄒㄧㄢˋ-ㄈㄚˇ-ㄈㄚˇ-ㄊㄧㄥˊ	憲法法庭	-5.85980192	manual
++ㄍㄨㄛˊ-ㄏㄨㄟˋ-ㄍㄞˇ-ㄍㄜˊ	國會改革	-5.85980192	manual
++ㄇㄧㄠˇ-ㄕˋ-ㄍㄨㄛˊ-ㄏㄨㄟˋ-ㄗㄨㄟˋ	藐視國會罪	-5.42843815	manual
++ㄘㄞˊ-ㄏㄨㄚˋ-ㄈㄚˇ	財劃法	-6.29116568	manual
++ㄖㄣˋ-ㄓ-ㄗㄨㄛˋ-ㄓㄢˋ	認知作戰	-5.85980192	manual
++ㄎㄜ-ㄈㄣˇ	柯粉	-6.42149945	manual
++ㄅㄨˋ-ㄈㄣ-ㄑㄩ	不分區	-6.29116568	manual
++ㄅㄨˋ-ㄗㄞˋ-ㄔㄤˇ-ㄊㄡˊ-ㄆㄧㄠˋ	不在場投票	-5.42843815	manual
++ㄅㄨˊ-ㄗㄞˋ-ㄔㄤˇ-ㄊㄡˊ-ㄆㄧㄠˋ	不在場投票	-5.92843815	manual
++ㄊㄜˋ-ㄅㄧㄝˊ-ㄩˋ-ㄙㄨㄢˋ	特別預算	-5.85980192	manual
++ㄐㄧㄠˋ-ㄉㄧ	較低	-6.42149945	manual
++ㄈㄨˋ-ㄅㄚˇ-ㄕㄡˇ	副把手	-6.29116568	manual
++ㄈㄨˋ-ㄅㄚˊ-ㄕㄡˇ	副把手	-6.29116568	manual
++ㄨㄢˊ-ㄔㄥˊ-ㄌㄩˋ	完成率	-6.29116568	manual
++ㄍㄨㄛˊ-ㄇㄚˇ	國碼	-6.42149945	manual
++ㄇㄠˊ-ㄘˋ-ㄍㄢˇ	毛刺感	-6.29116568	manual
++ㄌㄥˇ-ㄍㄨㄤ-ㄇㄟˇ-ㄅㄞˊ	冷光美白	-5.85980192	manual
++ㄔㄨㄥˊ-ㄎㄞ	重開	-6.42149945	manual
++ㄍㄨㄢ-ㄐㄧㄤˋ-ㄕㄡˇ	官將首	-6.29116568	manual
++ㄌㄢˊ-ㄒㄧˋ	鑭系	-6.42149945	manual
++ㄚ-ㄒㄧˋ	錒系	-6.42149945	manual
++ㄎㄨㄥˋ-ㄅㄞˊ-ㄧㄝˋ	空白頁	-6.29116568	manual
++ㄎㄨㄥ-ㄅㄞˊ-ㄧㄝˋ	空白頁	-6.29116568	manual
+ ㄅㄨˋ-ㄧˋ-ㄨㄞˋ	不意外	-6.29116568	slang
+ ㄅㄨˊ-ㄧˋ-ㄨㄞˋ	不意外	-6.79116568	slang
+ ㄨㄣˇ-ㄌㄜ˙	穩了	-6.42149945	slang
+@@ -355120,3 +355197,25 @@
+ ㄌㄟˋ-ㄍㄞˇ-ㄏㄞˋ	累改嗨	-6.29116568	slang
+ ㄒㄩㄣ-ㄈㄟ-ㄏㄨㄟˊ-ㄍㄨㄥ	勳妃回宮	-5.85980192	slang
+ ㄋㄧㄡˇ-ㄏㄨˋ-ㄌㄨˋ-ㄓㄣ-ㄏㄨㄤˊ	鈕祜祿甄黃	-5.42843815	slang
++ㄅㄧˋ-ㄊㄨㄛ	幣托	-6.42149945	slang
++ㄅㄠˋ-ㄨㄣˊ	爆文	-6.42149945	slang
++ㄐㄩˇ-ㄐㄩㄝˊ-ㄒㄧˋ	咀嚼系	-6.29116568	slang
++ㄉㄧㄥˇ-ㄐㄧㄚ	頂加	-6.42149945	slang
++ㄈㄤˊ-ㄌㄟˊ-ㄧㄝˋ	防雷頁	-6.29116568	slang
++ㄕㄚˇ-ㄅㄠˋ-ㄧㄢˇ	傻爆眼	-6.29116568	slang
++ㄍㄨㄚ-ㄓㄨˇ	瓜主	-6.42149945	slang
++ㄒㄧㄚ-ㄉㄧˋ	瞎弟	-6.42149945	slang
++ㄌㄟˊ-ㄉㄠˋ-ㄅㄠˋ	雷到爆	-6.29116568	slang
++ㄖㄨㄢˇ-ㄌㄢˋ-ㄋㄢˊ	軟爛男	-6.29116568	slang
++ㄨㄤˇ-ㄅㄚˋ	網霸	-6.42149945	slang
++ㄌㄩˋ-ㄍㄨㄤ-ㄓㄠˋ-ㄉㄧㄥˇ	綠光罩頂	-5.85980192	slang
++ㄒㄧㄚˋ-ㄉㄠˋ-ㄇㄛˊ-ㄏㄨˊ	嚇到模糊	-5.85980192	slang
++ㄙㄨˋ-ㄐㄧㄠ-ㄐㄧㄝˇ-ㄇㄟˋ	塑膠姐妹	-5.85980192	slang
++ㄔˇ-ㄌㄧˋ-ㄑㄩㄢˊ-ㄎㄞ	恥力全開	-5.85980192	slang
++ㄉㄞˋ-ㄨㄛˇ-ㄈㄟ	帶我飛	-6.29116568	slang
++ㄔㄚ-ㄉㄠ	插刀	-6.42149945	slang
++ㄅㄧˋ-ㄎㄥ	避坑	-6.42149945	slang
++ㄎㄞ-ㄒㄧㄠˇ-ㄓㄤˋ	開小帳	-6.29116568	slang
++ㄗㄞˇ-ㄉㄧㄢˇ	載點	-6.42149945	slang
++ㄩㄝˋ-ㄎㄚˇ	月卡	-6.42149945	slang
++ㄋㄧㄤˊ-ㄏㄨㄚˋ	娘化	-6.42149945	slang
+diff --git a/data/lexicon/overlay-drop.tsv b/data/lexicon/overlay-drop.tsv
+index d05caa18c312fcfbe6d22025e4364d84df6a545d..035eccd2ab9302ec07445664ff743e4bfa2c99ed 100644
+--- a/data/lexicon/overlay-drop.tsv
++++ b/data/lexicon/overlay-drop.tsv
+@@ -1,2 +1,7 @@
+-# 疊加層不寫的錯字寫法（docs/spec/lexicon-and-packs.md §2.3）。欄位：詞、基底的正確寫法、備註。CC0。
++# 疊加層不寫的詞（docs/spec/lexicon-and-packs.md §2.3）。欄位：詞、基底的正確寫法或 -、備註。CC0。
+ 好高鶩遠	好高騖遠	錯字（鶩／騖）
++重開	-	wrong_reading：ㄓㄨㄥˋ ㄎㄞ 改由手動詞照 ㄔㄨㄥˊ ㄎㄞ 補回（issue #194）
++官將首	-	wrong_reading：ㄍㄨㄢ ㄐㄧㄤ ㄕㄡˇ 改由手動詞照 ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ 補回（issue #194）
++空白頁	-	wrong_reading：ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ 改由手動詞照 ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ 與 ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ 補回（issue #194）
++鑭系	-	wrong_reading：ㄌㄢˋ ㄒㄧˋ 改由手動詞照 ㄌㄢˊ ㄒㄧˋ 補回（issue #194）
++錒系	-	wrong_reading：ㄜ ㄒㄧˋ 改由手動詞照 ㄚ ㄒㄧˋ 補回（issue #194）
+diff --git a/data/lexicon/overlay-manual.tsv b/data/lexicon/overlay-manual.tsv
+index 5adb99519d8c911031f12a63a977a535880e4c33..3e224c78d5908b0bd4577afdeb9464fa9d25df91 100644
+--- a/data/lexicon/overlay-manual.tsv
++++ b/data/lexicon/overlay-manual.tsv
+@@ -39,3 +39,83 @@
+ 豎啣埤站	ㄕㄨˋ ㄒㄧㄢˊ ㄆㄧˊ ㄓㄢˋ	人工補
+ 微針精華	ㄨㄟˊ ㄓㄣ ㄐㄧㄥ ㄏㄨㄚˊ	人工補
+ 飯春花	ㄈㄢˋ ㄔㄨㄣ ㄏㄨㄚ	人工補
++整新機	ㄓㄥˇ ㄒㄧㄣ ㄐㄧ	使用者投稿（issue #194）；讀音同標準讀音
++倒廚餘	ㄉㄠˇ ㄔㄨˊ ㄩˊ	使用者投稿（issue #194）；讀音同標準讀音
++迷你	ㄇㄧˇ ㄋㄧˇ	使用者投稿（issue #194）；補讀音：基底有 ㄇㄧˊ ㄋㄧˇ，投稿者的台灣口語讀音
++椒麻	ㄐㄧㄠ ㄇㄚˊ	使用者投稿（issue #194）；讀音同標準讀音
++蝦尾	ㄒㄧㄚ ㄨㄟˇ	使用者投稿（issue #194）；採投稿者讀音，標準讀音為 ㄏㄚˊ ㄨㄟˇ
++碌碌一生	ㄌㄨˋ ㄌㄨˋ ㄧ ㄕㄥ	使用者投稿（issue #194）；讀音同標準讀音
++難賺	ㄋㄢˊ ㄓㄨㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++程式學習	ㄔㄥˊ ㄕˋ ㄒㄩㄝˊ ㄒㄧˊ	使用者投稿（issue #194）；讀音同標準讀音
++二擇一	ㄦˋ ㄗㄜˊ ㄧ	使用者投稿（issue #194）；讀音同標準讀音
++理組	ㄌㄧˇ ㄗㄨˇ	使用者投稿（issue #194）；讀音同標準讀音
++倒垃圾	ㄉㄠˋ ㄌㄚ ㄐㄧ	使用者投稿（issue #194）；補讀音：基底有 ㄉㄠˋ ㄌㄜˋ ㄙㄜˋ，投稿者的台灣口語讀音
++藍字	ㄌㄢˊ ㄗˋ	使用者投稿（issue #194）；讀音同標準讀音
++靠齊	ㄎㄠˋ ㄑㄧˊ	使用者投稿（issue #194）；讀音同標準讀音
++知識量	ㄓ ㄕˋ ㄌㄧㄤˋ	使用者投稿（issue #194）；採投稿者讀音，標準讀音為 ㄓ ㄕˋ ㄌㄧㄤˊ
++徵人	ㄓㄥ ㄖㄣˊ	使用者投稿（issue #194）；讀音同標準讀音
++沒電	ㄇㄟˊ ㄉㄧㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++暗色系	ㄢˋ ㄙㄜˋ ㄒㄧˋ	使用者投稿（issue #194）；讀音同標準讀音
++試寫	ㄕˋ ㄒㄧㄝˇ	使用者投稿（issue #194）；讀音同標準讀音
++自檢	ㄗˋ ㄐㄧㄢˇ	使用者投稿（issue #194）；讀音同標準讀音
++互盯	ㄏㄨˋ ㄉㄧㄥ	使用者投稿（issue #194）；讀音同標準讀音
++試用期間	ㄕˋ ㄩㄥˋ ㄑㄧˊ ㄐㄧㄢ	使用者投稿（issue #194）；採標準讀音（投稿者寫 ㄑㄧ 輕聲）
++評測	ㄆㄧㄥˊ ㄘㄜˋ	使用者投稿（issue #194）；讀音同標準讀音
++戰錘	ㄓㄢˋ ㄔㄨㄟˊ	使用者投稿（issue #194）；讀音同標準讀音
++漸退	ㄐㄧㄢˋ ㄊㄨㄟˋ	使用者投稿（issue #194）；讀音同標準讀音
++綜整	ㄗㄨㄥ ㄓㄥˇ	使用者投稿（issue #194）；投稿者讀音，標準讀音為 ㄗㄨㄥˋ ㄓㄥˇ
++綜整	ㄗㄨㄥˋ ㄓㄥˇ	使用者投稿（issue #194）；標準讀音
++交通幹道	ㄐㄧㄠ ㄊㄨㄥ ㄍㄢˋ ㄉㄠˋ	使用者投稿（issue #194）；讀音同標準讀音
++微冰微糖	ㄨㄟ ㄅㄧㄥ ㄨㄟ ㄊㄤˊ	使用者投稿（issue #194）；投稿者讀音，標準讀音為 ㄨㄟˊ ㄅㄧㄥ ㄨㄟˊ ㄊㄤˊ
++微冰微糖	ㄨㄟˊ ㄅㄧㄥ ㄨㄟˊ ㄊㄤˊ	使用者投稿（issue #194）；讀音同標準讀音
++厚奶茶	ㄏㄡˋ ㄋㄞˇ ㄔㄚˊ	使用者投稿（issue #194）；讀音同標準讀音
++取件碼	ㄑㄩˇ ㄐㄧㄢˋ ㄇㄚˇ	使用者投稿（issue #194）；讀音同標準讀音
++實聯制	ㄕˊ ㄌㄧㄢˊ ㄓˋ	使用者投稿（issue #194）；讀音同標準讀音
++普發現金	ㄆㄨˇ ㄈㄚ ㄒㄧㄢˋ ㄐㄧㄣ	使用者投稿（issue #194）；讀音同標準讀音
++預約叫車	ㄩˋ ㄩㄝ ㄐㄧㄠˋ ㄔㄜ	使用者投稿（issue #194）；讀音同標準讀音
++快篩試劑	ㄎㄨㄞˋ ㄕㄞ ㄕˋ ㄐㄧˋ	使用者投稿（issue #194）；讀音同標準讀音
++換電站	ㄏㄨㄢˋ ㄉㄧㄢˋ ㄓㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++防疫險	ㄈㄤˊ ㄧˋ ㄒㄧㄢˇ	使用者投稿（issue #194）；讀音同標準讀音
++黃斑部病變	ㄏㄨㄤˊ ㄅㄢ ㄅㄨˋ ㄅㄧㄥˋ ㄅㄧㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++淨灘	ㄐㄧㄥˋ ㄊㄢ	使用者投稿（issue #194）；讀音同標準讀音
++綠電	ㄌㄩˋ ㄉㄧㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++離岸風電	ㄌㄧˊ ㄢˋ ㄈㄥ ㄉㄧㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++致災性	ㄓˋ ㄗㄞ ㄒㄧㄥˋ	使用者投稿（issue #194）；讀音同標準讀音
++國家級警報	ㄍㄨㄛˊ ㄐㄧㄚ ㄐㄧˊ ㄐㄧㄥˇ ㄅㄠˋ	使用者投稿（issue #194）；讀音同標準讀音
++置板凳	ㄓˋ ㄅㄢˇ ㄉㄥˋ	使用者投稿（issue #194）；讀音同標準讀音
++買榜	ㄇㄞˇ ㄅㄤˇ	使用者投稿（issue #194）；讀音同標準讀音
++爆氣	ㄅㄠˋ ㄑㄧˋ	使用者投稿（issue #194）；讀音同標準讀音
++邊界感	ㄅㄧㄢ ㄐㄧㄝˋ ㄍㄢˇ	使用者投稿（issue #194）；讀音同標準讀音
++鎖帳	ㄙㄨㄛˇ ㄓㄤˋ	使用者投稿（issue #194）；讀音同標準讀音
++藍底	ㄌㄢˊ ㄉㄧˇ	使用者投稿（issue #194）；讀音同標準讀音
++宮格	ㄍㄨㄥ ㄍㄜˊ	使用者投稿（issue #194）；讀音同標準讀音
++三視圖	ㄙㄢ ㄕˋ ㄊㄨˊ	使用者投稿（issue #194）；讀音同標準讀音
++關係	ㄍㄨㄢ ㄒㄧ	使用者投稿（issue #194）；補讀音：基底有 ㄍㄨㄢ ㄒㄧˋ，投稿者的台灣口語讀音
++傾斜	ㄑㄧㄥˇ ㄒㄧㄝˊ	使用者投稿（issue #194）；補讀音：基底有 ㄑㄧㄥ ㄒㄧㄝˊ，投稿者的台灣口語讀音
++公版	ㄍㄨㄥ ㄅㄢˇ	使用者投稿（issue #194）；讀音同標準讀音
++字級	ㄗˋ ㄐㄧˊ	使用者投稿（issue #194）；讀音同標準讀音
++罷免案	ㄅㄚˋ ㄇㄧㄢˇ ㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++罷免潮	ㄅㄚˋ ㄇㄧㄢˇ ㄔㄠˊ	使用者投稿（issue #194）；讀音同標準讀音
++白營	ㄅㄞˊ ㄧㄥˊ	使用者投稿（issue #194）；讀音同標準讀音
++憲法法庭	ㄒㄧㄢˋ ㄈㄚˇ ㄈㄚˇ ㄊㄧㄥˊ	使用者投稿（issue #194）；讀音同標準讀音
++國會改革	ㄍㄨㄛˊ ㄏㄨㄟˋ ㄍㄞˇ ㄍㄜˊ	使用者投稿（issue #194）；讀音同標準讀音
++藐視國會罪	ㄇㄧㄠˇ ㄕˋ ㄍㄨㄛˊ ㄏㄨㄟˋ ㄗㄨㄟˋ	使用者投稿（issue #194）；讀音同標準讀音
++財劃法	ㄘㄞˊ ㄏㄨㄚˋ ㄈㄚˇ	使用者投稿（issue #194）；讀音同標準讀音
++認知作戰	ㄖㄣˋ ㄓ ㄗㄨㄛˋ ㄓㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++柯粉	ㄎㄜ ㄈㄣˇ	使用者投稿（issue #194）；讀音同標準讀音
++不分區	ㄅㄨˋ ㄈㄣ ㄑㄩ	使用者投稿（issue #194）；讀音同標準讀音
++不在場投票	ㄅㄨˋ ㄗㄞˋ ㄔㄤˇ ㄊㄡˊ ㄆㄧㄠˋ	使用者投稿（issue #194）；採投稿者讀音，標準讀音為 ㄅㄨˊ ㄗㄞˋ ㄔㄤˇ ㄊㄡˊ ㄆㄧㄠˋ
++特別預算	ㄊㄜˋ ㄅㄧㄝˊ ㄩˋ ㄙㄨㄢˋ	使用者投稿（issue #194）；讀音同標準讀音
++較低	ㄐㄧㄠˋ ㄉㄧ	使用者投稿（issue #194）；讀音同標準讀音
++副把手	ㄈㄨˋ ㄅㄚˇ ㄕㄡˇ	使用者投稿（issue #194）；讀音同標準讀音
++副把手	ㄈㄨˋ ㄅㄚˊ ㄕㄡˇ	使用者投稿（issue #194）；投稿者讀音，標準讀音為 ㄈㄨˋ ㄅㄚˇ ㄕㄡˇ
++完成率	ㄨㄢˊ ㄔㄥˊ ㄌㄩˋ	使用者投稿（issue #194）；讀音同標準讀音
++國碼	ㄍㄨㄛˊ ㄇㄚˇ	使用者投稿（issue #194）；讀音同標準讀音
++毛刺感	ㄇㄠˊ ㄘˋ ㄍㄢˇ	使用者投稿（issue #194）；讀音同標準讀音
++冷光美白	ㄌㄥˇ ㄍㄨㄤ ㄇㄟˇ ㄅㄞˊ	使用者投稿（issue #194）；讀音同標準讀音
++重開	ㄔㄨㄥˊ ㄎㄞ	使用者投稿（issue #194）；採投稿者讀音，疊加層原有 ㄓㄨㄥˋ ㄎㄞ 已移除
++官將首	ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ	使用者投稿（issue #194）；採投稿者讀音，疊加層原有 ㄍㄨㄢ ㄐㄧㄤ ㄕㄡˇ 已移除
++鑭系	ㄌㄢˊ ㄒㄧˋ	使用者投稿（issue #194）；採投稿者讀音，疊加層原有 ㄌㄢˋ ㄒㄧˋ 已移除
++錒系	ㄚ ㄒㄧˋ	使用者投稿（issue #194）；採投稿者讀音，疊加層原有 ㄜ ㄒㄧˋ 已移除
++空白頁	ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ	使用者投稿（issue #194）；辭典讀音，疊加層原有列已移除
++空白頁	ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ	使用者投稿（issue #194）；投稿者讀音
+diff --git a/data/lexicon/slang-add.tsv b/data/lexicon/slang-add.tsv
+index 09714cb422bd12ccac7b4bcdae4a8634d2e69799..4c1822690dcf38810e58a40165df049e176ffb48 100644
+--- a/data/lexicon/slang-add.tsv
++++ b/data/lexicon/slang-add.tsv
+@@ -1480,3 +1480,25 @@
+ 累改嗨	ㄌㄟˋ ㄍㄞˇ ㄏㄞˋ	人工補
+ 勳妃回宮	ㄒㄩㄣ ㄈㄟ ㄏㄨㄟˊ ㄍㄨㄥ	人工補
+ 鈕祜祿甄黃	ㄋㄧㄡˇ ㄏㄨˋ ㄌㄨˋ ㄓㄣ ㄏㄨㄤˊ	人工補
++幣托	ㄅㄧˋ ㄊㄨㄛ	使用者投稿（issue #194）
++爆文	ㄅㄠˋ ㄨㄣˊ	使用者投稿（issue #194）
++咀嚼系	ㄐㄩˇ ㄐㄩㄝˊ ㄒㄧˋ	使用者投稿（issue #194）
++頂加	ㄉㄧㄥˇ ㄐㄧㄚ	使用者投稿（issue #194）
++防雷頁	ㄈㄤˊ ㄌㄟˊ ㄧㄝˋ	使用者投稿（issue #194）
++傻爆眼	ㄕㄚˇ ㄅㄠˋ ㄧㄢˇ	使用者投稿（issue #194）
++瓜主	ㄍㄨㄚ ㄓㄨˇ	使用者投稿（issue #194）
++瞎弟	ㄒㄧㄚ ㄉㄧˋ	使用者投稿（issue #194）
++雷到爆	ㄌㄟˊ ㄉㄠˋ ㄅㄠˋ	使用者投稿（issue #194）
++軟爛男	ㄖㄨㄢˇ ㄌㄢˋ ㄋㄢˊ	使用者投稿（issue #194）
++網霸	ㄨㄤˇ ㄅㄚˋ	使用者投稿（issue #194）
++綠光罩頂	ㄌㄩˋ ㄍㄨㄤ ㄓㄠˋ ㄉㄧㄥˇ	使用者投稿（issue #194）
++嚇到模糊	ㄒㄧㄚˋ ㄉㄠˋ ㄇㄛˊ ㄏㄨˊ	使用者投稿（issue #194）
++塑膠姐妹	ㄙㄨˋ ㄐㄧㄠ ㄐㄧㄝˇ ㄇㄟˋ	使用者投稿（issue #194）
++恥力全開	ㄔˇ ㄌㄧˋ ㄑㄩㄢˊ ㄎㄞ	使用者投稿（issue #194）
++帶我飛	ㄉㄞˋ ㄨㄛˇ ㄈㄟ	使用者投稿（issue #194）
++插刀	ㄔㄚ ㄉㄠ	使用者投稿（issue #194）
++避坑	ㄅㄧˋ ㄎㄥ	使用者投稿（issue #194）
++開小帳	ㄎㄞ ㄒㄧㄠˇ ㄓㄤˋ	使用者投稿（issue #194）
++載點	ㄗㄞˇ ㄉㄧㄢˇ	使用者投稿（issue #194）
++月卡	ㄩㄝˋ ㄎㄚˇ	使用者投稿（issue #194）
++娘化	ㄋㄧㄤˊ ㄏㄨㄚˋ	使用者投稿（issue #194）
+diff --git a/docs/spec/lexicon-and-packs.md b/docs/spec/lexicon-and-packs.md
+index 20da3b20f1fa5f24806eeba2b96488257d0f3cc3..d10a2fd6a7d36e2a656a615bb92739a9e93b0334 100644
+--- a/docs/spec/lexicon-and-packs.md
++++ b/docs/spec/lexicon-and-packs.md
+@@ -151,10 +151,14 @@
+   - 這種詞的字串進了疊加層，所以照 §1.4 在它**所有**讀音下封頂（包括基底原本的讀音）；「為啥」「不足為外人道」兩列加入時，出貨設定在 cdev、cvtune-clean-tw0、wikitune-clean-tw0、dev302、打字測驗、錯字回報上逐列相同；「部署」加入、補讀音列改取基底分數時，同樣的集合只有錯字回報變了：兩種設定各改對 2 列（第 119、199 列，都是照 ㄕㄨˇ 打的「部署」）、改壞 0。
+   - 只在不帶語意校正時才看得出差別：重排有時會把基底詞換回第一名，App 的重排在背景跑、來不及時送出的是 n-gram 的第一名。測試 `cli/tests/golden.rs` 的 `manual_reading_refills_are_the_ngram_first_choice` 釘住 n-gram 本身（出貨詞包、不帶 `--tinylm`），兩種讀音下第一名都是那個詞。
+ - 分數 = 同字數的 `length_scores` + `MANUAL_BONUS`（0.75）。補讀音的列取這個分數與那個詞在基底、`sandhi-add.tsv` 的最高分中較大的：同一個詞換一個讀音，常用的程度不變。例：「部署」基底 −5.19，長度分數加 0.75 是 −6.42；用後者時聊天的 n-gram 在 ㄅㄨˋ ㄕㄨˇ 下選「部屬」。「為啥」因此從 −6.42 升到基底的 −5.79，「不足為外人道」的基底分數比較低，不變。
+-- 取捨：0.75 讓目前所有手動詞在出貨設定（兩種設定、三種強度）下單獨與放在句子裡都排第一；0.5 時開 KN 的模型在書面設定下有一句會輸；測試 `cli/tests/golden.rs` 的 `manual_words_come_first_in_the_shipping_setting` 逐詞檢查（列在 `eval/golden/manual-words-rows.txt`）。
++- 取捨：0.75 讓手動詞在出貨設定（兩種設定、三種強度）下單獨與放在句子裡幾乎都排第一，例外只有這幾列：`樺加沙` 讀 ㄏㄨㄚˋ ㄐㄧㄚ ㄕㄚ（輸給 `畫家殺`；另一個讀音 ㄏㄨㄚˊ 排第一）、`北士科`（輸給基底詞 `北市科`；書面的標準與積極強度由重排選回 `北士科`）、`氛圍開發`（只在書面輸給 `分為開發`，聊天排第一），以及 `米雅歌唱得很好` 在聊天、不帶 `--colloquial-core` 時（n-gram 的第一名含 `米雅歌`，但讀 `唱的`，不是 `唱得`）；使用者投稿（issue #194）的第 43–122 列另有 `靠齊`（輸給 `靠其`）、`試寫`（`是寫`）、`互盯`（`戶町`）、`戰錘`（`戰鎚`）、`字級`（`字集`）在九個設定都沒排第一，`漸退`（`件退`）與 `錒系`（`阿細`）只在部分設定沒排第一，逐項釘在 `golden.rs` 的註解與陣列；0.5 時開 KN 的模型在書面設定下有一句會輸。測試 `cli/tests/golden.rs` 的 `manual_words_come_first_in_the_shipping_setting` 逐列檢查（列在 `eval/golden/manual-words-rows.txt`），把這幾列釘成例外：沒排第一的列和釘住的不同（別的列掉下來，或例外消失）都失敗。
++
++- 使用者投稿（issue #194，2026-12-01）：76 個詞（80 列）加進 `overlay-manual.tsv` 檔尾，其中迷你、倒垃圾、關係、傾斜四個是補讀音列，另有 5 個是補回的詞：重開、官將首、空白頁、鑭系、錒系原本在自動產生的列裡讀音有誤，改在 `overlay-drop.tsv` 各加一列、再由手動詞補回正確讀音（空白頁保留辭典讀音一列、另加投稿者讀音一列）。檢查集 `eval/dev/issue194/words.txt`。
+ 
+ ### 2.10 網路用語（`data/lexicon/slang-add.tsv`）
+ 
++上游 issue #194 收錄 22 個網路用語，依來源表順序併入疊加層，沿用同讀音排序規則。
++
+ - 欄位：詞、讀音、來源，可選的第四欄「加分」；標籤 `slang`；CC BY-SA 4.0（來源見下）；是建置輸入，不隨 App 內附（內容已在 `overlay-add.tsv`）。
+ - 建置（`tail_rows`）：接在手動詞後面，檢查規則同手動詞（詞也不能是手動詞、名單層或任何詞包（`data/packs/*-add.tsv`）的詞），分數 = `length_scores` + `MANUAL_BONUS` + 加分。沒有這個檔時輸出與沒有網路用語的疊加層逐位元組相同。
+ - 同一個讀音有好幾個網路用語時，檔案裡排前面的留第一，同讀音第 k 個（k 從 0 起）的列再扣 k × `SLANG_BEHIND`（1.0），只當候選；所以檔案順序有意義，新增詞要插在對的位置（用量多的在前）。
+@@ -226,7 +230,7 @@
+ 
+ ### 3.5 創作者與店家名字（`--append-creators`，檔尾追加）
+ 
+-- 來源檔 `names-creators.tsv`（實況主、YouTuber、VTuber、節目與頻道名，含台灣以外中文圈的名人；標籤 `creator`）與 `names-stores.tsv`（店家、餐廳、飯店、企業；標籤 `store`）：欄位為詞、讀音（音節以空白分隔）、備註，可選的第四欄加分；`#` 開頭與空行略過；CRLF 照 LF 讀。
++- 來源檔 `names-creators.tsv`（實況主、YouTuber、VTuber、節目與頻道名，含台灣以外中文圈的名人；標籤 `creator`）與 `names-stores.tsv`（店家、餐廳、飯店、企業，含上游 issue #194 收錄的「圖奇」「健保快易通」「莫德納」「隱適美」「星巴」；標籤 `store`）：欄位為詞、讀音（音節以空白分隔）、備註，可選的第四欄加分；`#` 開頭與空行略過；CRLF 照 LF 讀。
+ - 追加模式不重建既有名單：`names-add.tsv`／`names-sources.tsv` 去掉 `creator`、`store` 列後逐位元組保留，檔尾依序接 creator、store 的列（`names` → `creator` → `store`）；重跑換掉的是這兩種標籤的列；兩個來源檔都不存在或沒有資料列時什麼都不碰；`names.json` 的 `sources` 分別計兩種標籤。完整重建（不帶 `--append-creators`、`--out` 是詞庫資料夾）也會接著追加。追加不連網、不讀快取。
+ - 每列要：詞是 2–10 個漢字、字數在分數表裡、不在 `taken`（基底、疊加層、名單其他列、詞包、前面的列）；讀音音節數等於字數，每個音節都是基底裡那個字的讀音（輕聲音節允許該字同音節的任何聲調）；同一個（詞, 讀音）重複中止。同一個詞可以有不同讀音的好幾列（只限同標籤）；店家不能用 creator 已有的詞（換讀音也不行）。不符就中止並指出路徑與行號。
+ - 被擋掉（印到 stderr、不中止）：詞已在迷因詞包；讀音等於 `names` 既有列的讀音；店家的讀音等於 creator 列的讀音。
+diff --git a/eval/README.md b/eval/README.md
+index 5bc63456f43a4b20e9b86517c7576b9e431cf6c8..112f56d09be490bb3aa5b119c2423a8a80b50f1e 100644
+--- a/eval/README.md
++++ b/eval/README.md
+@@ -15,6 +15,7 @@
+ | `dev/meme/words-all.txt` | 138 | 同 `words.txt` | 迷因詞包（`docs/spec/lexicon-and-packs.md` §9.4）全部的詞（讀音標 `CHECK` 的除外，131 列），之後接 `meme-extra-readings.tsv` 的另外的讀音各一列（7 列），建置輸出的同名檔，一列一個詞與讀音、沒有前文；開著詞包時第一名要對，不開時對的列開了不能變錯；也是預測列測試的輸入。CC BY-SA 4.0，同 `meme-add.tsv`。只用來回報，**不用來調任何參數**；`--dev N` 不會讀到 |
+ | `dev/meme/embedded.txt` | 828 | 同 `words-all.txt`（讀音寫在 `tools/gen_meme_embedded.py`） | 把 `words-all.txt` 的每個詞接在三個固定開頭（他說、真的是、我覺得）之後、兩個固定結尾（了、吧）之前的句子（138 × 6）：確認詞包詞放進句子裡不會變錯。工具造的句子，只確認方向，不當出貨標準的證據。CC BY-SA 4.0。`--dev N` 不會讀到 |
+ | `dev/beauty/words.txt` | 60 | 讀音照建置用的讀音（`tools/readings.py`＋`data/packs/beauty-readings.tsv`） | 美妝與保養詞包（`docs/spec/lexicon-and-packs.md` §8.4）的檢查集：從 `data/packs/beauty-add.tsv` 抽 60 個詞（固定種子 20261108），一列一詞、沒有前文。CC0，同 `beauty-add.tsv`。只用來回報，**不用來調任何參數**；`--dev N` 不會讀到 |
++| `dev/issue194/words.txt` | 107 | 讀音照 `data/lexicon/overlay-manual.tsv`、`slang-add.tsv`、`names-stores.tsv` 檔裡寫的 | 使用者投稿（issue #194）詞彙的檢查集：第 1 片收進來的每一對（詞, 讀音）一列，沒有前文；聊天、會意開時第一名正確率要 ≥ 85%。CC0 |
+ | `dev/net-slang/words.txt` | 每個讀音一列 | 讀音同 `data/lexicon/slang-add.tsv` | 網路用語（`docs/spec/lexicon-and-packs.md` §2.10）的檢查集：每個讀音上排第一的收錄詞一列（同讀音排後面的寫法只當候選、不收），加 4 個已經打得對的對照（幹你娘、靠北、三小、北七）；一列一詞、沒有前文。授權同 `slang-add.tsv`（CC BY-SA 4.0）。只用來回報，**不用來調任何參數**；放在子資料夾，`--dev N` 不會讀到 |
+ | `dev/net-slang/round2.txt` | 906 | 讀音同 `data/lexicon/slang-add.tsv` | 網路用語第二輪（`docs/spec/lexicon-and-packs.md` §2.10）的檢查集：每個讀音上排第一的第二輪新詞一列，沒有前文。授權同 `slang-add.tsv`（CC BY-SA 4.0）。只用來回報，**不用來調任何參數**；門檻不算會意重排 |
+ | `rerank/s7e-function-words.txt` | 186 | `tools/readings.py` 產生；標 CHECK 的 10 列與工具沒標的 2 列逐列人工確認 | 功能字測試句（專案自寫，CC0）：在／再、是／事／試／式／市、的／得／地、做／作 等同音功能字，第二批 64 列專挑功能字和後面的字能組成常見詞的搭配（再這樣、是出）。S7e 用來檢查語意重排有沒有把功能字改壞，不用來調參；第 80、85 列的「地」讀音是 ㄉㄧˋ（不是副詞的 ㄉㄜ˙），測不到的／得／地的混淆，之後在最後面補改正的列。不放在 `probe/`：CLI 的 `--set probe` 會讀那個資料夾的每個檔案（S2r 探針集的 golden）；句子凍結後不改，要加就加在最後面 |
+diff --git a/eval/dev/issue194/words.txt b/eval/dev/issue194/words.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..f7103afa42a54b11a005ed440f687f187bec11c7
+--- /dev/null
++++ b/eval/dev/issue194/words.txt
+@@ -0,0 +1,107 @@
++|整新機|ㄓㄥˇ ㄒㄧㄣ ㄐㄧ
++|倒廚餘|ㄉㄠˇ ㄔㄨˊ ㄩˊ
++|迷你|ㄇㄧˇ ㄋㄧˇ
++|椒麻|ㄐㄧㄠ ㄇㄚˊ
++|蝦尾|ㄒㄧㄚ ㄨㄟˇ
++|碌碌一生|ㄌㄨˋ ㄌㄨˋ ㄧ ㄕㄥ
++|難賺|ㄋㄢˊ ㄓㄨㄢˋ
++|程式學習|ㄔㄥˊ ㄕˋ ㄒㄩㄝˊ ㄒㄧˊ
++|二擇一|ㄦˋ ㄗㄜˊ ㄧ
++|理組|ㄌㄧˇ ㄗㄨˇ
++|倒垃圾|ㄉㄠˋ ㄌㄚ ㄐㄧ
++|藍字|ㄌㄢˊ ㄗˋ
++|靠齊|ㄎㄠˋ ㄑㄧˊ
++|知識量|ㄓ ㄕˋ ㄌㄧㄤˋ
++|徵人|ㄓㄥ ㄖㄣˊ
++|沒電|ㄇㄟˊ ㄉㄧㄢˋ
++|暗色系|ㄢˋ ㄙㄜˋ ㄒㄧˋ
++|試寫|ㄕˋ ㄒㄧㄝˇ
++|自檢|ㄗˋ ㄐㄧㄢˇ
++|互盯|ㄏㄨˋ ㄉㄧㄥ
++|試用期間|ㄕˋ ㄩㄥˋ ㄑㄧˊ ㄐㄧㄢ
++|評測|ㄆㄧㄥˊ ㄘㄜˋ
++|戰錘|ㄓㄢˋ ㄔㄨㄟˊ
++|漸退|ㄐㄧㄢˋ ㄊㄨㄟˋ
++|綜整|ㄗㄨㄥ ㄓㄥˇ
++|綜整|ㄗㄨㄥˋ ㄓㄥˇ
++|交通幹道|ㄐㄧㄠ ㄊㄨㄥ ㄍㄢˋ ㄉㄠˋ
++|微冰微糖|ㄨㄟ ㄅㄧㄥ ㄨㄟ ㄊㄤˊ
++|微冰微糖|ㄨㄟˊ ㄅㄧㄥ ㄨㄟˊ ㄊㄤˊ
++|厚奶茶|ㄏㄡˋ ㄋㄞˇ ㄔㄚˊ
++|取件碼|ㄑㄩˇ ㄐㄧㄢˋ ㄇㄚˇ
++|實聯制|ㄕˊ ㄌㄧㄢˊ ㄓˋ
++|普發現金|ㄆㄨˇ ㄈㄚ ㄒㄧㄢˋ ㄐㄧㄣ
++|預約叫車|ㄩˋ ㄩㄝ ㄐㄧㄠˋ ㄔㄜ
++|快篩試劑|ㄎㄨㄞˋ ㄕㄞ ㄕˋ ㄐㄧˋ
++|換電站|ㄏㄨㄢˋ ㄉㄧㄢˋ ㄓㄢˋ
++|防疫險|ㄈㄤˊ ㄧˋ ㄒㄧㄢˇ
++|黃斑部病變|ㄏㄨㄤˊ ㄅㄢ ㄅㄨˋ ㄅㄧㄥˋ ㄅㄧㄢˋ
++|淨灘|ㄐㄧㄥˋ ㄊㄢ
++|綠電|ㄌㄩˋ ㄉㄧㄢˋ
++|離岸風電|ㄌㄧˊ ㄢˋ ㄈㄥ ㄉㄧㄢˋ
++|致災性|ㄓˋ ㄗㄞ ㄒㄧㄥˋ
++|國家級警報|ㄍㄨㄛˊ ㄐㄧㄚ ㄐㄧˊ ㄐㄧㄥˇ ㄅㄠˋ
++|置板凳|ㄓˋ ㄅㄢˇ ㄉㄥˋ
++|買榜|ㄇㄞˇ ㄅㄤˇ
++|爆氣|ㄅㄠˋ ㄑㄧˋ
++|邊界感|ㄅㄧㄢ ㄐㄧㄝˋ ㄍㄢˇ
++|鎖帳|ㄙㄨㄛˇ ㄓㄤˋ
++|藍底|ㄌㄢˊ ㄉㄧˇ
++|宮格|ㄍㄨㄥ ㄍㄜˊ
++|三視圖|ㄙㄢ ㄕˋ ㄊㄨˊ
++|關係|ㄍㄨㄢ ㄒㄧ
++|傾斜|ㄑㄧㄥˇ ㄒㄧㄝˊ
++|公版|ㄍㄨㄥ ㄅㄢˇ
++|字級|ㄗˋ ㄐㄧˊ
++|罷免案|ㄅㄚˋ ㄇㄧㄢˇ ㄢˋ
++|罷免潮|ㄅㄚˋ ㄇㄧㄢˇ ㄔㄠˊ
++|白營|ㄅㄞˊ ㄧㄥˊ
++|憲法法庭|ㄒㄧㄢˋ ㄈㄚˇ ㄈㄚˇ ㄊㄧㄥˊ
++|國會改革|ㄍㄨㄛˊ ㄏㄨㄟˋ ㄍㄞˇ ㄍㄜˊ
++|藐視國會罪|ㄇㄧㄠˇ ㄕˋ ㄍㄨㄛˊ ㄏㄨㄟˋ ㄗㄨㄟˋ
++|財劃法|ㄘㄞˊ ㄏㄨㄚˋ ㄈㄚˇ
++|認知作戰|ㄖㄣˋ ㄓ ㄗㄨㄛˋ ㄓㄢˋ
++|柯粉|ㄎㄜ ㄈㄣˇ
++|不分區|ㄅㄨˋ ㄈㄣ ㄑㄩ
++|不在場投票|ㄅㄨˋ ㄗㄞˋ ㄔㄤˇ ㄊㄡˊ ㄆㄧㄠˋ
++|特別預算|ㄊㄜˋ ㄅㄧㄝˊ ㄩˋ ㄙㄨㄢˋ
++|較低|ㄐㄧㄠˋ ㄉㄧ
++|副把手|ㄈㄨˋ ㄅㄚˇ ㄕㄡˇ
++|副把手|ㄈㄨˋ ㄅㄚˊ ㄕㄡˇ
++|完成率|ㄨㄢˊ ㄔㄥˊ ㄌㄩˋ
++|國碼|ㄍㄨㄛˊ ㄇㄚˇ
++|毛刺感|ㄇㄠˊ ㄘˋ ㄍㄢˇ
++|冷光美白|ㄌㄥˇ ㄍㄨㄤ ㄇㄟˇ ㄅㄞˊ
++|幣托|ㄅㄧˋ ㄊㄨㄛ
++|爆文|ㄅㄠˋ ㄨㄣˊ
++|咀嚼系|ㄐㄩˇ ㄐㄩㄝˊ ㄒㄧˋ
++|頂加|ㄉㄧㄥˇ ㄐㄧㄚ
++|防雷頁|ㄈㄤˊ ㄌㄟˊ ㄧㄝˋ
++|傻爆眼|ㄕㄚˇ ㄅㄠˋ ㄧㄢˇ
++|瓜主|ㄍㄨㄚ ㄓㄨˇ
++|瞎弟|ㄒㄧㄚ ㄉㄧˋ
++|雷到爆|ㄌㄟˊ ㄉㄠˋ ㄅㄠˋ
++|軟爛男|ㄖㄨㄢˇ ㄌㄢˋ ㄋㄢˊ
++|網霸|ㄨㄤˇ ㄅㄚˋ
++|綠光罩頂|ㄌㄩˋ ㄍㄨㄤ ㄓㄠˋ ㄉㄧㄥˇ
++|嚇到模糊|ㄒㄧㄚˋ ㄉㄠˋ ㄇㄛˊ ㄏㄨˊ
++|塑膠姐妹|ㄙㄨˋ ㄐㄧㄠ ㄐㄧㄝˇ ㄇㄟˋ
++|恥力全開|ㄔˇ ㄌㄧˋ ㄑㄩㄢˊ ㄎㄞ
++|帶我飛|ㄉㄞˋ ㄨㄛˇ ㄈㄟ
++|插刀|ㄔㄚ ㄉㄠ
++|避坑|ㄅㄧˋ ㄎㄥ
++|開小帳|ㄎㄞ ㄒㄧㄠˇ ㄓㄤˋ
++|載點|ㄗㄞˇ ㄉㄧㄢˇ
++|月卡|ㄩㄝˋ ㄎㄚˇ
++|娘化|ㄋㄧㄤˊ ㄏㄨㄚˋ
++|圖奇|ㄊㄨˊ ㄑㄧˊ
++|健保快易通|ㄐㄧㄢˋ ㄅㄠˇ ㄎㄨㄞˋ ㄧˋ ㄊㄨㄥ
++|莫德納|ㄇㄛˋ ㄉㄜˊ ㄋㄚˋ
++|隱適美|ㄧㄣˇ ㄕˋ ㄇㄟˇ
++|星巴|ㄒㄧㄥ ㄅㄚ
++|重開|ㄔㄨㄥˊ ㄎㄞ
++|官將首|ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ
++|鑭系|ㄌㄢˊ ㄒㄧˋ
++|錒系|ㄚ ㄒㄧˋ
++|空白頁|ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ
++|空白頁|ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ
+diff --git a/scripts/build-app.sh b/scripts/build-app.sh
+index e13d9c106e32d69412a1f105f51b3856a0b92732..51c1dab7532e24f35cb9943923db3710fe538c05 100644
+--- a/scripts/build-app.sh
++++ b/scripts/build-app.sh
+@@ -273,6 +273,9 @@ overlay-add.tsv: built from Wikipedia and Wiktionary page titles; its `slang` ro
+   PTT 鄉民百科 (Fandom) category titles and Fandom 迷因 Wiki page titles, whose CC BY-SA 3.0 text is used under
+   CC BY-SA 4.0 by the 3.0 later-version clause.
+   Attribution: Wikipedia contributors, Wiktionary contributors, PTT 鄉民百科 contributors, 迷因 Wiki contributors (Fandom).
++  User-submitted manual words and slang in overlay-add.tsv and five store names in names-add.tsv were curated
++  from BopoMola issue #194 (https://github.com/Nanako0129/BopoMola/issues/194) in PR #196. Source rows and
++  data licensing are documented in data/lexicon and LICENSES/data.md of the project repository.
+ packs/acg-add.tsv: the optional anime and game word pack, built from Chinese Wikipedia (common
+   conversion groups, anime article titles, character names in those articles). The page and revision
+   every word comes from are listed in packs/acg-sources.tsv.

@@ -43,6 +43,53 @@ fn pruned_overlay_readings_are_absent_from_the_runtime_lexicon() {
 }
 
 #[test]
+#[ignore = "Reads the built lexicon in dist/data"]
+fn submitted_words_are_available_only_at_the_intended_readings() {
+    let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();
+    let has_word = |word: &str, reading: &str| {
+        let syllables: Vec<_> = reading.split_whitespace().map(str::to_owned).collect();
+        lexicon.entries(&syllables).iter().any(|(entry, _)| *entry == word)
+    };
+
+    for (word, reading) in [
+        ("整新機", "ㄓㄥˇ ㄒㄧㄣ ㄐㄧ"),
+        ("幣托", "ㄅㄧˋ ㄊㄨㄛ"),
+        ("圖奇", "ㄊㄨˊ ㄑㄧˊ"),
+        ("健保快易通", "ㄐㄧㄢˋ ㄅㄠˇ ㄎㄨㄞˋ ㄧˋ ㄊㄨㄥ"),
+        ("莫德納", "ㄇㄛˋ ㄉㄜˊ ㄋㄚˋ"),
+        ("隱適美", "ㄧㄣˇ ㄕˋ ㄇㄟˇ"),
+        ("星巴", "ㄒㄧㄥ ㄅㄚ"),
+        // These additions must keep the readings already in the base lexicon.
+        ("迷你", "ㄇㄧˇ ㄋㄧˇ"),
+        ("迷你", "ㄇㄧˊ ㄋㄧˇ"),
+        ("倒垃圾", "ㄉㄠˋ ㄌㄚ ㄐㄧ"),
+        ("倒垃圾", "ㄉㄠˋ ㄌㄜˋ ㄙㄜˋ"),
+        ("關係", "ㄍㄨㄢ ㄒㄧ"),
+        ("關係", "ㄍㄨㄢ ㄒㄧˋ"),
+        ("傾斜", "ㄑㄧㄥˇ ㄒㄧㄝˊ"),
+        ("傾斜", "ㄑㄧㄥ ㄒㄧㄝˊ"),
+        // 空白頁 is re-added with both the dictionary reading and the submitted reading.
+        ("重開", "ㄔㄨㄥˊ ㄎㄞ"),
+        ("官將首", "ㄍㄨㄢ ㄐㄧㄤˋ ㄕㄡˇ"),
+        ("空白頁", "ㄎㄨㄥˋ ㄅㄞˊ ㄧㄝˋ"),
+        ("空白頁", "ㄎㄨㄥ ㄅㄞˊ ㄧㄝˋ"),
+        ("鑭系", "ㄌㄢˊ ㄒㄧˋ"),
+        ("錒系", "ㄚ ㄒㄧˋ"),
+    ] {
+        assert!(has_word(word, reading), "{word} must be available at {reading}");
+    }
+
+    for (word, reading) in [
+        ("重開", "ㄓㄨㄥˋ ㄎㄞ"),
+        ("官將首", "ㄍㄨㄢ ㄐㄧㄤ ㄕㄡˇ"),
+        ("鑭系", "ㄌㄢˋ ㄒㄧˋ"),
+        ("錒系", "ㄜ ㄒㄧˋ"),
+    ] {
+        assert!(!has_word(word, reading), "{word} must not be available at {reading}");
+    }
+}
+
+#[test]
 #[ignore = "Reads the built lexicon and model in dist/data"]
 fn expanded_names_are_available_at_their_readings() {
     let lexicon = shanjie_core::engine::windows_base_lexicon(&test_data_root()).unwrap();
@@ -765,8 +812,13 @@ fn mixed_sentences_recover_reordered_syllables() {
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn selected_maple_story_is_remembered_across_partial_enters() {
+fn selected_unlisted_phrase_is_remembered_across_partial_enters() {
     let data = test_data_root();
+    // The supplemental dictionary contains 楓之谷, so learn its unlisted homophone.
+    let word = "豐之谷";
+    let reading = ["ㄈㄥ".into(), "ㄓ".into(), "ㄍㄨˇ".into()];
+    let lexicon = shanjie_core::engine::windows_base_lexicon(&data).unwrap();
+    assert!(lexicon.entries(&reading).iter().all(|(entry, _)| *entry != word), "learning fixture {word} must be absent from the shipped lexicon");
     for profile in [shanjie_core::lm::Profile::Chat, shanjie_core::lm::Profile::Formal] {
         let mut e = Engine::new_with_personal(&data, Layout::Standard, None, shanjie_core::engine::PACK_ALL).unwrap();
         e.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
@@ -786,148 +838,165 @@ fn selected_maple_story_is_remembered_across_partial_enters() {
         e.key(Key::new(KeyKind::Home)).unwrap();
         let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
         loop {
-            if let Some(index) = out.candidates.iter().position(|w| w == "楓") {
+            if let Some(index) = out.candidates.iter().position(|w| w == "豐") {
                 e.pick(index).unwrap().unwrap();
                 break;
             }
-            assert!(out.first as usize + out.candidates.len() < out.total as usize, "楓 must be selectable");
+            assert!(out.first as usize + out.candidates.len() < out.total as usize, "豐 must be selectable");
             out = e.key(Key::new(KeyKind::Space)).unwrap();
         }
-        let reading = ["ㄈㄥ".into(), "ㄓ".into(), "ㄍㄨˇ".into()];
-        assert!(e.learner().new_word_day(&reading, "楓之谷").is_some());
-        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "楓");
+        assert!(e.learner().new_word_day(&reading, word).is_some());
+        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "豐");
         e.key(Key::new(KeyKind::End)).unwrap();
         assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "之谷");
-        assert_eq!(type_word(&mut e), "楓之谷");
+        assert_eq!(type_word(&mut e), word);
     }
+}
+
+fn check_upstream_english_digit_candidates(right: bool, prediction: bool) {
+    let data = test_data_root();
+    let model = data.join("models/builtin/bigram.winmap");
+    let mut e = Engine::new(&data, Layout::Standard).unwrap();
+    e.load_lm(&model).unwrap();
+    e.set_windows_input_options(1 << 23);
+    e.set_candidate_anchor(right);
+    e.set_prediction(prediction).unwrap();
+    e.set_mixed_input(false);
+    e.set_upstream_english(true, true, true, true).unwrap();
+
+    // A lone digit key (1 -> ㄅ, 5 -> ㄓ) opens digit candidates via Down, chooses the Zhuyin
+    // symbol as a real reading, and keeps later kanji reselection and composition working.
+    assert_eq!(e.key(Key::ch('1', 0)).unwrap().preedit, "1");
+    let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
+    while !out.candidates.iter().any(|w| w == "ㄅ") {
+        assert!((out.first as usize + out.candidates.len()) < out.total as usize, "ㄅ must appear in digit list");
+        out = e.key(Key::new(KeyKind::Space)).unwrap();
+    }
+    let full = out.candidates.iter().position(|w| w == "１").unwrap();
+    let zhuyin = out.candidates.iter().position(|w| w == "ㄅ").unwrap();
+    assert_eq!(zhuyin, full + 1, "right={right} prediction={prediction} cands={:?}", out.candidates);
+    let picked = e.pick(zhuyin).unwrap().unwrap();
+    assert_eq!(picked.preedit, "ㄅ");
+    for ch in "cl3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "ㄅ好");
+
+    // Reselecting ㄅ opens its reading window and allows picking a homophone kanji after ㄓ.
+    assert_eq!(e.key(Key::ch('1', 0)).unwrap().preedit, "1");
+    let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
+    while !out.candidates.iter().any(|w| w == "ㄅ") {
+        out = e.key(Key::new(KeyKind::Space)).unwrap();
+    }
+    let zhuyin = out.candidates.iter().position(|w| w == "ㄅ").unwrap();
+    e.pick(zhuyin).unwrap().unwrap();
+    let down_reading = e.key(Key::new(KeyKind::Down)).unwrap();
+    assert!(down_reading.candidates.iter().any(|w| w == "ㄅ"));
+    assert_eq!(e.candidate_reading(), "ㄅ");
+    e.reset(ResetMode::Discard);
+
+    assert_eq!(e.key(Key::ch('5', 0)).unwrap().preedit, "5");
+    let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
+    while !out.candidates.iter().any(|w| w == "ㄓ") {
+        assert!((out.first as usize + out.candidates.len()) < out.total as usize, "ㄓ must appear in digit list");
+        out = e.key(Key::new(KeyKind::Space)).unwrap();
+    }
+    let zhi = out.candidates.iter().position(|w| w == "ㄓ").unwrap();
+    assert_eq!(e.pick(zhi).unwrap().unwrap().preedit, "ㄓ");
+    let mut kanji = e.key(Key::new(KeyKind::Down)).unwrap();
+    while !kanji.candidates.iter().any(|w| w == "之") {
+        assert!((kanji.first as usize + kanji.candidates.len()) < kanji.total as usize, "之 must be selectable from ㄓ");
+        kanji = e.key(Key::new(KeyKind::Space)).unwrap();
+    }
+    let zhi_han = kanji.candidates.iter().position(|w| w == "之").unwrap();
+    assert_eq!(e.pick(zhi_han).unwrap().unwrap().preedit, "之");
+    for ch in "cl3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "之好");
+
+    // Every key of digits::ALPHABET exposes its Standard layout Zhuyin symbol in both anchors.
+    let cases: [(&str, usize, &str, &str); 13] = [
+        ("1", 0, "1", "ㄅ"),
+        ("2", 0, "2", "ㄉ"),
+        ("5", 0, "5", "ㄓ"),
+        ("8", 0, "8", "ㄚ"),
+        ("9", 0, "9", "ㄞ"),
+        ("0", 0, "0", "ㄢ"),
+        ("13", 1, "3", "ˇ"),
+        ("14", 1, "4", "ˋ"),
+        ("16", 1, "6", "ˊ"),
+        ("17", 1, "7", "˙"),
+        ("3.14", 1, ".", "ㄡ"),
+        ("2026-10", 4, "-", "ㄦ"),
+        ("2026/10", 4, "/", "ㄥ"),
+    ];
+    for (keys, pos, raw, sym) in cases {
+        e.reset(ResetMode::Discard);
+        let mut last_out = None;
+        for ch in keys.chars() {
+            last_out = Some(e.key(Key::ch(ch, 0)).unwrap());
+        }
+        let mut out = last_out.unwrap();
+        assert_eq!(out.preedit, keys, "digit sequence stayed literal: {keys}");
+        let target_cursor = if right { pos } else { pos + 1 };
+        while out.cursor_utf16 as usize > target_cursor {
+            out = e.key(Key::new(KeyKind::Left)).unwrap();
+        }
+        let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
+        while !out.candidates.iter().any(|w| w == sym) {
+            assert!((out.first as usize + out.candidates.len()) < out.total as usize, "{keys} missing {sym}");
+            out = e.key(Key::new(KeyKind::Space)).unwrap();
+        }
+        let raw_pos = out.candidates.iter().position(|w| w == raw).unwrap();
+        let sym_pos = out.candidates.iter().position(|w| w == sym).unwrap();
+        assert_eq!(sym_pos, raw_pos + 2, "{keys} order around {raw}/{sym}: {:?}", out.candidates);
+        let chosen = e.pick(sym_pos).unwrap().unwrap().preedit;
+        let expected: String = keys.chars().enumerate().map(|(i, ch)| if i == pos { sym.chars().next().unwrap() } else { ch }).collect();
+        assert_eq!(chosen, expected, "right={right} prediction={prediction} keys={keys}");
+    }
+
+    // Up-cycling on a materialized digit steps 1 -> １ -> ㄅ without moving the cursor.
+    if !prediction {
+        e.reset(ResetMode::Discard);
+        for ch in "12".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+        e.key(Key::new(KeyKind::Home)).unwrap();
+        let first_cycle = e.cycle_windows_candidate().unwrap();
+        assert_eq!((first_cycle.preedit.as_str(), first_cycle.cursor_utf16), ("１2", 0));
+        let second_cycle = e.cycle_windows_candidate().unwrap();
+        assert_eq!((second_cycle.preedit.as_str(), second_cycle.cursor_utf16), ("ㄅ2", 0));
+    }
+
+    // 1 + Space, 1 + Enter and 184 keep their existing upstream-English behavior.
+    e.reset(ResetMode::Discard);
+    e.key(Key::ch('1', 0)).unwrap();
+    assert_eq!(e.key(Key::new(KeyKind::Space)).unwrap().preedit, "1 ");
+    e.reset(ResetMode::Discard);
+    e.key(Key::ch('1', 0)).unwrap();
+    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "1");
+    e.reset(ResetMode::Discard);
+    for ch in "184".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
+    assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "爸");
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn upstream_english_digit_candidates_include_zhuyin_and_tones_with_builtin_data() {
-    let data = test_data_root();
-    let model = data.join("models/builtin/bigram.winmap");
-    for right in [false, true] {
-        for prediction in [false, true] {
-            let mut e = Engine::new(&data, Layout::Standard).unwrap();
-            e.load_lm(&model).unwrap();
-            e.set_windows_input_options(1 << 23);
-            e.set_candidate_anchor(right);
-            e.set_prediction(prediction).unwrap();
-            e.set_mixed_input(false);
-            e.set_upstream_english(true, true, true, true).unwrap();
+fn upstream_english_digits_left_anchor_prediction_off() {
+    check_upstream_english_digit_candidates(false, false);
+}
 
-            // A lone digit key (1 -> ㄅ, 5 -> ㄓ) opens digit candidates via Down, chooses the Zhuyin
-            // symbol as a real reading, and keeps later kanji reselection and composition working.
-            assert_eq!(e.key(Key::ch('1', 0)).unwrap().preedit, "1");
-            let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
-            while !out.candidates.iter().any(|w| w == "ㄅ") {
-                assert!((out.first as usize + out.candidates.len()) < out.total as usize, "ㄅ must appear in digit list");
-                out = e.key(Key::new(KeyKind::Space)).unwrap();
-            }
-            let full = out.candidates.iter().position(|w| w == "１").unwrap();
-            let zhuyin = out.candidates.iter().position(|w| w == "ㄅ").unwrap();
-            assert_eq!(zhuyin, full + 1, "right={right} prediction={prediction} cands={:?}", out.candidates);
-            let picked = e.pick(zhuyin).unwrap().unwrap();
-            assert_eq!(picked.preedit, "ㄅ");
-            for ch in "cl3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
-            assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "ㄅ好");
+#[test]
+#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
+fn upstream_english_digits_left_anchor_prediction_on() {
+    check_upstream_english_digit_candidates(false, true);
+}
 
-            // Reselecting ㄅ opens its reading window and allows picking a homophone kanji after ㄓ.
-            assert_eq!(e.key(Key::ch('1', 0)).unwrap().preedit, "1");
-            let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
-            while !out.candidates.iter().any(|w| w == "ㄅ") {
-                out = e.key(Key::new(KeyKind::Space)).unwrap();
-            }
-            let zhuyin = out.candidates.iter().position(|w| w == "ㄅ").unwrap();
-            e.pick(zhuyin).unwrap().unwrap();
-            let down_reading = e.key(Key::new(KeyKind::Down)).unwrap();
-            assert!(down_reading.candidates.iter().any(|w| w == "ㄅ"));
-            assert_eq!(e.candidate_reading(), "ㄅ");
-            e.reset(ResetMode::Discard);
+#[test]
+#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
+fn upstream_english_digits_right_anchor_prediction_off() {
+    check_upstream_english_digit_candidates(true, false);
+}
 
-            assert_eq!(e.key(Key::ch('5', 0)).unwrap().preedit, "5");
-            let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
-            while !out.candidates.iter().any(|w| w == "ㄓ") {
-                assert!((out.first as usize + out.candidates.len()) < out.total as usize, "ㄓ must appear in digit list");
-                out = e.key(Key::new(KeyKind::Space)).unwrap();
-            }
-            let zhi = out.candidates.iter().position(|w| w == "ㄓ").unwrap();
-            assert_eq!(e.pick(zhi).unwrap().unwrap().preedit, "ㄓ");
-            let mut kanji = e.key(Key::new(KeyKind::Down)).unwrap();
-            while !kanji.candidates.iter().any(|w| w == "之") {
-                assert!((kanji.first as usize + kanji.candidates.len()) < kanji.total as usize, "之 must be selectable from ㄓ");
-                kanji = e.key(Key::new(KeyKind::Space)).unwrap();
-            }
-            let zhi_han = kanji.candidates.iter().position(|w| w == "之").unwrap();
-            assert_eq!(e.pick(zhi_han).unwrap().unwrap().preedit, "之");
-            for ch in "cl3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
-            assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "之好");
-
-            // Every key of digits::ALPHABET exposes its Standard layout Zhuyin symbol in both anchors.
-            let cases: [(&str, usize, &str, &str); 13] = [
-                ("1", 0, "1", "ㄅ"),
-                ("2", 0, "2", "ㄉ"),
-                ("5", 0, "5", "ㄓ"),
-                ("8", 0, "8", "ㄚ"),
-                ("9", 0, "9", "ㄞ"),
-                ("0", 0, "0", "ㄢ"),
-                ("13", 1, "3", "ˇ"),
-                ("14", 1, "4", "ˋ"),
-                ("16", 1, "6", "ˊ"),
-                ("17", 1, "7", "˙"),
-                ("3.14", 1, ".", "ㄡ"),
-                ("2026-10", 4, "-", "ㄦ"),
-                ("2026/10", 4, "/", "ㄥ"),
-            ];
-            for (keys, pos, raw, sym) in cases {
-                e.reset(ResetMode::Discard);
-                let mut last_out = None;
-                for ch in keys.chars() {
-                    last_out = Some(e.key(Key::ch(ch, 0)).unwrap());
-                }
-                let mut out = last_out.unwrap();
-                assert_eq!(out.preedit, keys, "digit sequence stayed literal: {keys}");
-                let target_cursor = if right { pos } else { pos + 1 };
-                while out.cursor_utf16 as usize > target_cursor {
-                    out = e.key(Key::new(KeyKind::Left)).unwrap();
-                }
-                let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
-                while !out.candidates.iter().any(|w| w == sym) {
-                    assert!((out.first as usize + out.candidates.len()) < out.total as usize, "{keys} missing {sym}");
-                    out = e.key(Key::new(KeyKind::Space)).unwrap();
-                }
-                let raw_pos = out.candidates.iter().position(|w| w == raw).unwrap();
-                let sym_pos = out.candidates.iter().position(|w| w == sym).unwrap();
-                assert_eq!(sym_pos, raw_pos + 2, "{keys} order around {raw}/{sym}: {:?}", out.candidates);
-                let chosen = e.pick(sym_pos).unwrap().unwrap().preedit;
-                let expected: String = keys.chars().enumerate().map(|(i, ch)| if i == pos { sym.chars().next().unwrap() } else { ch }).collect();
-                assert_eq!(chosen, expected, "right={right} prediction={prediction} keys={keys}");
-            }
-
-            // Up-cycling on a materialized digit steps 1 -> １ -> ㄅ without moving the cursor.
-            if !prediction {
-                e.reset(ResetMode::Discard);
-                for ch in "12".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
-                e.key(Key::new(KeyKind::Home)).unwrap();
-                let first_cycle = e.cycle_windows_candidate().unwrap();
-                assert_eq!((first_cycle.preedit.as_str(), first_cycle.cursor_utf16), ("１2", 0));
-                let second_cycle = e.cycle_windows_candidate().unwrap();
-                assert_eq!((second_cycle.preedit.as_str(), second_cycle.cursor_utf16), ("ㄅ2", 0));
-            }
-
-            // 1 + Space, 1 + Enter and 184 keep their existing upstream-English behavior.
-            e.reset(ResetMode::Discard);
-            e.key(Key::ch('1', 0)).unwrap();
-            assert_eq!(e.key(Key::new(KeyKind::Space)).unwrap().preedit, "1 ");
-            e.reset(ResetMode::Discard);
-            e.key(Key::ch('1', 0)).unwrap();
-            assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "1");
-            e.reset(ResetMode::Discard);
-            for ch in "184".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
-            assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "爸");
-        }
-    }
+#[test]
+#[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
+fn upstream_english_digits_right_anchor_prediction_on() {
+    check_upstream_english_digit_candidates(true, true);
 }
 
 #[test]
@@ -1147,62 +1216,102 @@ fn tone3_sandhi_and_auto_english_coexist_with_windows_modes() {
     }
 }
 
-#[test]
-#[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_survives_windows_mixing_and_both_candidate_anchors() {
+fn check_one_symbol_typo(layout: Layout, mixed: bool, right: bool) {
     let data = test_data_root();
-    for layout in [Layout::Standard, Layout::Eten] {
-        for mixed in [false, true] {
-            for right in [false, true] {
-                for profile in [Profile::Chat, Profile::Formal] {
-                    let mut engine = Engine::new_with_personal(&data, layout, None, 0).unwrap();
-                    engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
-                    engine.set_profile(profile).unwrap();
-                    engine.set_windows_input_options(1 << 23);
-                    engine.set_candidate_anchor(right);
-                    engine.set_upstream_english(!mixed, true, true, true).unwrap();
-                    engine.set_mixed_input(mixed);
-                    engine.set_fuzzy(32).unwrap();
-                    engine.set_learning(true);
-                    for action in 0..3 {
-                        let target = if action == 0 { "想" } else { "小" };
-                        let expected = format!("我{target}去");
-                        engine.set_left_context("測試");
-                        for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
-                            for symbol in syllable.chars() {
-                                let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
-                                engine.key(Key::ch(key, 0)).unwrap();
-                            }
-                        }
-                        engine.key(Key::new(KeyKind::Home)).unwrap();
-                        engine.key(Key::new(KeyKind::Right)).unwrap();
-                        if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
-                        let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
-                        let selected = opened.candidates.iter().position(|word| word == target)
-                            .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
-                        if action == 2 {
-                            for _ in 0..selected { engine.key(Key::new(KeyKind::Right)).unwrap(); }
-                            engine.key(Key { modifiers: shanjie_core::engine::MOD_COMMAND, ..Key::new(KeyKind::Backspace) }).unwrap();
-                            assert!(engine.learner().records().iter().all(|record| record.word != target));
-                            engine.reset(ResetMode::Discard);
-                        } else {
-                            let picked = engine.pick(selected).unwrap().unwrap();
-                            assert_eq!(picked.preedit, expected, "mixed={mixed} right={right}");
-                            engine.key(Key::new(KeyKind::End)).unwrap();
-                            assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
-                            if action == 1 {
-                                let learned: Vec<_> = engine.learner().records().iter().map(|record| (&record.reading, &record.word)).collect();
-                                assert!(engine.learner().records().iter().any(|record| record.word == target),
-                                    "mixed={mixed} right={right} target={target} learned={learned:?}");
-                            }
-                        }
-                        assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
-                    }
-                    engine.set_fuzzy(0).unwrap();
+    for profile in [Profile::Chat, Profile::Formal] {
+        let mut engine = Engine::new_with_personal(&data, layout, None, 0).unwrap();
+        engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+        engine.set_profile(profile).unwrap();
+        engine.set_windows_input_options(1 << 23);
+        engine.set_candidate_anchor(right);
+        engine.set_upstream_english(!mixed, true, true, true).unwrap();
+        engine.set_mixed_input(mixed);
+        engine.set_fuzzy(32).unwrap();
+        engine.set_learning(true);
+        for action in 0..3 {
+            let target = if action == 0 { "想" } else { "小" };
+            let expected = format!("我{target}去");
+            engine.set_left_context("測試");
+            for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
+                for symbol in syllable.chars() {
+                    let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                    engine.key(Key::ch(key, 0)).unwrap();
                 }
             }
+            engine.key(Key::new(KeyKind::Home)).unwrap();
+            engine.key(Key::new(KeyKind::Right)).unwrap();
+            if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+            let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+            let selected = opened.candidates.iter().position(|word| word == target)
+                .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
+            if action == 2 {
+                for _ in 0..selected { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+                engine.key(Key { modifiers: shanjie_core::engine::MOD_COMMAND, ..Key::new(KeyKind::Backspace) }).unwrap();
+                assert!(engine.learner().records().iter().all(|record| record.word != target));
+                engine.reset(ResetMode::Discard);
+            } else {
+                let picked = engine.pick(selected).unwrap().unwrap();
+                assert_eq!(picked.preedit, expected, "mixed={mixed} right={right}");
+                engine.key(Key::new(KeyKind::End)).unwrap();
+                assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                if action == 1 {
+                    let learned: Vec<_> = engine.learner().records().iter().map(|record| (&record.reading, &record.word)).collect();
+                    assert!(engine.learner().records().iter().any(|record| record.word == target),
+                        "mixed={mixed} right={right} target={target} learned={learned:?}");
+                }
+            }
+            assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
         }
+        engine.set_fuzzy(0).unwrap();
     }
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_standard_upstream_english_left_anchor() {
+    check_one_symbol_typo(Layout::Standard, false, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_standard_upstream_english_right_anchor() {
+    check_one_symbol_typo(Layout::Standard, false, true);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_standard_raw_mixing_left_anchor() {
+    check_one_symbol_typo(Layout::Standard, true, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_standard_raw_mixing_right_anchor() {
+    check_one_symbol_typo(Layout::Standard, true, true);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_upstream_english_left_anchor() {
+    check_one_symbol_typo(Layout::Eten, false, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_upstream_english_right_anchor() {
+    check_one_symbol_typo(Layout::Eten, false, true);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_raw_mixing_left_anchor() {
+    check_one_symbol_typo(Layout::Eten, true, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_raw_mixing_right_anchor() {
+    check_one_symbol_typo(Layout::Eten, true, true);
 }
 
 #[test]

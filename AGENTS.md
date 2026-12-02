@@ -109,7 +109,7 @@ pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
 
 `-RetryFailures` 只對失敗 CTest 項目最多重跑一次；必要 fixture 由 CTest 重新加入。兩次 JUnit／日誌各自保留，JSON 的 `attempts` 與 `flaky_tests` 保留首次失敗。英文鍵與提交測試的全部模式／鍵盤／按鍵組合由同一份清冊產生執行計畫與 `subcases` 結果；未執行不算通過。每次分級驗收都在 `build/reports/<run>/report.json` 記錄層級、選中與未選測試的原因、結果、耗時、快取資訊與 JUnit 位置；CTest 原始日誌和 JUnit XML 也保存在同一個 ignored build 目錄。回報必須列出實際跑過與未跑的測試及原因。不得把未執行的 Windows／TSF 測試說成通過。
 
-`scripts/verify.ps1` 與 `scripts/test-core.ps1` 保留作為舊入口、核心除錯與 benchmark 對照；日常與 PR 驗收使用上列分級入口。上游核心測試原有的記憶體使用限制排程仍保留，混打測試的快取身分斷言使用獨立 Cargo 程序，避免其他案例淘汰它正在比對的快取；`engine_lm` 與 `engine_replay` 延遲斷言仍各自序列執行。CTest 對模型使用、核心 fixture 與 UI 工作加鎖；私人桌面案例各用獨立 profile，不註冊輸入法、不切換桌面、不讀寫真實使用者資料。
+`scripts/verify.ps1` 與 `scripts/test-core.ps1` 保留作為舊入口、核心除錯與 benchmark 對照；日常與 PR 驗收使用上列分級入口。上游核心測試原有的記憶體使用限制排程仍保留，混打測試逐項使用獨立測試程序，避免其他案例淘汰快取身分斷言正在比對的快取；`engine_lm` 與 `engine_replay` 延遲斷言仍各自序列執行。CTest 對模型使用、核心 fixture 與 UI 工作加鎖；私人桌面案例各用獨立 profile，不註冊輸入法、不切換桌面、不讀寫真實使用者資料。
 
 保留上游 #100 的核心通過結果快取與只同步變更內容。AFFECTED 與直接呼叫 `test-core.ps1` 可重用輸入與日誌完全一致的通過結果。Beta 的 `RELEASE -CiSafe` 每次執行一般核心回歸，長句、引擎共享、延遲回放五個測試執行檔可在來源、工具鏈、執行檔、參數、資料、模型及日誌完全吻合時重用通過收據。報告須列出重用項目。FULL、正式版 RELEASE、本機完整 RELEASE 和 benchmark 必須實際執行核心斷言。`test-core.ps1 -Rerun` 可強制實跑。保留 #96 的工具私人副本與 WinUI 啟動前隔離。截圖只在 `verify-ui.ps1 -Visual` 要求時產生。
 

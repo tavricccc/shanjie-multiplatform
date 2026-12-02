@@ -331,6 +331,84 @@ mod windows_pack_cache_tests {
         drop(std::fs::OpenOptions::new().write(true).truncate(true).open(&path).unwrap());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    fn sjlx_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("shanjie-sjlx-{name}-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mcbpmf-data.txt"), "ㄋㄧˇ 你 -1\nㄋㄧˇ 妳 -1\nㄏㄠˇ 好 -1\nㄋㄧˇ-ㄏㄠˇ 你好 -2\n").unwrap();
+        for name in ["overlay-add.tsv", "sandhi-add.tsv", "names-add.tsv", "demote.tsv", "variant-order.tsv", "rerank-protect.tsv", "std-exempt.tsv"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let lm = dir.join("bigram.winmap");
+        let raw = synthetic_sjlm(100, 1);
+        Lm::parse(&raw).unwrap().write_windows_map(&lm, &raw, None).unwrap();
+        let image = dir.join(LEXICON_BIN_FILE);
+        (dir, lm, image)
+    }
+
+    #[test]
+    fn sjlx_presence_invalidates_text_and_shared_caches_and_checks_personal_loads() {
+        let (dir, lm, image) = sjlx_fixture("cache");
+        let personal = dir.join("personal.tsv");
+        std::fs::write(&personal, "ㄋㄧˇ 妳 -8\n").unwrap();
+        let mut text = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        text.load_lm(&lm).unwrap();
+        let old_shared = text.share().unwrap();
+        let personal_text = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        assert_eq!(text.lexicon_source(), "text");
+
+        std::fs::write(&image, b"broken image").unwrap();
+        assert!(Engine::new_with_personal(&dir, Layout::Standard, None, 0).is_err());
+        assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).is_err());
+        assert!(Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).is_err());
+        assert!(Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, Some(&personal), 0).is_err());
+
+        std::fs::rename(&image, dir.join("invalid-image.sjlx")).unwrap();
+        let bytes = crate::lexbin::build_image(&dir).unwrap();
+        crate::lexbin::write_atomic(&image, &bytes).unwrap();
+        let current = Engine::new_with_personal_shared(&old_shared, &lm, Layout::Standard, None, PACK_ACG).unwrap();
+        assert_eq!(current.lexicon_source(), "mmap");
+        assert!(!current.lex.same_core(&text.lex));
+        let current_cached = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        assert!(current_cached.lex.same_core(&current.lex));
+        let current_personal = Engine::new_with_personal(&dir, Layout::Standard, Some(&personal), 0).unwrap();
+        assert_eq!(current_personal.lexicon_source(), "text");
+        assert!(!current_personal.lex.same_core(&personal_text.lex));
+        assert_eq!(current_personal.lex.entries(&["ㄋㄧˇ".into()]), personal_text.lex.entries(&["ㄋㄧˇ".into()]));
+        drop((current, current_cached));
+        assert!(std::fs::OpenOptions::new().write(true).open(&image).is_err(), "the personal session still owns the validated image");
+        drop(current_personal);
+        drop(std::fs::OpenOptions::new().write(true).open(&image).unwrap());
+    }
+
+    #[test]
+    fn sjlx_shared_and_prediction_owners_keep_image_and_sources_read_only() {
+        let (dir, lm, image) = sjlx_fixture("lifetime");
+        let source = dir.join("mcbpmf-data.txt");
+        let retired = dir.join("retired.sjlx");
+        crate::lexbin::write_atomic(&image, &crate::lexbin::build_image(&dir).unwrap()).unwrap();
+        let mut engine = Engine::new_with_personal(&dir, Layout::Standard, None, 0).unwrap();
+        assert_eq!(engine.lexicon_source(), "mmap");
+        engine.load_lm(&lm).unwrap();
+        let shared = engine.share().unwrap();
+        drop(engine);
+        assert!(std::fs::rename(&image, &retired).is_err(), "a shared handle survives the first engine");
+        let mut engine = Engine::new_with_personal_shared(&shared, &lm, Layout::Standard, None, 0).unwrap();
+        assert!(shared.lex_core.same_core(&engine.lex));
+        engine.set_prediction(true).unwrap();
+        engine.set_pred_async(true);
+        engine.key(Key::ch('s', 0)).unwrap();
+        let job = engine.take_pred_job().unwrap();
+        drop((engine, shared));
+        assert!(std::fs::OpenOptions::new().write(true).open(&image).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).truncate(true).open(&image).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).open(&source).is_err());
+        assert!(std::fs::rename(&image, &retired).is_err());
+        drop(job);
+        drop(std::fs::OpenOptions::new().write(true).open(&source).unwrap());
+        std::fs::rename(&image, &retired).unwrap();
+    }
 }
 
 type FileStamp = Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>;
@@ -434,10 +512,23 @@ fn core_resource_stamp(data: &Path, personal: Option<&Path>) -> Result<FileStamp
         let file = data.join(name);
         if file.is_file() { paths.push(file); }
     }
-    stamp_files(paths)
+    let mut stamp = stamp_files(paths)?;
+    let image = data.join(LEXICON_BIN_FILE);
+    match std::fs::symlink_metadata(&image) {
+        Ok(_) => {
+            // Identify real targets as well as the lookup paths. A development
+            // symlink can be retargeted while its former target is still mapped.
+            let targets = crate::lexbin::SOURCES.into_iter().chain([LEXICON_BIN_FILE])
+                .map(|name| data.join(name).canonicalize().map_err(|_| EngineError::LoadFailed))
+                .collect::<Result<Vec<_>, _>>()?;
+            stamp.extend(stamp_files(targets)?);
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(EngineError::LoadFailed),
+    }
+    Ok(stamp)
 }
-fn resource_stamp(data: &Path, personal: Option<&Path>, packs: u32) -> Result<FileStamp, EngineError> {
-    let mut stamp = core_resource_stamp(data, personal)?;
+fn resource_stamp(data: &Path, packs: u32, mut stamp: FileStamp) -> Result<FileStamp, EngineError> {
     let mut pack_paths = Vec::new();
     // A missing pack file contributes nothing, so it is absent from the stamp rather than an error.
     for (flag, name) in PACK_FILES {
@@ -474,7 +565,7 @@ impl Engine {
             return Err(EngineError::LoadFailed);
         }
         let core_stamp = core_resource_stamp(data, personal)?;
-        let full_stamp = (packs, resource_stamp(data, personal, packs)?);
+        let full_stamp = (packs, resource_stamp(data, packs, core_stamp.clone())?);
         {
             let mut cache = LEX_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
             cache.retain(|(_, lex, _)| lex.strong_count() > 0);
@@ -511,6 +602,9 @@ impl Engine {
             count_windows_load(false);
             engine
         };
+        if full_stamp.1 != resource_stamp(data, packs, core_resource_stamp(data, personal)?)? {
+            return Err(EngineError::LoadFailed);
+        }
         remember_lex_entry(core_stamp, full_stamp, &engine)?;
         Ok(engine)
     }
@@ -525,7 +619,7 @@ impl Engine {
         }
         let mut e = if personal.is_none() {
             let core_stamp = core_resource_stamp(&shared.data_dir, None)?;
-            let full_stamp = (packs, resource_stamp(&shared.data_dir, None, packs)?);
+            let full_stamp = (packs, resource_stamp(&shared.data_dir, packs, core_stamp.clone())?);
             let cached_lex = {
                 let mut cache = LEX_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
                 cache.retain(|(_, lex, _)| lex.strong_count() > 0);
@@ -547,17 +641,28 @@ impl Engine {
                 engine.auto_table = auto;
                 engine
             } else {
+                // Reuse a shared core only when it belongs to the currently stamped sources.
+                // A shared engine backed by text may predate a newly published SJLX.
                 let cached_mixed = {
                     let mut cache = CORE_CACHE.get_or_init(Default::default).lock().map_err(|_| EngineError::LoadFailed)?;
                     cache.retain(|(_, core, _)| core.is_alive());
-                    cache.iter().find(|(k, _, _)| k == &core_stamp).and_then(|(_, _, t)| t.upgrade().and_then(|u| u.1))
+                    cache.iter().find(|(k, core, _)| k == &core_stamp && core.matches(&shared.lex_core))
+                        .map(|(_, _, tables)| tables.mixed.as_ref().and_then(Weak::upgrade))
                 };
-                let tables = (shared.digit_table.clone(), cached_mixed, shared.en_table.clone(), shared.auto_table.clone());
-                let engine = Engine::new_with_personal_over(
-                    &shared.data_dir, layout, None, packs, Some(&shared.lex_core), Some(tables),
-                )?;
-                remember_lex_entry(core_stamp, full_stamp, &engine)?;
-                engine
+                if let Some(mixed) = cached_mixed {
+                    // A dead weak table is regenerated by new_with_personal_over.
+                    let tables = (shared.digit_table.clone(), mixed.map(Some), shared.en_table.clone(), shared.auto_table.clone());
+                    let engine = Engine::new_with_personal_over(
+                        &shared.data_dir, layout, None, packs, Some(&shared.lex_core), Some(tables),
+                    )?;
+                    if full_stamp.1 != resource_stamp(&shared.data_dir, packs, core_resource_stamp(&shared.data_dir, None)?)? {
+                        return Err(EngineError::LoadFailed);
+                    }
+                    remember_lex_entry(core_stamp, full_stamp, &engine)?;
+                    engine
+                } else {
+                    Engine::new_with_personal(&shared.data_dir, layout, None, packs)?
+                }
             }
         } else {
             Engine::new_with_personal(&shared.data_dir, layout, personal, packs)?
