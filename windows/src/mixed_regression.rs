@@ -1212,80 +1212,102 @@ fn tone3_sandhi_and_auto_english_coexist_with_windows_modes() {
     }
 }
 
-fn check_one_symbol_typo_with_both_candidate_anchors(layout: Layout, mixed: bool) {
+fn check_one_symbol_typo(layout: Layout, mixed: bool, right: bool) {
     let data = test_data_root();
-    for right in [false, true] {
-        for profile in [Profile::Chat, Profile::Formal] {
-            let mut engine = Engine::new_with_personal(&data, layout, None, 0).unwrap();
-            engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
-            engine.set_profile(profile).unwrap();
-            engine.set_windows_input_options(1 << 23);
-            engine.set_candidate_anchor(right);
-            engine.set_upstream_english(!mixed, true, true, true).unwrap();
-            engine.set_mixed_input(mixed);
-            engine.set_fuzzy(32).unwrap();
-            engine.set_learning(true);
-            for action in 0..3 {
-                let target = if action == 0 { "想" } else { "小" };
-                let expected = format!("我{target}去");
-                engine.set_left_context("測試");
-                for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
-                    for symbol in syllable.chars() {
-                        let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
-                        engine.key(Key::ch(key, 0)).unwrap();
-                    }
+    for profile in [Profile::Chat, Profile::Formal] {
+        let mut engine = Engine::new_with_personal(&data, layout, None, 0).unwrap();
+        engine.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
+        engine.set_profile(profile).unwrap();
+        engine.set_windows_input_options(1 << 23);
+        engine.set_candidate_anchor(right);
+        engine.set_upstream_english(!mixed, true, true, true).unwrap();
+        engine.set_mixed_input(mixed);
+        engine.set_fuzzy(32).unwrap();
+        engine.set_learning(true);
+        for action in 0..3 {
+            let target = if action == 0 { "想" } else { "小" };
+            let expected = format!("我{target}去");
+            engine.set_left_context("測試");
+            for syllable in ["ㄨㄛˇ", "ㄒㄧㄟˇ", "ㄑㄩˋ"] {
+                for symbol in syllable.chars() {
+                    let key = layout.key_of_tone(symbol).or_else(|| layout.key_of_symbol(symbol)).unwrap();
+                    engine.key(Key::ch(key, 0)).unwrap();
                 }
-                engine.key(Key::new(KeyKind::Home)).unwrap();
-                engine.key(Key::new(KeyKind::Right)).unwrap();
-                if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
-                let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
-                let selected = opened.candidates.iter().position(|word| word == target)
-                    .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
-                if action == 2 {
-                    for _ in 0..selected { engine.key(Key::new(KeyKind::Right)).unwrap(); }
-                    engine.key(Key { modifiers: shanjie_core::engine::MOD_COMMAND, ..Key::new(KeyKind::Backspace) }).unwrap();
-                    assert!(engine.learner().records().iter().all(|record| record.word != target));
-                    engine.reset(ResetMode::Discard);
-                } else {
-                    let picked = engine.pick(selected).unwrap().unwrap();
-                    assert_eq!(picked.preedit, expected, "mixed={mixed} right={right}");
-                    engine.key(Key::new(KeyKind::End)).unwrap();
-                    assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
-                    if action == 1 {
-                        let learned: Vec<_> = engine.learner().records().iter().map(|record| (&record.reading, &record.word)).collect();
-                        assert!(engine.learner().records().iter().any(|record| record.word == target),
-                            "mixed={mixed} right={right} target={target} learned={learned:?}");
-                    }
-                }
-                assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
             }
-            engine.set_fuzzy(0).unwrap();
+            engine.key(Key::new(KeyKind::Home)).unwrap();
+            engine.key(Key::new(KeyKind::Right)).unwrap();
+            if !right { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+            let opened = engine.key(Key::new(KeyKind::Down)).unwrap();
+            let selected = opened.candidates.iter().position(|word| word == target)
+                .unwrap_or_else(|| panic!("eten={} mixed={mixed} right={right}: {:?}", layout == Layout::Eten, opened.candidates));
+            if action == 2 {
+                for _ in 0..selected { engine.key(Key::new(KeyKind::Right)).unwrap(); }
+                engine.key(Key { modifiers: shanjie_core::engine::MOD_COMMAND, ..Key::new(KeyKind::Backspace) }).unwrap();
+                assert!(engine.learner().records().iter().all(|record| record.word != target));
+                engine.reset(ResetMode::Discard);
+            } else {
+                let picked = engine.pick(selected).unwrap().unwrap();
+                assert_eq!(picked.preedit, expected, "mixed={mixed} right={right}");
+                engine.key(Key::new(KeyKind::End)).unwrap();
+                assert_eq!(engine.key(Key::new(KeyKind::Enter)).unwrap().commit, expected);
+                if action == 1 {
+                    let learned: Vec<_> = engine.learner().records().iter().map(|record| (&record.reading, &record.word)).collect();
+                    assert!(engine.learner().records().iter().any(|record| record.word == target),
+                        "mixed={mixed} right={right} target={target} learned={learned:?}");
+                }
+            }
+            assert!(engine.learner().records().iter().all(|record| record.reading.iter().all(|reading| reading != "ㄒㄧㄟˇ")));
         }
+        engine.set_fuzzy(0).unwrap();
     }
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_standard_upstream_english() {
-    check_one_symbol_typo_with_both_candidate_anchors(Layout::Standard, false);
+fn one_symbol_typo_standard_upstream_english_left_anchor() {
+    check_one_symbol_typo(Layout::Standard, false, false);
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_standard_raw_mixing() {
-    check_one_symbol_typo_with_both_candidate_anchors(Layout::Standard, true);
+fn one_symbol_typo_standard_upstream_english_right_anchor() {
+    check_one_symbol_typo(Layout::Standard, false, true);
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_eten_upstream_english() {
-    check_one_symbol_typo_with_both_candidate_anchors(Layout::Eten, false);
+fn one_symbol_typo_standard_raw_mixing_left_anchor() {
+    check_one_symbol_typo(Layout::Standard, true, false);
 }
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data"]
-fn one_symbol_typo_eten_raw_mixing() {
-    check_one_symbol_typo_with_both_candidate_anchors(Layout::Eten, true);
+fn one_symbol_typo_standard_raw_mixing_right_anchor() {
+    check_one_symbol_typo(Layout::Standard, true, true);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_upstream_english_left_anchor() {
+    check_one_symbol_typo(Layout::Eten, false, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_upstream_english_right_anchor() {
+    check_one_symbol_typo(Layout::Eten, false, true);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_raw_mixing_left_anchor() {
+    check_one_symbol_typo(Layout::Eten, true, false);
+}
+
+#[test]
+#[ignore = "Reads the built data and model in dist/data"]
+fn one_symbol_typo_eten_raw_mixing_right_anchor() {
+    check_one_symbol_typo(Layout::Eten, true, true);
 }
 
 #[test]
