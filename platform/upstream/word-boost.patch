@@ -73,20 +73,19 @@ diff --git a/cli/src/common.rs b/cli/src/common.rs
 index 3bca426..3066b2d 100644
 --- a/cli/src/common.rs
 +++ b/cli/src/common.rs
-@@ -10,6 +10,12 @@ pub fn root() -> PathBuf {
+@@ -9,6 +9,12 @@ pub fn root() -> PathBuf {
+     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
  }
  
--/// S2v lenient table: SHANJIE_VARIANTS if set, else the repo's eval/variants.tsv; missing or bad is an error.
 +/// The summary-line mark of the checkout's word-boost table at the default value (`+wb:<first 8 hex of data/lexicon/word-boost.tsv>`,
 +/// docs/spec/decoder.md §4.8), "" without the file: the tests that pin a default tag build it with this, so a new row in the table moves no pin.
 +pub fn word_boost_mark() -> String {
 +    fs::read(root().join("data/lexicon/word-boost.tsv")).map_or(String::new(), |b| format!("+wb:{}", &sha256_hex(&b)[..8]))
 +}
 +
-+/// S2v lenient table: SHANJIE_VARIANTS if set, else the repo's eval/variants.tsv; missing or bad is an error.
+ /// S2v lenient table: SHANJIE_VARIANTS if set, else the repo's eval/variants.tsv; missing or bad is an error.
  pub fn load_lenient() -> Result<Lenient, String> {
      // An empty value counts as unset, same as the Python reference (`os.environ.get(...) or default`).
-     let p = std::env::var_os("SHANJIE_VARIANTS")
 diff --git a/cli/src/main.rs b/cli/src/main.rs
 index f9dd283..d2da8e0 100644
 --- a/cli/src/main.rs
@@ -222,7 +221,7 @@ index a45e5ea..9829db5 100644
      args.extend(["--rows".to_string(), rows.clone(), "--colloquial-core".to_string(), TABLE.to_string(), "--no-reading-channel".to_string()]);
      let o = run(&args);
 diff --git a/cli/tests/golden.rs b/cli/tests/golden.rs
-index 6fee971..67633e5 100644
+index 3bd7957..b8cefa2 100644
 --- a/cli/tests/golden.rs
 +++ b/cli/tests/golden.rs
 @@ -9,9 +9,9 @@ fn run(args: &[&str]) -> String {
@@ -269,10 +268,10 @@ index 6fee971..67633e5 100644
          let out = Command::new(env!("CARGO_BIN_EXE_shanjie-eval")).args(&a).output().unwrap();
          (out.status.success(), String::from_utf8(out.stdout).unwrap())
 diff --git a/cli/tests/reading_decode.rs b/cli/tests/reading_decode.rs
-index 37f5eca..f33b94a 100644
+index a822ae4..b5ae60f 100644
 --- a/cli/tests/reading_decode.rs
 +++ b/cli/tests/reading_decode.rs
-@@ -83,7 +83,7 @@ fn args<'a>(profile: &'a str, tinylm: bool, rows: &'a str) -> Vec<&'a str> {
+@@ -87,7 +87,7 @@ fn args<'a>(profile: &'a str, tinylm: bool, rows: &'a str) -> Vec<&'a str> {
  
  /// `--no-reading-decode`: the summary line (tag, n, top1, oracle@64, top1_sha256) of eight settings is that of main before the term existed, and (macOS only:
  /// the f64 dump values round differently under the Linux libm) so is the dump of four. The tag has no `+rd`, `+rx`, `+rm` or `+rn`. `--no-recur` too: main had
@@ -281,7 +280,7 @@ index 37f5eca..f33b94a 100644
  #[test]
  fn no_reading_decode_is_what_main_printed() {
      let dir = tmp("off");
-@@ -91,7 +91,7 @@ fn no_reading_decode_is_what_main_printed() {
+@@ -95,7 +95,7 @@ fn no_reading_decode_is_what_main_printed() {
          let rows = format!("eval/bench/suite-v1/{set}.txt");
          let dump = dir.0.join(format!("{profile}-{set}-{tinylm}.dump")).to_string_lossy().into_owned();
          let mut a = args(profile, tinylm, &rows);
@@ -290,7 +289,7 @@ index 37f5eca..f33b94a 100644
          let o = run(&a);
          assert!(o.status.success(), "{}", text(&o.stderr));
          let line = text(&o.stdout);
-@@ -115,7 +115,7 @@ fn exempt_sha8() -> String {
+@@ -119,7 +119,7 @@ fn exempt_sha8() -> String {
  /// typing76 with the small model aside, `FORMAL_TYPING76_DEFAULT`: the term acts on other rows, see the next test).
  #[test]
  fn every_setting_ends_its_tag_with_rd_and_rx() {
@@ -299,7 +298,7 @@ index 37f5eca..f33b94a 100644
      for (profile, tinylm, set, _n, _top1, _o64, sha) in BEFORE {
          let rows = format!("eval/bench/suite-v1/{set}.txt");
          let o = run(&args(profile, tinylm, &rows));
-@@ -222,7 +222,7 @@ fn a_reading_table_of_the_built_in_values_changes_nothing() {
+@@ -226,7 +226,7 @@ fn a_reading_table_of_the_built_in_values_changes_nothing() {
              (text(&o.stdout), std::fs::read(d).unwrap(), std::fs::read(r).unwrap())
          };
          let (off, on) = (go(false), go(true));
@@ -356,6 +355,7 @@ index 1e4a9ab..8d2dfdf 100644
      let off = with(&["--no-tone3", "--fuzzy", "0"]);
 diff --git a/cli/tests/word_boost.rs b/cli/tests/word_boost.rs
 new file mode 100644
+index 0000000..9f57d5c
 --- /dev/null
 +++ b/cli/tests/word_boost.rs
 @@ -0,0 +1,148 @@
@@ -508,10 +508,10 @@ new file mode 100644
 +    }
 +}
 diff --git a/core/include/shanjie.h b/core/include/shanjie.h
-index 5ba4476..82b672c 100644
+index 12c02bb..bd8f776 100644
 --- a/core/include/shanjie.h
 +++ b/core/include/shanjie.h
-@@ -66,6 +66,13 @@
+@@ -73,6 +73,13 @@
   *  - data_dir must hold rerank-protect.tsv (docs/spec/lexicon-and-packs.md §2.12): `word TAB reading TAB note` rows, words the semantic rerank may not take
   *    out of the n-gram's first choice. No score or entry changes. shanjie_engine_new / _new_packs read it with the lexicon: missing, unreadable,
   *    malformed, or a row whose word is not in the lexicon under that reading fails with 3. shanjie_engine_load_lm does not read it again.
@@ -526,7 +526,7 @@ index 5ba4476..82b672c 100644
   *    current display; the next change to the composition decodes with the new model.
   *  - shanjie_engine_reset (both modes) and the automatic reset after code 4 clear the composition only;
 diff --git a/core/src/engine.rs b/core/src/engine.rs
-index 78db094..fe10749 100644
+index c3e44f7..08917d1 100644
 --- a/core/src/engine.rs
 +++ b/core/src/engine.rs
 @@ -9,7 +9,7 @@ use crate::predict::{
@@ -562,7 +562,7 @@ index 78db094..fe10749 100644
      /// Whether rerank jobs are made (default off since S7c-2c, docs/spec/semantic-rerank.md §1.2; `set_rerank`).
      /// `load_tinylm` leaves it as it is.
      rerank_on: bool,
-@@ -1494,6 +1504,78 @@ pub fn load_reading_decode(lex: &Lexicon, data_dir: &Path) -> Result<crate::read
+@@ -1528,6 +1538,78 @@ pub fn load_reading_decode(lex: &Lexicon, data_dir: &Path) -> Result<crate::read
      Ok(rd.with_mass_from_reader(lex, open()?).map_err(fail)?.with_syllable_norm(lex))
  }
  
@@ -641,7 +641,7 @@ index 78db094..fe10749 100644
  /// The overlay text the lexicon is parsed with: `overlay-add.tsv` then `sandhi-add.tsv`, with a line
  /// break between them even if the first lacks a trailing one. Appends in place
  /// with an exact reserve: peak RSS of the engine_lm production replay (2026-10-04) was 373 MB before S2r,
-@@ -1535,6 +1617,7 @@ impl Engine {
+@@ -1577,6 +1659,7 @@ impl Engine {
              return Err(EngineError::LoadFailed);
          }
          e.data_dir = Some(data_dir.to_path_buf());
@@ -649,7 +649,7 @@ index 78db094..fe10749 100644
          // Optional (docs/spec/english-mixed.md §7.2, §7.8): a missing or malformed table leaves the digit feature off and says nothing.
          e.digit_table = match shared {
              Some(s) => s.digit_table.clone(),
-@@ -1579,6 +1662,7 @@ impl Engine {
+@@ -1627,6 +1710,7 @@ impl Engine {
              digit_table: self.digit_table.clone(),
              en_table: self.en_table.clone(),
              auto_table: self.auto_table.clone(),
@@ -657,7 +657,7 @@ index 78db094..fe10749 100644
          })
      }
  
-@@ -1671,6 +1755,9 @@ impl Engine {
+@@ -1720,6 +1804,9 @@ impl Engine {
              rerank_on: false,
              colloquial: None,
              reading_decode: true,
@@ -667,7 +667,7 @@ index 78db094..fe10749 100644
              rerank_level: RerankLevel::Standard,
              learn_guard: true,
              guard_skips: 0,
-@@ -1845,6 +1932,30 @@ impl Engine {
+@@ -1894,6 +1981,30 @@ impl Engine {
          }
      }
  
@@ -698,7 +698,7 @@ index 78db094..fe10749 100644
      /// Evaluation only (`shanjie-replay --no-recur`): with `false` the decoder does not get the context recurrence set (docs/spec/decoder.md §4.6), the arithmetic without the term; the set itself is kept and cleared as before. The pending job is dropped like any decoding change.
      pub fn set_recur(&mut self, on: bool) {
          self.setting_changed();
-@@ -2456,6 +2567,11 @@ impl Engine {
+@@ -2505,6 +2616,11 @@ impl Engine {
              None => capped.with_reading(load_reading_decode(&self.lex, dir).map_err(|_| EngineError::LoadFailed)?),
          };
          capped.set_reading_active(self.reading_decode);
@@ -710,7 +710,7 @@ index 78db094..fe10749 100644
          // Built now, not at the first key: the index takes hundreds of ms (docs/spec/prediction.md §3.1).
          capped.predict_index(&lm);
          self.lm = Some(LmState { lm, capped: Arc::new(capped) });
-@@ -6425,8 +6541,10 @@ mod shared_fields {
+@@ -6474,8 +6590,10 @@ mod shared_fields {
      #[test]
      fn shared_holds_only_models_tables_and_the_data_folder() {
          fn fields(s: Shared) {
@@ -764,7 +764,7 @@ index 77da262..7a86b94 100644
  
          // engine_set_demote (docs/spec/decoder.md §2.4): codes like set_profile.
 diff --git a/core/src/lm.rs b/core/src/lm.rs
-index 6cc70ca..6d3a1d2 100644
+index 8335ec5..800478c 100644
 --- a/core/src/lm.rs
 +++ b/core/src/lm.rs
 @@ -908,6 +908,95 @@ pub struct CappedLexicon {
@@ -929,7 +929,7 @@ index 6cc70ca..6d3a1d2 100644
      }
  
      /// The layer's readings capped (`class` as `cap_part` takes it; `has_pack`: whether any word can be exempt or forced), its demotions
-@@ -1786,6 +1916,7 @@ pub fn decode_segment_fuzzy<'a>(
+@@ -1789,6 +1919,7 @@ pub fn decode_segment_fuzzy<'a>(
      mixed: Option<MixedEdges<'_, 'a>>,
  ) -> Result<Vec<Scored<'a>>, Error> {
      let recur = recur.filter(|r| !r.is_empty());
@@ -937,7 +937,7 @@ index 6cc70ca..6d3a1d2 100644
      let base = &*lex.base;
      // New words are 2..=NEWWORD_MAX syllables and their reading may be no lexicon reading at all.
      let fresh_on = learn.filter(|ln| ln.learner.has_new_words());
-@@ -1910,6 +2041,13 @@ pub fn decode_segment_fuzzy<'a>(
+@@ -1913,6 +2044,13 @@ pub fn decode_segment_fuzzy<'a>(
                      // The tolerance penalty rides in the delta (subtracted from the word's term, kept in the path), so that
                      // `Engine::total_score` and the rerank job see the score the decoder used.
                      let delta = p.and_then(|p| dl.iter().find(|&&(q, _)| q == p)).map_or(0.0, |x| x.1) + src.pen;
@@ -951,7 +951,7 @@ index 6cc70ca..6d3a1d2 100644
                      // A single-character word of a lexicon entry adds its reading term to the path score, so the beam prunes on it (docs/spec/decoder.md §5).
                      // The reading is the one the entry is under (`span`: the typed syllable, or a tolerant source's lexicon reading). A word learning
                      // lifted (`was_boosted`) does not take it: the term costs up to LAMBDA * CAP = 8, the lift gives at most 6, and a reading the user taught must stand.
-@@ -2388,6 +2526,152 @@ mod tests {
+@@ -2391,6 +2529,152 @@ mod tests {
          assert_eq!(old, bits(&wrapped));
      }
  
@@ -1106,6 +1106,7 @@ index 6cc70ca..6d3a1d2 100644
      fn class_file_must_match_the_model() {
 diff --git a/core/tests/word_boost.rs b/core/tests/word_boost.rs
 new file mode 100644
+index 0000000..aa9b533
 --- /dev/null
 +++ b/core/tests/word_boost.rs
 @@ -0,0 +1,398 @@
@@ -1508,10 +1509,10 @@ new file mode 100644
 +    assert!((total - (score1 + MIXED_BONUS)).abs() < 1e-9, "the boosted path plus the bonus, no second boost: {total} vs {score1} + {MIXED_BONUS}");
 +}
 diff --git a/docs/spec/c-abi.md b/docs/spec/c-abi.md
-index c7a54b1..afb3736 100644
+index fc27cda..75cf332 100644
 --- a/docs/spec/c-abi.md
 +++ b/docs/spec/c-abi.md
-@@ -123,7 +123,7 @@
+@@ -125,7 +125,7 @@
  - 用途：切換詞包時建新引擎不再重讀模型檔。`shanjie_engine_share` 在引擎自己的執行緒取出可共用的部分（只複製參照，不讀檔，微秒級）；`shanjie_engine_new_shared` 在任何執行緒用它建新引擎；`shanjie_shared_free` 釋放。做法和重排工作相同：取出在引擎的執行緒、使用在任何執行緒、handle 不借用引擎。
  - 內容（`engine::Shared`）：n-gram 模型（通語、辨類、承接，以及 mmap 的兩張連文表）、會意的小模型、常談的表、數字表、英文後接詞表（後四樣來源引擎有載入才有），讀音表，以及資料目錄的路徑。全部是建好後不變的資料，所以來源引擎釋放之後仍可使用；`Send + Sync` 來自欄位的型別，沒有新增 `unsafe impl`（連文表經既有的 `trigram::Mapped` 進到模型裡）。
  - 讀音表只在來源引擎與新引擎的詞包列都沒有單音節讀音的列時沿用（讀音表只讀單音節讀音下的單字詞，鍵是音節編號，詞包的音節編號接在基底之後）；否則照 `load_lm` 從詞庫與檔案重建。出貨的五個詞包都沒有單音節的列（`core/tests/engine_share.rs` 斷言）。
@@ -1624,7 +1625,7 @@ index e211850..7b43d7b 100644
  - **模型檔**：工具讀匯出版本的 `data/*.sha256`（`bigram.sjlm`、`classes.sjc`，以及該列要求的 `kn.sjkn`、`trigram.sjt3`、`trigram-chat.sjt3`、`tinylm.sjtl`、`colloquial.sjlm`），到快取資料夾的 `bench/models/<sha256>/<檔名>` 找；沒有時，若 checkout 自己的 `data/lm/<檔名>` 雜湊相符就複製過去（經暫存名，中斷不留下半個檔），否則失敗退出並指向 `docs/spec/models.md` §11（下載）。雜湊不符也失敗。工具從不下載。
  - **模型資料夾**：為每一版組一個暫時的資料夾，只放 `bigram.sjlm`、`classes.sjc` 與該版出貨的側檔／表（符號連結），`--lm` 指向它。因為 CLI 會自動載入同資料夾的 `kn.sjkn`、`trigram*.sjt3`，沒出貨的版本不放，多出來會讓設定標記不符。
 diff --git a/docs/spec/lexicon-and-packs.md b/docs/spec/lexicon-and-packs.md
-index 3abf073..a5f2fe7 100644
+index 427e036..e685298 100644
 --- a/docs/spec/lexicon-and-packs.md
 +++ b/docs/spec/lexicon-and-packs.md
 @@ -13,7 +13,7 @@
@@ -1636,15 +1637,15 @@ index 3abf073..a5f2fe7 100644
  | 動漫與遊戲詞包 | `acg-add.tsv` | `acg`、`acg-oov` | `tools/build_acg_pack.py` | 當作沒有這個詞包 |
  | 經典台詞詞包 | `quotes-add.tsv` | `quotes` | `tools/build_quote_pack.py` | 當作沒有這個詞包 |
  | 資訊與 AI 詞包 | `it-add.tsv` | `it` | `tools/build_it_pack.py` | 當作沒有這個詞包 |
-@@ -22,6 +22,7 @@
- 
+@@ -23,6 +23,7 @@
+ - `lexicon-core.sjlx`（預編譯主詞庫）存在時先驗證再唯讀映射，詞包仍照既有順序疊加。映像不存在時用原本的文字流程。五份出貨來源、格式與持有者見 [主詞庫預編譯檔](lexicon-binary.md)。
  - `variant-order.tsv`（異體排序表）也在載入時讀，缺檔或有一行不成立都是載入失敗；它的格式與規則在 `docs/spec/decoder.md`，這份不重複。
  - `rerank-protect.tsv`（重排保護詞，§2.12）不是詞庫的一層，不加詞、不改分數：上表各層合併之後才讀，缺檔或有一列不成立都是載入失敗。
 +- `word-boost.tsv`（指定詞加分表，§2.13）不是詞庫層，不加詞、不改詞庫分數；缺檔時關閉，檔案存在但列不合法時載入失敗。
  - `names-english.txt`（名單層的英文寫法，§3.1）屬於名單層，但不是解碼的一層：一行一個英文寫法、沒有讀音與標籤欄，編進核心而不是載入的檔，所以沒有缺檔的情況，評測 CLI 的 `--no-names` 也不影響它；只在英文段結束時換大小寫（`docs/spec/english-mixed.md` §4.4）。
  - `mixed-words.tsv`（中英混合詞，`docs/spec/english-mixed.md` §5.7）也不是詞庫的一層：候選清單多一項，解碼器在英文 token 後面把它的列當成一個可以選的詞（`docs/spec/decoder.md` §4.7），Shift＋字母的英文段照它切分、列預測；選用，缺檔或有一列不合規就整張不載入、不回錯誤。
  - 載入順序（`engine::load_lexicon_split`）：基底（`mcbpmf-data.txt`）；接著依序 `overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`（評測 CLI 的 `--no-names` 略過名單層）、詞包列（動漫詞包先讀，其餘詞包依 `PACK_FILES` 的順序：動漫、經典台詞、資訊、迷因、美妝）、評測專用的 `--extra-overlay` 檔。每一層依序串流餵給 `Builder`（`feed_base_line`／`feed_overlay_line`，層別 `OverlayLayer`），不再把各層接成一個 21 MB 的大字串；效果等同依這個順序把各層文字串接成一份，每一段之間補一個換行。基底與前三層（`mcbpmf-data.txt`、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`）單趟用 64 KiB 的 `BufReader`（`engine::stream_lines`）逐行讀進 `Builder`，沒有任何一個檔案的整份文字留在記憶體裡；詞包列與 `--extra-overlay` 檔在它們之後讀（`feed_overlay`）。讀檔失敗回報的是依這個順序最先壞的檔；壞列與壞基底分數的停止規則照舊：壞基底分數最先回報，壞疊加層列使後面所有層的列都不再餵入（檔案照樣讀完），`OverlayDuplicate` 先於 `BadOverlayRow`。同一個讀音下的所有列最後一起穩定排序（見 §1.3）。
-@@ -181,6 +182,16 @@
+@@ -186,6 +187,16 @@
  - 效果：只在重排遮罩上。重排的某一段，n-gram 第一名若在對應位置以這個讀音含有這個詞，沒有同位置保有它的候選就不能被選；第一名沒用這個詞時什麼都不保護。解碼器、候選窗與所有分數，和這份檔只有註解時逐位元組相同。
  - 驗證：`core/tests/rerank_protect.rs`（基底詞被遮罩、加入保護不改分數與詞條、只有註解的檔不保護任何東西、壞列各自報錯並指出列號、出貨檔載得進來、缺檔是載入失敗、出貨設定下的真引擎逐鍵重現）。
  
@@ -1688,7 +1689,7 @@ index f209323..406dd6f 100644
  ### 1.2 預設值與開關
  
 diff --git a/eval/golden/reading-decode-shipping.txt b/eval/golden/reading-decode-shipping.txt
-index a2150eb..9dac258 100644
+index 5a6a7dc..b59af8e 100644
 --- a/eval/golden/reading-decode-shipping.txt
 +++ b/eval/golden/reading-decode-shipping.txt
 @@ -1,12 +1,12 @@
@@ -1696,25 +1697,25 @@ index a2150eb..9dac258 100644
 -## dev302-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 287, 'oracle@64': 300, 'top1_sha256': '92bfd0b29fb64f00b056011e9886efd92f2a968a0b84ec5594ceea1a2cc1cd6f'}
 -## typing76  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 70, 'oracle@64': 76, 'top1_sha256': '0b9e970b7ed1c0897711257c45ceb0e6dc7c9d8458fc3747a46d96ee752deed9'}
 -## typing76-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': '18cc1a1c71f6096a1383168226abdd8539043a3b30739adb679e749c455defd2'}
--## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'abb87f1e05e0999a6fdf9e79105aa77f2a4dd9359c05cd24654dc8f35f5d7106'}
+-## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'e411d5ec572b3865a3192bfe1992b1bfffe6e5bb0454a5687810e90208ce27e2'}
 -## user-reported-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 162, 'oracle@64': 196, 'top1_sha256': '611f729cbbf4b19d13a4a57f7a68bf81b4f89a2b2cda3100d4ffd8f56d89a383'}
 -## dev302  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 260, 'oracle@64': 300, 'top1_sha256': '3c6f177cdd786ae2b28c852a065e99318bc22693c1a87bbc8b7f6f1386dee66c'}
 -## dev302-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 289, 'oracle@64': 300, 'top1_sha256': 'f509beecb4fde32865ecdd65e18e24f9c5dc8a0e9b010d56c1a55caa0c1497a4'}
 -## typing76  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 69, 'oracle@64': 76, 'top1_sha256': '0d5dbcbb7f2913a8f8a98c6cb30a7ad0d75791f9ac6966fa63c58d7828c306a9'}
 -## typing76-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': 'c6f729c37ffc6096151ab4acdbfd8f55457b6045cb5ea9e8186da7ba57dc8e9d'}
--## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '467d825791d54f4dda5844d9c5827a496819edfa6921ded8a6603a60b921ea51'}
+-## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '81c4aa0f2e6cdd75cdcda89437818313b688bac9a34735f19b4f755a8a8b13f1'}
 -## user-reported-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 164, 'oracle@64': 196, 'top1_sha256': '88c31449c29a1e559214dd33019d9b3f81d3188df1982d76314bbe0252105cbe'}
 +## dev302  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 249, 'oracle@64': 300, 'top1_sha256': '3f8a405ff0de1a327f6bfa1935b10bf24cd54b15305c1cf79b09d406da9de17c'}
 +## dev302-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 287, 'oracle@64': 300, 'top1_sha256': '92bfd0b29fb64f00b056011e9886efd92f2a968a0b84ec5594ceea1a2cc1cd6f'}
 +## typing76  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 70, 'oracle@64': 76, 'top1_sha256': '0b9e970b7ed1c0897711257c45ceb0e6dc7c9d8458fc3747a46d96ee752deed9'}
 +## typing76-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': '18cc1a1c71f6096a1383168226abdd8539043a3b30739adb679e749c455defd2'}
-+## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'abb87f1e05e0999a6fdf9e79105aa77f2a4dd9359c05cd24654dc8f35f5d7106'}
++## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'e411d5ec572b3865a3192bfe1992b1bfffe6e5bb0454a5687810e90208ce27e2'}
 +## user-reported-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 162, 'oracle@64': 196, 'top1_sha256': '611f729cbbf4b19d13a4a57f7a68bf81b4f89a2b2cda3100d4ffd8f56d89a383'}
 +## dev302  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 260, 'oracle@64': 300, 'top1_sha256': '3c6f177cdd786ae2b28c852a065e99318bc22693c1a87bbc8b7f6f1386dee66c'}
 +## dev302-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 289, 'oracle@64': 300, 'top1_sha256': 'f509beecb4fde32865ecdd65e18e24f9c5dc8a0e9b010d56c1a55caa0c1497a4'}
 +## typing76  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 69, 'oracle@64': 76, 'top1_sha256': '0d5dbcbb7f2913a8f8a98c6cb30a7ad0d75791f9ac6966fa63c58d7828c306a9'}
 +## typing76-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': 'c6f729c37ffc6096151ab4acdbfd8f55457b6045cb5ea9e8186da7ba57dc8e9d'}
-+## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '467d825791d54f4dda5844d9c5827a496819edfa6921ded8a6603a60b921ea51'}
++## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '81c4aa0f2e6cdd75cdcda89437818313b688bac9a34735f19b4f755a8a8b13f1'}
 +## user-reported-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 164, 'oracle@64': 196, 'top1_sha256': '88c31449c29a1e559214dd33019d9b3f81d3188df1982d76314bbe0252105cbe'}
 diff --git a/tools/bench.py b/tools/bench.py
 index 9e050fd..a826688 100644
