@@ -207,7 +207,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $expectedMixedRows=@('full.mixed-regression.compile.x64') + @($mixedCases | ForEach-Object {"full.mixed-regression.$_.x64"})
     # The previous single aggregate row becomes the compile setup plus each test.
     $extraMixedRows=$expectedMixedRows.Count-1
-    $candidateOptionRows=@('full.submission.candidate-options-local.x64','full.submission.candidate-options-pipe.x64')
+    $candidateOptionRows=@('full.submission.candidate-options-local.x64','full.submission.candidate-options-pipe.x64','full.submission.candidate-mouse.x64')
     $extraSubmissionRows=$candidateOptionRows.Count
     $scenarios=@(
         @('ui','ui/View.xaml.cs',16),@('add-word','windows/src/word_helper.rs',22),

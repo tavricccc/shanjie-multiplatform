@@ -256,6 +256,7 @@ function Get-SubmissionCases([int]$Keyboard) {
             }
         }
     }
+    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','10',0,'windows') }
     return ,$cases
 }
 

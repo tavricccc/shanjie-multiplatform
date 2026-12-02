@@ -431,18 +431,7 @@ impl Data {
             self.apply(context, cookie, out, false)?;
         }
         if let Some(forward) = page_key(vk) {
-            let wrap = p.flag("candidates", "wrap_pages", true);
-            let out = {
-                let mut s = self.state.borrow_mut();
-                if s.special.mode != 0 {
-                    s.special.page(forward, wrap)
-                } else if s.associated.active() {
-                    s.associated.page(forward, wrap)
-                } else {
-                    output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
-                }
-            };
-            self.apply(context, cookie, out, false)?;
+            self.page_at(context, cookie, forward)?;
             return Ok(true);
         }
         let mut key = translate(vk, flags).ok_or(E_FAIL)?;

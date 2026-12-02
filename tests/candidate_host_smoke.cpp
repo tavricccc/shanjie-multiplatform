@@ -10,8 +10,12 @@ long objects = 0;
 unsigned picks = 0;
 LONG pickedSequence = 0;
 WPARAM pickedIndex = 0;
+unsigned pages = 0;
+bool pageForward = false;
+LONG pageSequence = 0;
 LRESULT CALLBACK receive(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     if (message == WM_APP+42) { ++picks; pickedSequence = (LONG)lp; pickedIndex = wp; return 0; }
+    if (message == WM_APP+43) { ++pages; pageForward = wp != 0; pageSequence = (LONG)lp; return 0; }
     return DefWindowProcW(window,message,wp,lp);
 }
 double clockMs() { LARGE_INTEGER value{},frequency{}; QueryPerformanceCounter(&value); QueryPerformanceFrequency(&frequency); return value.QuadPart*1000.0/frequency.QuadPart; }
@@ -37,9 +41,30 @@ int wmain(int argc,wchar_t** argv) {
         // The window carries a shadow margin around the panel (candidate.rs TOP and BOTTOM: 34 DIPs).
         LONG margin = MulDiv(34,GetDpiForWindow(presenter.window()),96);
         assert(client.bottom-margin > MulDiv(9*24,GetDpiForWindow(presenter.window()),96));
-        SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(client.right/2,(LONG)(client.bottom*(2.5/9.0)))); MSG message;
-        while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
+        auto pump = [] {
+            MSG message{};
+            while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
+        };
+        const auto third = MAKELPARAM(client.right/2,(LONG)(client.bottom*(2.5/9.0)));
+        const auto fourth = MAKELPARAM(client.right/2,(LONG)(client.bottom*(3.5/9.0)));
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,third);
+        pump();
+        assert(picks == 0 && "Releasing the mouse alone must not pick a candidate");
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,third);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,fourth);
+        pump();
+        assert(picks == 0 && "Dragging to another candidate must not pick it");
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,third);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,third);
+        MSG message;
+        pump();
         assert(picks == 1 && pickedIndex == 2 && pickedSequence == presenter.sequence());
+        auto wheel = [&](short delta) {
+            SendMessageW(presenter.window(),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),0);
+            pump();
+        };
+        wheel(-WHEEL_DELTA);
+        assert(pages == 0 && "A single page cannot scroll");
         // Five horizontal columns retain the core indices, including clicks in later rows.
         preferences.verticalCandidates = false;
         frame.columns = 5; frame.total = 27;
@@ -47,9 +72,25 @@ int wmain(int argc,wchar_t** argv) {
         frame.selected = 10; presenter.publish(frame,preferences,caret,96,true);
         RECT grid{}; GetClientRect(presenter.window(),&grid);
         assert(grid.right > client.right);
-        SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(MulDiv(35,GetDpiForWindow(presenter.window()),96),grid.bottom/2));
-        while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
+        const auto cell = MAKELPARAM(MulDiv(35,GetDpiForWindow(presenter.window()),96),grid.bottom/2);
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
+        pump();
         assert(picks == 2 && pickedIndex == 15);
+        wheel(-WHEEL_DELTA/2);
+        assert(pages == 0);
+        wheel(-WHEEL_DELTA/2);
+        assert(pages == 1 && pageForward && pageSequence == presenter.sequence());
+        wheel(2*WHEEL_DELTA);
+        assert(pages == 2 && !pageForward && pageSequence == presenter.sequence());
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
+        presenter.publish(frame,preferences,caret,96,true);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
+        pump();
+        assert(picks == 2 && "A replaced frame ends the previous click");
+        presenter.hide();
+        wheel(-WHEEL_DELTA);
+        assert(pages == 2);
         preferences.verticalCandidates = true;
         shanjie::Snapshot englishHint;
         englishHint.englishRunLen = 5;

@@ -8,10 +8,19 @@ use windows::{
             Direct2D::Common::*, Direct2D::*, DirectWrite::*, Dwm::*, Dxgi::Common::*, Gdi::*,
         },
         System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
-        UI::{Accessibility::*, HiDpi::*, WindowsAndMessaging::*},
+        UI::{
+            Accessibility::*,
+            Controls::WM_MOUSELEAVE,
+            HiDpi::*,
+            Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
+            WindowsAndMessaging::*,
+        },
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+
+pub(crate) const PICK_MESSAGE: u32 = WM_APP + 42;
+pub(crate) const PAGE_MESSAGE: u32 = WM_APP + 43;
 
 fn rgb(value: u32) -> D2D1_COLOR_F {
     rgba(value, 1.0)
@@ -222,6 +231,8 @@ pub struct Host {
     pub window: HWND,
     callback: HWND,
     pub sequence: i32,
+    pressed: Option<usize>,
+    wheel_delta: i32,
     state: Snapshot,
     vertical: bool,
     visible_rows: usize,
@@ -310,6 +321,8 @@ impl Host {
                 window: HWND::default(),
                 callback,
                 sequence: 0,
+                pressed: None,
+                wheel_delta: 0,
                 state: Snapshot::default(),
                 vertical: true,
                 visible_rows: 0,
@@ -382,6 +395,8 @@ impl Host {
     }
     pub fn hide(&mut self) {
         self.sequence = self.sequence.wrapping_add(1);
+        self.pressed = None;
+        self.wheel_delta = 0;
         self.opened = None;
         self.glide = None;
         self.morph = None;
@@ -392,6 +407,11 @@ impl Host {
     }
     pub fn shown(&self) -> bool {
         unsafe { IsWindowVisible(self.window).as_bool() }
+    }
+    pub(crate) fn can_page(&self) -> bool {
+        !self.state.reading_hint && !self.state.prediction_pending
+            && self.state.total as usize > crate::input::CANDIDATE_PAGE_SIZE
+            && crate::input::pages_candidates(&self.state, 0)
     }
     fn measure(&mut self, work_width: f32) -> Result<f32> {
         unsafe {
@@ -733,6 +753,7 @@ impl Host {
         unsafe {
             let state = crate::input::prediction_wait_view(state, &self.state);
             self.sequence = self.sequence.wrapping_add(1);
+            self.pressed = None;
             if !visible || (state.candidates.is_empty() && state.preedit.is_empty() && state.english_run_utf16_len == 0) {
                 self.hide();
                 return Ok(());
@@ -746,6 +767,7 @@ impl Host {
             let page = self.start;
             if self.state.candidates != state.candidates || self.state.first != state.first || self.state.columns != state.columns || self.vertical != vertical {
                 self.start = 0;
+                self.wheel_delta = 0;
             }
             self.state = state;
             self.vertical = vertical;
@@ -1075,26 +1097,52 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
             let _ = host.paint(HDC(wp.0 as _), rect.right, rect.bottom, host.view().0);
             return LRESULT(0);
         }
-        if message == WM_LBUTTONUP {
+        if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP) {
             let host = &mut *ptr;
-            if host.state.reading_hint || host.state.prediction_pending { return LRESULT(0); }
+            if !host.shown() || host.state.reading_hint || host.state.prediction_pending {
+                host.pressed = None;
+                return LRESULT(0);
+            }
             let x = (lp.0 as u16 as i16) as f32 / host.scale - SIDE;
             let y = ((lp.0 >> 16) as u16 as i16) as f32 / host.scale - TOP;
-            for i in host.start..host.end {
-                if !host.visible_index(i) { continue; }
+            let hit = (host.start..host.end).find(|&i| {
+                if !host.visible_index(i) { return false; }
                 let (left, top, width) = host.slot(i);
-                if x >= left
-                    && x < left + width
-                    && y >= top
-                    && y < top + host.row
-                {
+                x >= left && x < left + width && y >= top && y < top + host.row
+            });
+            if message == WM_LBUTTONDOWN {
+                host.pressed = hit;
+                if hit.is_some() {
+                    let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: window,
+                        dwHoverTime: 0,
+                    });
+                }
+            } else if let Some(index) = host.pressed.take().filter(|&i| hit == Some(i)) {
+                let _ = PostMessageW(
+                    Some(host.callback), PICK_MESSAGE, WPARAM(index), LPARAM(host.sequence as isize),
+                );
+            }
+            return LRESULT(0);
+        }
+        if matches!(message, WM_MOUSELEAVE | WM_CANCELMODE | WM_CAPTURECHANGED) {
+            let host = &mut *ptr;
+            host.pressed = None;
+            host.wheel_delta = 0;
+        }
+        if message == WM_MOUSEWHEEL {
+            let host = &mut *ptr;
+            if host.shown() && host.can_page() {
+                // A wheel notch may arrive in small increments. Match #192's one page per message.
+                host.wheel_delta += i32::from((wp.0 >> 16) as u16 as i16);
+                if host.wheel_delta.unsigned_abs() >= WHEEL_DELTA {
+                    let forward = host.wheel_delta < 0;
+                    host.wheel_delta = 0;
                     let _ = PostMessageW(
-                        Some(host.callback),
-                        WM_APP + 42,
-                        WPARAM(i),
-                        LPARAM(host.sequence as isize),
+                        Some(host.callback), PAGE_MESSAGE, WPARAM(usize::from(forward)), LPARAM(host.sequence as isize),
                     );
-                    break;
                 }
             }
             return LRESULT(0);
@@ -1302,9 +1350,11 @@ mod grid_tests {
                 let (x, y, width) = host.slot(index);
                 let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
                 let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
-                SendMessageW(host.window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM((px as u32 | ((py as u32) << 16)) as isize)));
+                let click = LPARAM((px as u32 | ((py as u32) << 16)) as isize);
+                SendMessageW(host.window, WM_LBUTTONDOWN, None, Some(click));
+                SendMessageW(host.window, WM_LBUTTONUP, None, Some(click));
                 let mut message = MSG::default();
-                assert!(PeekMessageW(&mut message, None, WM_APP + 42, WM_APP + 42, PM_REMOVE).as_bool());
+                assert!(PeekMessageW(&mut message, None, PICK_MESSAGE, PICK_MESSAGE, PM_REMOVE).as_bool());
                 assert_eq!(message.wParam.0, index, "mouse target {requested}/{index}");
             }
             let mut later = host.state.clone();
@@ -1319,9 +1369,11 @@ mod grid_tests {
             let (x, y, width) = host.slot(0);
             let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
             let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
-            SendMessageW(host.window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM((px as u32 | ((py as u32) << 16)) as isize)));
+            let click = LPARAM((px as u32 | ((py as u32) << 16)) as isize);
+            SendMessageW(host.window, WM_LBUTTONDOWN, None, Some(click));
+            SendMessageW(host.window, WM_LBUTTONUP, None, Some(click));
             let mut message = MSG::default();
-            assert!(PeekMessageW(&mut message, None, WM_APP + 42, WM_APP + 42, PM_REMOVE).as_bool());
+            assert!(PeekMessageW(&mut message, None, PICK_MESSAGE, PICK_MESSAGE, PM_REMOVE).as_bool());
             assert_eq!(message.wParam.0, 0, "a later page click stays relative; the core adds the page offset exactly once");
             let mut next_page = host.state.clone();
             next_page.columns = 0;

@@ -1,5 +1,6 @@
 //! Keep failed keys in memory, tied to the original field and input generation.
 use super::{
+    candidates::CandidateAction,
     keys::shift,
     service::{range, selection, Data, ModeSwitch, State},
 };
@@ -27,7 +28,7 @@ struct Key {
     vk: WPARAM,
     flags: LPARAM,
     keyboard: [u8; 256],
-    pick: Option<(u32, Snapshot)>,
+    candidate: Option<(CandidateAction, Snapshot)>,
     toggle: Option<ModeSwitch>,
 }
 impl Key {
@@ -107,14 +108,17 @@ impl Data {
         // Outside the attempt log: a retry skips a transition already made, so recording it
         // there would make the retried key look like a different operation.
         self.update_privacy(&key.context, cookie)?;
-        if let Some((_, old)) = &key.pick {
+        if let Some((action, old)) = &key.candidate {
             let current = &self.state.borrow().snapshot;
+            let page_changed = matches!(action, CandidateAction::Page { .. })
+                && (current.columns != old.columns || current.selected != old.selected);
             if current.preedit != old.preedit
                 || current.cursor != old.cursor
                 || current.candidates != old.candidates
                 || current.first != old.first
                 || current.total != old.total
                 || current.prediction != old.prediction
+                || page_changed
             {
                 return Ok(true);
             }
@@ -130,8 +134,12 @@ impl Data {
         let _keyboard = Keyboard(previous);
         let result = if let Some(source) = key.toggle {
             self.toggle_in_session(&key.context, cookie, !self.chinese(), source).map(|_| true)
-        } else if let Some((index, _)) = key.pick.as_ref() {
-            self.pick_at(&key.context, cookie, *index).map(|_| true)
+        } else if let Some((action, _)) = key.candidate.as_ref() {
+            match *action {
+                CandidateAction::Pick(index) => self.pick_at(&key.context, cookie, index),
+                CandidateAction::Page { forward } => self.page_at(&key.context, cookie, forward),
+            }
+            .map(|_| true)
         } else {
             self.key_down(&key.context, cookie, key.vk, key.flags)
         };
@@ -337,7 +345,7 @@ impl Data {
             vk,
             flags,
             keyboard,
-            pick: None,
+            candidate: None,
             toggle: None,
         };
         let allow_async = if vk.0 == VK_TAB.0 as usize {
@@ -354,7 +362,7 @@ impl Data {
             vk: WPARAM(0),
             flags: LPARAM(0),
             keyboard: [0; 256],
-            pick: None,
+            candidate: None,
             toggle: Some(source),
         }, true).map(|_| ())
     }
@@ -387,11 +395,11 @@ impl Data {
         if !waiting { self.schedule_retry(); }
         Ok(true)
     }
-    pub(super) fn dispatch_pick(
+    pub(super) fn dispatch_candidate(
         self: &Rc<Self>,
         context: &ITfContext,
         cookie: u32,
-        index: u32,
+        action: CandidateAction,
     ) -> Result<()> {
         let key = Key {
             context: context.clone(),
@@ -399,7 +407,7 @@ impl Data {
             vk: WPARAM(0),
             flags: LPARAM(0),
             keyboard: [0; 256],
-            pick: Some((index, self.state.borrow().snapshot.clone())),
+            candidate: Some((action, self.state.borrow().snapshot.clone())),
             toggle: None,
         };
         self.wake_profile_update();

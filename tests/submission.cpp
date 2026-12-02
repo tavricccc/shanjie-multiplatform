@@ -168,9 +168,11 @@ int wmain(int argc,wchar_t** argv) {
  const auto harnessStart=std::chrono::steady_clock::now();
  require(argc==5||(argc>5&&argc%2==1&&std::wstring_view(argv[2])==L"input-digits"),1);
  std::wstring mode=argv[2],sequence=argv[3],expected=argv[4];
+ const bool candidateMouse=mode==L"candidate-mouse";
  const bool candidateOptions=mode.starts_with(L"candidate-options-");
  const bool captureCandidates=candidateOptions&&GetEnvironmentVariableW(L"SHANJIE_CANDIDATE_CAPTURE_DIR",nullptr,0)>0;
- if(captureCandidates){SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);SetEnvironmentVariableW(L"SHANJIE_HEADLESS",nullptr);SetEnvironmentVariableW(L"SHANJIE_VERIFY_UI",L"1");}
+ const bool nativeCandidates=captureCandidates||candidateMouse;
+ if(nativeCandidates){SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);SetEnvironmentVariableW(L"SHANJIE_HEADLESS",nullptr);SetEnvironmentVariableW(L"SHANJIE_VERIFY_UI",L"1");}
  const bool digitBatch=mode==L"input-digits";
  auto desktopName=L"Shanjie.Submission."+std::to_wstring(GetCurrentProcessId());
  auto desktop=CreateDesktopW(desktopName.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
@@ -204,7 +206,7 @@ int wmain(int argc,wchar_t** argv) {
    require(SUCCEEDED(document->Push(firstContext.Get()))&&SUCCEEDED(thread->SetFocus(document.Get())),12);
  };
  createDocument();
- if(captureCandidates){first->screenBounds={100,120,800,600};first->layoutReady=true;first->window=CreateWindowW(L"STATIC",L"Candidate test caret",WS_POPUP,100,120,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);require(first->window!=nullptr,1300);}
+ if(nativeCandidates){first->screenBounds={100,120,800,600};first->layoutReady=true;first->window=CreateWindowW(L"STATIC",L"Candidate test caret",WS_POPUP,100,120,1,1,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);require(first->window!=nullptr,1300);}
  ComPtr<ITfClientId> identifiers;TfClientId serviceClient=TF_CLIENTID_NULL;
  require(SUCCEEDED(thread.As(&identifiers))&&SUCCEEDED(identifiers->GetClientId(ServiceId,&serviceClient)),13);
  ComPtr<ThreadProxy> proxy;proxy.Attach(new ThreadProxy(thread.Get(),true));
@@ -257,8 +259,8 @@ int wmain(int argc,wchar_t** argv) {
    return eaten!=FALSE;
  };
  bool deactivated=false;
- if(mode!=L"async-keys" && mode!=L"segment" && !mode.starts_with(L"rebuild-") && !mode.starts_with(L"input-") && !candidateOptions) for(wchar_t vk:sequence)press(vk);
- if(candidateOptions) {
+ if(mode!=L"async-keys" && mode!=L"segment" && !mode.starts_with(L"rebuild-") && !mode.starts_with(L"input-") && !candidateOptions && !candidateMouse) for(wchar_t vk:sequence)press(vk);
+ if(candidateOptions || candidateMouse) {
    require(expected==L"10",1301);
    constexpr UINT pageSize=10;
    wchar_t root[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",root,32768)>0,1302);
@@ -290,13 +292,70 @@ int wmain(int argc,wchar_t** argv) {
      require(press(VK_DOWN),1312);
      wait([&]{return count()==pageSize;},"open ten-item page");
    };
+   auto nativeWindow=[] {
+     HWND window=nullptr;EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t name[64]{};GetClassNameW(h,name,64);if(std::wstring_view(name)==L"ShanjieRustCandidates")*reinterpret_cast<HWND*>(p)=h;return TRUE;},reinterpret_cast<LPARAM>(&window));
+     require(window&&IsWindowVisible(window),1313);
+     return window;
+   };
    auto capture=[&](const wchar_t* layout,const wchar_t* action,const wchar_t* stage){
      if(!captureCandidates||!windows||!raw||sequence!=L"XU4")return;
-     HWND window=nullptr;EnumThreadWindows(GetCurrentThreadId(),[](HWND h,LPARAM p)->BOOL{wchar_t name[64]{};GetClassNameW(h,name,64);if(std::wstring_view(name)==L"ShanjieRustCandidates")*reinterpret_cast<HWND*>(p)=h;return TRUE;},reinterpret_cast<LPARAM>(&window));
-     require(window&&IsWindowVisible(window),1313);wchar_t folder[32768]{};require(GetEnvironmentVariableW(L"SHANJIE_CANDIDATE_CAPTURE_DIR",folder,32768)>0,1314);std::filesystem::create_directories(folder);
+     const auto window=nativeWindow();
+     wchar_t folder[32768]{};require(GetEnvironmentVariableW(L"SHANJIE_CANDIDATE_CAPTURE_DIR",folder,32768)>0,1314);std::filesystem::create_directories(folder);
      captureNative(window,std::filesystem::path(folder)/(mode+L"-"+interaction+L"-"+layout+L"-"+action+L"-"+stage+L".bmp"));
    };
-   for(const wchar_t* layout:{L"vertical",L"horizontal"})for(const wchar_t* action:{L"none",L"page",L"expand"}) {
+   if(candidateMouse) {
+     auto wheel=[&](short delta) {
+       SendMessageW(nativeWindow(),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),0);
+     };
+     for(const wchar_t* layout:{L"vertical",L"horizontal"}) {
+       clear();
+       require(WritePrivateProfileStringW(L"candidates",L"layout",layout,profile.c_str())
+         && WritePrivateProfileStringW(L"candidates",L"right_action",L"expand",profile.c_str())
+         && WritePrivateProfileStringW(L"candidates",L"wrap_pages",L"0",profile.c_str()),1343);
+       localNotify(L"Shanjie.ProfileChanged.v2");
+       pump();
+       open();
+       const auto firstWord=word(0);
+       const auto composing=first->text;
+       wheel(WHEEL_DELTA);
+       pump();
+       require(count()==pageSize&&word(0)==firstWord&&selection()==0,1344);
+       wheel(-WHEEL_DELTA);
+       wait([&]{return count()==pageSize&&word(0)!=firstWord&&selection()==0;},"mouse wheel pages the collapsed list");
+       const auto secondWord=word(0);
+       wheel(WHEEL_DELTA);
+       wait([&]{return count()==pageSize&&word(0)==firstWord&&selection()==0;},"mouse wheel returns to the first page");
+       require(press(VK_RIGHT),1345);
+       wait([&]{return count()>2*pageSize;},"expand the candidate list");
+       require(press(VK_DOWN),1346);
+       const UINT offset=std::wstring_view(layout)==L"vertical"?1:5;
+       wait([&]{return selection()==offset;},"move the expanded selection");
+       const auto nextWord=word(pageSize+offset);
+       wheel(-WHEEL_DELTA);
+       wait([&]{return selection()==pageSize+offset&&word(selection())==nextWord;},"wheel keeps the expanded selection offset");
+       require(first->text==composing,1347);
+
+       if(std::wstring_view(layout)==L"vertical") {
+         clear();
+         const auto prefix=first->text;
+         open();
+         wheel(-WHEEL_DELTA);
+         wait([&]{return count()==pageSize&&word(0)==secondWord;},"open the second page for a mouse pick");
+         const auto window=nativeWindow();
+         RECT clientRect{};
+         require(GetClientRect(window,&clientRect),1348);
+         // The candidate starts 12 DIPs below the shadow plus a 5 DIP inset.
+         const auto point=MAKELPARAM(clientRect.right/2,MulDiv(29,GetDpiForWindow(window),96));
+         SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,point);
+         SendMessageW(window,WM_LBUTTONUP,0,point);
+         wait([&]{return !row()&&first->text==prefix+secondWord;},"pick from the page reached by the wheel");
+         require(press(VK_RETURN),1349);
+         wait([&]{return !first->composing;},"commit the mouse-picked candidate");
+       }
+       std::printf("CANDIDATE_MOUSE PASS layout=%s\n",utf8(layout).c_str());
+     }
+     clear();
+   } else for(const wchar_t* layout:{L"vertical",L"horizontal"})for(const wchar_t* action:{L"none",L"page",L"expand"}) {
      clear();std::printf("CANDIDATE_OPTIONS BEGIN layout=%s action=%s interaction=%s\n",utf8(layout).c_str(),utf8(action).c_str(),utf8(interaction).c_str());
      require(WritePrivateProfileStringW(L"candidates",L"layout",layout,profile.c_str())&&WritePrivateProfileStringW(L"candidates",L"right_action",action,profile.c_str()),1315);localNotify(L"Shanjie.ProfileChanged.v2");pump();
      open();std::vector<std::wstring> words;for(UINT page=0;page<3;++page){require(count()==pageSize,1316);for(UINT i=0;i<pageSize;++i)words.push_back(word(i));if(page<2){require(press(VK_NEXT),1317);wait([&]{return count()==pageSize&&word(0)!=words[page*pageSize];});}}
@@ -874,5 +933,5 @@ int wmain(int argc,wchar_t** argv) {
    press(VK_RETURN);require(store->text==expected,37);require(store->endedText==expected,38);require(!store->composing,39);
  }
  std::printf("PASS mode=%s text=%s submitted=%s\n",utf8(mode).c_str(),utf8(first->text).c_str(),utf8(first->endedText).c_str());
- if(!deactivated) require(SUCCEEDED(service->Deactivate()),40);thread->SetFocus(nullptr);document->Pop(TF_POPF_ALL);thread->Deactivate();if(captureCandidates&&first->window)DestroyWindow(first->window);std::fflush(stdout);return 0;
+ if(!deactivated) require(SUCCEEDED(service->Deactivate()),40);thread->SetFocus(nullptr);document->Pop(TF_POPF_ALL);thread->Deactivate();if(nativeCandidates&&first->window)DestroyWindow(first->window);std::fflush(stdout);return 0;
 }

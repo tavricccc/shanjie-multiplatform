@@ -64,7 +64,8 @@ Assert-Check ($english.Count -eq 37 -and @($english | Where-Object {$_[1] -eq 's
 Assert-Check ($verbatimWritingCases.Count -eq 2 -and @($verbatimWritingCases | Where-Object {$_[0] -eq 1 -and $_[2] -eq 1}).Count -eq 2 -and @(Compare-Object @('shift','shift-caps-zh') @($verbatimWritingCases | ForEach-Object {$_[1]})).Count -eq 0) 'Exercise official-writing opt-out in both raw-key Shift regressions'
 foreach($keyboard in 1,2) {
     $submissionCases=Get-SubmissionCases $keyboard
-    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){98}else{62})) 'Preserve the existing submission combinations and add candidate options'
+    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){99}else{62})) 'Preserve the existing submission combinations and add candidate mouse input'
+    Assert-Check (@($submissionCases | Where-Object {$_[0] -eq 'candidate-mouse'}).Count -eq [int]($keyboard -eq 1)) 'Candidate mouse runs once on a fixed Standard Zhuyin fixture'
     $asyncCases=@($submissionCases | Where-Object {$_[0] -eq 'async-keys'})
     Assert-Check ($asyncCases.Count -eq 2 -and @($asyncCases | Where-Object {$_[4] -eq 'shanjie'}).Count -eq 1) "Keep both async lock interaction profiles with keyboard $keyboard"
     foreach($mode in 'async-keys','rebuild-local','rebuild-pipe','segment') {

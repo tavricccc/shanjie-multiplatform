@@ -1,4 +1,4 @@
-use super::{candidates, mode, resident, Count};
+use super::{candidates::{self, CandidateAction}, mode, resident, Count};
 use crate::{
     engine::{Engine, Snapshot},
     input::{Associated, Pinyin, Special},
@@ -485,7 +485,7 @@ impl Data {
         }
         Ok(())
     }
-    pub fn pick(self: &Rc<Self>, index: u32, revision: u64) -> Result<()> {
+    pub(super) fn candidate_action(self: &Rc<Self>, action: CandidateAction, revision: u64) -> Result<()> {
         let Some(context) = self.state.borrow().context.clone() else {
             return Ok(());
         };
@@ -498,7 +498,6 @@ impl Data {
                 {
                     let s = data.state.borrow();
                     if s.snapshot.reading_hint
-                        || s.context.as_ref() != Some(&current)
                         || s.candidates
                             .as_ref()
                             .is_none_or(|c| c.data.revision.get() != revision)
@@ -506,9 +505,29 @@ impl Data {
                         return Ok(());
                     }
                 }
-                data.dispatch_pick(&current, cookie, index)
+                data.dispatch_candidate(&current, cookie, action)
             },
         )
+    }
+
+    pub(super) fn page_at(
+        self: &Rc<Self>,
+        context: &ITfContext,
+        cookie: u32,
+        forward: bool,
+    ) -> Result<()> {
+        let out = {
+            let mut s = self.state.borrow_mut();
+            let wrap = s.prefs.flag("candidates", "wrap_pages", true);
+            if s.special.mode != 0 {
+                s.special.page(forward, wrap)
+            } else if s.associated.active() {
+                s.associated.page(forward, wrap)
+            } else {
+                output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+            }
+        };
+        self.apply(context, cookie, out, false)
     }
     pub(super) fn pick_at(
         self: &Rc<Self>,

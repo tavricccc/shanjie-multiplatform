@@ -1,5 +1,5 @@
 use super::{service::Data, Count};
-use crate::{candidate::Host, engine::Snapshot};
+use crate::{candidate::{Host, PAGE_MESSAGE, PICK_MESSAGE}, engine::Snapshot};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -12,6 +12,12 @@ use windows::{
     },
 };
 const TF_INVALID_UIELEMENTID: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+pub(super) enum CandidateAction {
+    Pick(u32),
+    Page { forward: bool },
+}
 
 pub struct Candidates {
     interface: Cell<*mut std::ffi::c_void>,
@@ -234,10 +240,10 @@ impl Candidates {
         }
         Ok(())
     }
-    fn pick(&self, index: u32) -> Result<()> {
+    fn action(&self, action: CandidateAction) -> Result<()> {
         if self.snapshot.borrow().prediction_pending { return Ok(()); }
         if let Some(owner) = self.owner.upgrade() {
-            owner.pick(index, self.revision.get())?;
+            owner.candidate_action(action, self.revision.get())?;
         }
         Ok(())
     }
@@ -257,15 +263,23 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
         p = (*(lp.0 as *const CREATESTRUCTW)).lpCreateParams.cast();
         SetWindowLongPtrW(window, GWLP_USERDATA, p as _);
     }
-    if !p.is_null() && message == WM_APP + 42 {
+    if !p.is_null() && matches!(message, PICK_MESSAGE | PAGE_MESSAGE) {
         let c = &*p;
-        let current = c
-            .host
-            .borrow()
-            .as_ref()
-            .is_some_and(|h| h.sequence == lp.0 as i32 && h.shown());
-        if current && wp.0 < c.snapshot.borrow().candidates.len() {
-            let _ = c.pick(wp.0 as u32);
+        let action = {
+            let host = c.host.borrow();
+            host.as_ref().filter(|h| h.sequence == lp.0 as i32 && h.shown())
+                .and_then(|h| match message {
+                    PICK_MESSAGE if wp.0 < c.snapshot.borrow().candidates.len() => {
+                        Some(CandidateAction::Pick(wp.0 as u32))
+                    }
+                    PAGE_MESSAGE if wp.0 <= 1 && h.can_page() => {
+                        Some(CandidateAction::Page { forward: wp.0 == 1 })
+                    }
+                    _ => None,
+                })
+        };
+        if let Some(action) = action {
+            let _ = c.action(action);
         }
         return LRESULT(0);
     }
@@ -352,7 +366,7 @@ impl ITfCandidateListUIElementBehavior_Impl for Element_Impl {
     fn Finalize(&self) -> Result<()> {
         let selection = self.data.snapshot.borrow().selected;
         if let Some(index) = selection {
-            self.data.pick(index as u32)?;
+            self.data.action(CandidateAction::Pick(index as u32))?;
         }
         Ok(())
     }
