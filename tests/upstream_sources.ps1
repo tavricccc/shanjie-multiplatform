@@ -3,7 +3,9 @@ param([Parameter(Mandatory)][string]$ResultRoot)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $git=(Get-Command git -CommandType Application | Select-Object -First 1).Source
-$seed=Join-Path $ResultRoot 'source.git'
+# Keep temporary Git internals away from deep CTest report paths on Windows.
+$fixtureRoot=Join-Path ([IO.Path]::GetTempPath()) ('sj-src-'+[guid]::NewGuid().ToString('N').Substring(0,12))
+$seed=Join-Path $fixtureRoot 'source.git'
 # Source selection and pinning need a real gitlink and commit, without copying upstream history.
 $null=New-Item -ItemType Directory -Path $seed -Force
 & $git -C $seed init --quiet
@@ -12,7 +14,7 @@ if($LASTEXITCODE){throw 'Could not prepare the local upstream fixture.'}
 $commit=(& $git -C $seed rev-parse HEAD).Trim()
 $sourceBase=([uri]$seed).AbsoluteUri -replace '\.git$',''
 foreach($scenario in 'official','mirror','unavailable') {
-    $fixture=Join-Path $ResultRoot $scenario
+    $fixture=Join-Path $fixtureRoot $scenario
     $null=New-Item -ItemType Directory -Path "$fixture/scripts" -Force
     Copy-Item "$root/scripts/sync-upstream.ps1" "$fixture/scripts/sync-upstream.ps1"
     @{repository='https://github.com/Nanako0129/BopoMola';commit=$commit}|ConvertTo-Json|Set-Content "$fixture/UPSTREAM.json"
@@ -37,7 +39,9 @@ foreach($scenario in 'official','mirror','unavailable') {
     $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
     $process.WaitForExit()
     $output=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()
-    [IO.File]::WriteAllText((Join-Path $fixture 'result.log'),$output)
+    $caseReport=Join-Path $ResultRoot $scenario
+    $null=New-Item -ItemType Directory -Path $caseReport -Force
+    [IO.File]::WriteAllText((Join-Path $caseReport 'result.log'),$output)
     $expectedSuccess=$scenario -ne 'unavailable'
     if(($process.ExitCode -eq 0) -ne $expectedSuccess){throw "Wrong upstream outcome for $scenario`: $output"}
     if($expectedSuccess -and (git -C "$fixture/upstream/shanjie" rev-parse HEAD).Trim() -ne $commit){throw 'Fallback changed the pinned commit.'}
