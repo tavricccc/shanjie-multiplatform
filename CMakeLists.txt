@@ -108,6 +108,28 @@ function(shanjie_set_cost name cost_seconds)
   set_tests_properties("${name}" PROPERTIES COST ${cost_seconds})
 endfunction()
 
+function(shanjie_mixed_regressions level arch)
+  set(prefix "${level}.mixed-regression")
+  set(executables "${CMAKE_BINARY_DIR}/mixed-regression")
+  shanjie_case("${prefix}.compile.${arch}" mixed-regression -Architecture "${arch}" -Scenario compile -PayloadRoot "${executables}")
+  # Compilation has its own budget. Each runtime case keeps the default 300 s.
+  set_tests_properties("${prefix}.compile.${arch}" PROPERTIES
+    LABELS "${level};rust;models" RESOURCE_LOCK "core-build;cargo-windows-${arch}"
+    FIXTURES_REQUIRED CoreOverlay FIXTURES_SETUP MixedRegressionBinary TIMEOUT 900)
+  shanjie_set_cost("${prefix}.compile.${arch}" 20)
+
+  file(STRINGS "${SHANJIE_TESTS}/mixed_regression_cases.txt" cases)
+  foreach(case IN LISTS cases)
+    set(name "${prefix}.${case}.${arch}")
+    shanjie_case("${name}" mixed-regression -Architecture "${arch}" -Scenario "${case}" -PayloadRoot "${executables}")
+    set_tests_properties("${name}" PROPERTIES LABELS "${level};rust;models"
+      RESOURCE_LOCK "core-build;model-runtime-0;model-runtime-1;cargo-windows-${arch}"
+      FIXTURES_REQUIRED "CoreOverlay;MixedRegressionBinary")
+    shanjie_set_cost("${name}" 5)
+  endforeach()
+endfunction()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SHANJIE_TESTS}/mixed_regression_cases.txt")
+
 # Two independent runtime slots bound concurrent model loads even if a caller raises --parallel.
 set_property(GLOBAL PROPERTY SHANJIE_MODEL_LOCK_INDEX 0)
 function(shanjie_assign_model_lock output_variable)
@@ -152,9 +174,7 @@ shanjie_case(full.core.rowstats core-rowstats)
 set_tests_properties(full.core.rowstats PROPERTIES LABELS "special;rowstats" RESOURCE_LOCK "core-build;model-runtime-0;model-runtime-1" FIXTURES_REQUIRED CoreOverlay TIMEOUT 3600 PROCESSORS 4)
 # Cold seed from a local 828 s run (goldens + matrix); reports use measured wall time.
 shanjie_set_cost(full.core.rowstats 830)
-shanjie_case(full.mixed-regression.x64 mixed-regression -Architecture x64)
-set_tests_properties(full.mixed-regression.x64 PROPERTIES LABELS "full;rust;models" RESOURCE_LOCK "core-build;model-runtime-0;model-runtime-1;cargo-windows-x64" FIXTURES_REQUIRED CoreOverlay)
-shanjie_set_cost(full.mixed-regression.x64 17)
+shanjie_mixed_regressions(full x64)
 shanjie_case(full.dist-data dist-data)
 set_tests_properties(full.dist-data PROPERTIES LABELS "full;data")
 shanjie_set_cost(full.dist-data 10)
@@ -236,9 +256,7 @@ set(arch x86)
   shanjie_case(release.payload.x86 runtime-payload -Architecture x86 -PayloadRoot "${CMAKE_BINARY_DIR}/test-payload")
   set_tests_properties(release.payload.x86 PROPERTIES LABELS "release;fixture" FIXTURES_SETUP RuntimePayload)
   shanjie_set_cost(release.payload.x86 2)
-  shanjie_case("release.mixed-regression.${arch}" mixed-regression -Architecture "${arch}")
-  set_tests_properties("release.mixed-regression.${arch}" PROPERTIES LABELS "release;rust;models" RESOURCE_LOCK "core-build;model-runtime-0;model-runtime-1;cargo-windows-x86" FIXTURES_REQUIRED CoreOverlay)
-  shanjie_set_cost("release.mixed-regression.${arch}" 21)
+  shanjie_mixed_regressions(release "${arch}")
   shanjie_case("release.tsf-smoke.standard.${arch}" tsf-smoke-standard -Architecture "${arch}" -HarnessPath "$<TARGET_FILE:shanjie_tsf_smoke>" -PayloadRoot "${CMAKE_BINARY_DIR}/test-payload")
   shanjie_assign_model_lock(model_lock)
   set_tests_properties("release.tsf-smoke.standard.${arch}" PROPERTIES LABELS "release;tsf;smoke" RESOURCE_LOCK "${model_lock}" FIXTURES_REQUIRED RuntimePayload)
