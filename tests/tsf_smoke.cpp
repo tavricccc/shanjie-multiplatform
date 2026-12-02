@@ -367,8 +367,7 @@ int wmain(int argc, wchar_t** argv) {
     ULONG fetched = 0; require(elements->Next(1,&element,&fetched) == S_OK && fetched,50);
     require(SUCCEEDED(element.As(&candidates)),51);
     UINT count = 0;
-    const UINT pageLimit = original ? 9u : 10u;
-    require(SUCCEEDED(candidates->GetCount(&count)) && count > 0 && count <= pageLimit,52);
+    require(SUCCEEDED(candidates->GetCount(&count)) && count > 0 && count <= 10u,52);
     if (!visual && !original) {
         press(VK_DOWN,70); UINT selection = 0; candidates->GetSelection(&selection); require(selection == 1,72);
         press(VK_RETURN,73); require(store->text == L"你好妳",75);
@@ -450,20 +449,21 @@ int wmain(int argc, wchar_t** argv) {
             localNotify(L"Shanjie.ProfileChanged.v2");
             auto beforeGrid=store->text; auto gridCaret=store->selection.acpStart;
             press('G',986);press('4',988);press(VK_DOWN,990);press(VK_RIGHT,992);
-            UINT gridCount=0;candidates->GetCount(&gridCount);require(gridCount>9&&gridCount<=45,994);
-            press(VK_DOWN,995);require(selected()==3,997);
-            press(VK_TAB,998);require(selected()==4,1000);
-            press(VK_DOWN,1001);require(selected()==7,1003);
-            press(VK_UP,1004);require(selected()==4,1006);
-            press(VK_UP,1007);require(selected()==1,1008);
-            press(VK_UP,1007);candidates->GetCount(&gridCount);require(gridCount<=9,1009);
+            UINT gridCount=0;candidates->GetCount(&gridCount);require(gridCount>10&&gridCount<=50,994);
+            press(VK_DOWN,995);require(selected()==1,997);
+            press(VK_TAB,998);require(selected()==11,1000);
+            press(VK_DOWN,1001);require(selected()==12,1003);
+            press(VK_UP,1004);require(selected()==11,1006);
+            press(VK_LEFT,1007);require(selected()==1,1008);
+            press(VK_UP,1007);require(selected()==0,1008);
+            press(VK_UP,1007);candidates->GetCount(&gridCount);require(gridCount<=10,1009);
             // Tab shares the action with the right arrow in the Windows interaction.
-            press(VK_TAB,1023);candidates->GetCount(&gridCount);require(gridCount>9,1025);
-            press(VK_UP,1026);candidates->GetCount(&gridCount);require(gridCount<=9,1027);
-            press(VK_RIGHT,1010);candidates->GetCount(&gridCount);require(gridCount>9,1012);
-            for(int i=0;i<3;i++)press(VK_DOWN,1013);
+            press(VK_TAB,1023);candidates->GetCount(&gridCount);require(gridCount>10&&gridCount<=50,1025);
+            press(VK_UP,1026);candidates->GetCount(&gridCount);require(gridCount<=10,1027);
+            press(VK_RIGHT,1010);candidates->GetCount(&gridCount);require(gridCount>10&&gridCount<=50,1012);
+            press(VK_RIGHT,1013);
             require(selected()==10,1015);
-            BSTR gridWord=nullptr;require(SUCCEEDED(candidates->GetString(9,&gridWord)),1016);
+            BSTR gridWord=nullptr;require(SUCCEEDED(candidates->GetString(10,&gridWord)),1016);
             std::wstring chosen(gridWord);SysFreeString(gridWord);
             press('1',1017);beforeGrid.insert(gridCaret,chosen);require(store->text==beforeGrid,1019);
             press(VK_RETURN,1020);
@@ -522,7 +522,7 @@ int wmain(int argc, wchar_t** argv) {
         require(WritePrivateProfileStringW(L"engine",L"rerank_level",L"standard",profile.c_str()),211);
         localNotify(L"Shanjie.ProfileChanged.v2");
         press('G',212); press('4',214); press(VK_DOWN,216); press(VK_RIGHT,218);
-        UINT tableCount = 0; candidates->GetCount(&tableCount); require(tableCount > 0 && tableCount <= 9,220);
+        UINT tableCount = 0; candidates->GetCount(&tableCount); require(tableCount > 0 && tableCount <= 10,220);
         press(VK_UP,221); UINT afterUp = 0; candidates->GetCount(&afterUp); require(afterUp == tableCount,223);
         press(VK_ESCAPE,224); press(VK_RETURN,226);
         press('S',244); press('U',246); press('3',248); press(VK_DOWN,250); press('1',252);
@@ -633,11 +633,11 @@ int wmain(int argc, wchar_t** argv) {
             std::wstring before(first);SysFreeString(first);
             press(VK_RIGHT,1032);UINT rightCount=0;candidates->GetCount(&rightCount);
             if(std::wstring(action)==L"expand") {
-                require(rightCount>9,1034);press(VK_DOWN,1035);candidates->GetSelection(&selection);require(selection==3,1037);
+                require(rightCount>10&&rightCount<=50,1034);press(VK_DOWN,1035);candidates->GetSelection(&selection);require(selection==5,1037);
             } else if(std::wstring(action)==L"page") {
                 BSTR next=nullptr;require(SUCCEEDED(candidates->GetString(0,&next)),1038);
                 require(std::wstring(next)!=before,1039);SysFreeString(next);
-            } else {candidates->GetSelection(&selection);require(selection==1&&rightCount<=9,1040);}
+            } else {candidates->GetSelection(&selection);require(selection==1&&rightCount<=10,1040);}
             press(VK_ESCAPE,1041);press(VK_ESCAPE,1043);
         }
         // The template turns the single-Shift switch on as upstream does; turned off, Shift passes through untouched.
