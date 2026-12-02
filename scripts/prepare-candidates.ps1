@@ -12,14 +12,46 @@ function Replace-Contract([string]$old, [string]$replacement, [int]$count = 1) {
     }
     $script:content = $script:content.Replace($old,$replacement)
 }
-Replace-Contract "    layout: Layout,`n    syls: Vec<String>,`n    cursor: usize," "    layout: Layout,`n    syls: Vec<String>,`n    cursor: usize,`n    candidate_from_right: bool,`n    windows_punctuation_candidates: bool,`n    candidate_grid_columns: usize,"
-Replace-Contract '            cursor: 0,' "            cursor: 0,`n            candidate_from_right: false,`n            windows_punctuation_candidates: false,`n            candidate_grid_columns: PAGE_SIZE,"
-Replace-Contract '    dalt: Option<DigitAlt>,' "    dalt: Option<DigitAlt>,`n    digit_zhuyin: Option<(usize, char)>,"
-Replace-Contract 'dalt: None }' 'dalt: None, digit_zhuyin: None }'
+Replace-Contract "    layout: Layout,`n    syls: Vec<String>,`n    cursor: usize," "    layout: Layout,`n    syls: Vec<String>,`n    cursor: usize,`n    candidate_from_right: bool,`n    windows_punctuation_candidates: bool,`n    candidate_grid_columns: usize,`n    candidate_page_size: usize,"
+Replace-Contract '            cursor: 0,' "            cursor: 0,`n            candidate_from_right: false,`n            windows_punctuation_candidates: false,`n            candidate_grid_columns: PAGE_SIZE,`n            candidate_page_size: PAGE_SIZE,"
+Replace-Contract '    dalt: Option<DigitAlt>,' "    dalt: Option<DigitAlt>,`n    digit_zhuyin: Option<(usize, char)>,`n    page_size: usize,"
+Replace-Contract 'dalt: None }' 'dalt: None, digit_zhuyin: None, page_size: PAGE_SIZE }'
 Replace-Contract 'let (len, sel, cols) = (c.list.len(), c.sel, PAGE_SIZE);' 'let (len, sel, cols) = (c.list.len(), c.sel, self.candidate_grid_columns);'
 Replace-Contract 'let columns = if c.expanded { PAGE_SIZE as u32 } else { 0 };' 'let columns = if c.expanded { self.candidate_grid_columns as u32 } else { 0 };'
-# The viewport and number labels retain nine-item groups, independently of the visual row width.
+# Selection pages and visual row width are independent.
 Replace-Contract 'let idx = row * cols + d;' 'let idx = sel / PAGE_SIZE * PAGE_SIZE + d;'
+Replace-Contract '                (KeyKind::Space, _) => c.sel = if row == last_row { col } else { below },' @'
+                (KeyKind::Space, _) if c.page_size == 10 => {
+                    if let Some(start) = shanjie_page_target(sel, len, true, true, c.page_size) {
+                        c.sel = (start + sel % c.page_size).min(len - 1);
+                    }
+                }
+                (KeyKind::Space, _) => c.sel = if row == last_row { col } else { below },
+'@
+Replace-Contract '                (KeyKind::Left, _) => c.sel = sel.saturating_sub(1),' @'
+                (KeyKind::Left, _) if cols == 1 => {
+                    if sel >= PAGE_SIZE { c.sel = sel - PAGE_SIZE; }
+                }
+                (KeyKind::Right, _) if cols == 1 => {
+                    if sel / PAGE_SIZE < (len - 1) / PAGE_SIZE { c.sel = (sel + PAGE_SIZE).min(len - 1); }
+                }
+                (KeyKind::Left, _) => c.sel = sel.saturating_sub(1),
+'@
+$candsPattern='(?ms)^impl Cands \{.*?^\}'
+$candsMatches=[regex]::Matches($content,$candsPattern)
+if($candsMatches.Count -ne 1){throw 'Upstream candidate page contract changed.'}
+$cands=$candsMatches[0].Value
+$scroll=$cands.IndexOf('    fn scroll(')
+if($scroll -lt 0){throw 'Upstream candidate scroll contract changed.'}
+$content=$content.Replace($cands,$cands.Substring(0,$scroll)+$cands.Substring($scroll).Replace('PAGE_SIZE','self.page_size'))
+$digitPattern='\(k\.kind == KeyKind::Char && k\.modifiers == 0 && \(''1''\.\.=''9''\)\.contains\(&k\.ch\)\)\s*\.then\(\|\| k\.ch as usize - ''1'' as usize\)'
+if([regex]::Matches($content,$digitPattern).Count -ne 2){throw 'Upstream candidate digit contract changed.'}
+$content=[regex]::Replace($content,$digitPattern,'if k.kind == KeyKind::Char && k.modifiers == 0 { Self::windows_candidate_digit(k.ch, c.page_size) } else { None }')
+Replace-Contract "            let digit = (is_char && m == 0 && ('1'..='9').contains(&k.ch)).then(|| k.ch as usize - '1' as usize);" '            let digit = if is_char && m == 0 { Self::windows_candidate_digit(k.ch, self.candidate_page_size) } else { None };'
+$keyPattern='(?ms)^    fn candidate_key(?:_ms)?\([^\n]*\n.*?^    \}'
+$keyMatches=[regex]::Matches($content,$keyPattern)
+if($keyMatches.Count -ne 2){throw 'Upstream candidate key contract changed.'}
+foreach($method in $keyMatches){$content=$content.Replace($method.Value,$method.Value.Replace('PAGE_SIZE','c.page_size'))}
 Replace-Contract '    fn open_candidates(&mut self, rows: Vec<Pred>) {' '    fn open_candidates_left(&mut self, rows: Vec<Pred>) {'
 Replace-Contract 'fn variant_move(&self, list: &mut Vec<(String, usize)>, rows: &mut Vec<Pred>) {' 'fn variant_move(&self, list: &mut Vec<(String, usize)>, rows: &mut Vec<Pred>, right: bool) {'
 Replace-Contract 'self.variant_move(&mut list, &mut rows);' 'self.variant_move(&mut list, &mut rows, false);' 2
@@ -110,6 +142,8 @@ Replace-Contract @'
 $fixedPick = '        self.fixed.push(Fixed { start, end, word, pre, key, pick_keys, zh, frozen: false, split_off: false, displaced_new, mixed, own: None, whole: None });'
 Replace-Contract $fixedPick "$fixedPick`n        if self.candidate_from_right { self.cursor = end; }"
 Replace-Contract '        capped.predict_index(&lm);' '        if self.predict_on { capped.predict_index(&lm); }'
+Replace-Contract 'Cands::new(' 'self.windows_candidates(' 4
+Replace-Contract 'c.first = lo / PAGE_SIZE * PAGE_SIZE;' 'c.first = lo / c.page_size * c.page_size;'
 $content += "`n" + (Get-Content "$root/platform/candidates_windows.rs" -Raw)
 $content += "`n" + (Get-Content "$root/platform/input_windows.rs" -Raw)
 Set-Content $engine $content -Encoding utf8NoBOM

@@ -14,6 +14,7 @@ Preferences loadPreferences() {
     out.shiftSide=number("shortcuts","shift_side",0);out.keyboard=number("input","keyboard",0);
     out.theme=number("appearance","theme",0);out.fontSize=number("appearance","font_size",18);
     out.dictionary=shanjie::wide(read("input","dictionary","dictionary.tsv").c_str());
+    out.verticalCandidates=read("candidates","layout","vertical")=="vertical";
 #define FLAG(field,section,key) out.field=flag(section,key,out.field)
     FLAG(shiftToggle,"shortcuts","shift_toggle");FLAG(ctrlSpaceToggle,"shortcuts","ctrl_space_toggle");
     FLAG(widthToggle,"shortcuts","shift_space_toggle");FLAG(ctrlPunctuation,"shortcuts","ctrl_punctuation");

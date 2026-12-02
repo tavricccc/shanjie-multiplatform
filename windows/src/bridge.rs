@@ -597,10 +597,11 @@ pub unsafe extern "C" fn sj_host_publish(
     s: *const Frame,
     theme: u32,
     size: u32,
+    vertical: bool,
     caret: RECT,
     visible: bool,
 ) {
-    if let Err(e) = (*p).publish(snapshot(s), theme, size, caret, visible) {
+    if let Err(e) = (*p).publish(snapshot(s), theme, size, vertical, caret, visible) {
         (*p).hide();
         failure(e);
     }

@@ -92,7 +92,7 @@ internal static class QuickSetupVerifier
         Check(File.ReadAllText(QuickSetupDraft.BackupPath) == Tuned, "the backup is not the file as it was");
         var one = ProfileStore.Load();
         Check(one.Read("engine", "ranking", "") == "formal" && one.Read("appearance", "font_size", "") == "22" && one.Read("engine", "fuzzy_zh_z", "") == "1", "keeping lost a value");
-        Check(!Saved().Contains("layout"), "a stale layout line survived the save");
+        Check(ProfileDocument.Parse(Saved()).Read("candidates", "layout", "") == "horizontal", "keeping settings changed the candidate layout");
         Check(one.Read("candidates", "right_action", "") == "expand" && one.Read("candidates", "anchor", "") == "left" && one.Read("shortcuts", "shift_toggle", "") == "0" && one.Read("input", "learning", "") == "0", "one detail changed other values");
         // Going back and undoing it restores the starting point; the backup still holds the original, not the first save.
         keep.RightAction = 1;

@@ -40,15 +40,17 @@ int wmain(int argc,wchar_t** argv) {
         SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(client.right/2,(LONG)(client.bottom*(2.5/9.0)))); MSG message;
         while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
         assert(picks == 1 && pickedIndex == 2 && pickedSequence == presenter.sequence());
-        // Three visual columns retain the core indices, including clicks in later rows.
-        frame.columns = 9; frame.total = 27;
+        // Five horizontal columns retain the core indices, including clicks in later rows.
+        preferences.verticalCandidates = false;
+        frame.columns = 5; frame.total = 27;
         for(int i=9;i<27;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
         frame.selected = 10; presenter.publish(frame,preferences,caret,96,true);
         RECT grid{}; GetClientRect(presenter.window(),&grid);
         assert(grid.right > client.right);
         SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(MulDiv(35,GetDpiForWindow(presenter.window()),96),grid.bottom/2));
         while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
-        assert(picks == 2 && pickedIndex == 12);
+        assert(picks == 2 && pickedIndex == 15);
+        preferences.verticalCandidates = true;
         shanjie::Snapshot englishHint;
         englishHint.englishRunLen = 5;
         presenter.publish(englishHint,preferences,caret,96,true);
@@ -76,8 +78,9 @@ int wmain(int argc,wchar_t** argv) {
             shanjie::Snapshot passive;passive.candidates={L"測試被動預測提示"};passive.total=1;
             auto bare=width(passive);passive.prediction=true;auto tab=width(passive);
             assert(tab>bare); // first passive prediction has a visible Tab label
-            passive.associated=true;assert(width(passive)==bare);
-            passive.associated=false;passive.selected=0;assert(width(passive)<tab); // number label replaces Tab
+            passive.associated=true;auto associated=width(passive);
+            passive.prediction=false;assert(width(passive)==associated); // associated items keep just their Shift-number label
+            passive.associated=false;passive.prediction=true;passive.selected=0;assert(width(passive)==bare); // entering the prediction removes Tab
             shanjie::Snapshot health;health.preedit=L"你";health.cursor=1;
             auto normal=width(health);health.learningUnavailable=true;assert(width(health)>normal);
             health.learningUnavailable=false;assert(width(health)==normal); // successful save removes the warning
@@ -183,7 +186,7 @@ int wmain(int argc,wchar_t** argv) {
                 frame.columns = 0; presenter.publish(frame,preferences,caret,96,true);
                 captureNative(presenter.window(),output/(L"candidates-"+std::to_wstring(theme)+L"-vertical.bmp"));
                 for(int i=9;i<36;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
-                frame.columns = 9; frame.total = 36; frame.selected = 10;
+                frame.columns = preferences.verticalCandidates ? 1 : 5; frame.total = 36; frame.selected = 10;
                 presenter.publish(frame,preferences,caret,96,true);
                 captureNative(presenter.window(),output/(L"candidates-"+std::to_wstring(theme)+L"-grid.bmp"));
                 SetEnvironmentVariableW(L"SHANJIE_VERIFY_WORK_WIDTH",L"720");

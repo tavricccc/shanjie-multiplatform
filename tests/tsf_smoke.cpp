@@ -366,7 +366,9 @@ int wmain(int argc, wchar_t** argv) {
     require(SUCCEEDED(ui->EnumUIElements(&elements)),49);
     ULONG fetched = 0; require(elements->Next(1,&element,&fetched) == S_OK && fetched,50);
     require(SUCCEEDED(element.As(&candidates)),51);
-    UINT count = 0; candidates->GetCount(&count); require(count > 0 && count <= 9,52);
+    UINT count = 0;
+    const UINT pageLimit = original ? 9u : 10u;
+    require(SUCCEEDED(candidates->GetCount(&count)) && count > 0 && count <= pageLimit,52);
     if (!visual && !original) {
         press(VK_DOWN,70); UINT selection = 0; candidates->GetSelection(&selection); require(selection == 1,72);
         press(VK_RETURN,73); require(store->text == L"你好妳",75);

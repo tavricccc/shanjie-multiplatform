@@ -64,13 +64,16 @@ Assert-Check ($english.Count -eq 37 -and @($english | Where-Object {$_[1] -eq 's
 Assert-Check ($verbatimWritingCases.Count -eq 2 -and @($verbatimWritingCases | Where-Object {$_[0] -eq 1 -and $_[2] -eq 1}).Count -eq 2 -and @(Compare-Object @('shift','shift-caps-zh') @($verbatimWritingCases | ForEach-Object {$_[1]})).Count -eq 0) 'Exercise official-writing opt-out in both raw-key Shift regressions'
 foreach($keyboard in 1,2) {
     $submissionCases=Get-SubmissionCases $keyboard
-    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){90}else{54})) 'Preserve existing submission combinations and add isolated prediction configurations'
+    Assert-Check ($submissionCases.Count -eq $(if($keyboard -eq 1){98}else{62})) 'Preserve the existing submission combinations and add candidate options'
     $asyncCases=@($submissionCases | Where-Object {$_[0] -eq 'async-keys'})
     Assert-Check ($asyncCases.Count -eq 2 -and @($asyncCases | Where-Object {$_[4] -eq 'shanjie'}).Count -eq 1) "Keep both async lock interaction profiles with keyboard $keyboard"
     foreach($mode in 'async-keys','rebuild-local','rebuild-pipe','segment') {
         Assert-Check ($mode -in ($submissionCases | ForEach-Object {$_[0]})) "Keep $mode covered with keyboard $keyboard"
     }
     foreach($transport in 'local','pipe'){
+        $candidateCases=@($submissionCases | Where-Object {$_[0] -eq "candidate-options-$transport"})
+        $options=@($candidateCases | ForEach-Object {"$($_[3])/$($_[4])"} | Sort-Object -Unique)
+        Assert-Check ($candidateCases.Count -eq 4 -and @(Compare-Object @('1/windows','2/windows','1/shanjie','2/shanjie') $options).Count -eq 0) "Candidate options $transport cover both mixing and interaction modes with keyboard $keyboard"
         $abbreviations=@($submissionCases|Where-Object {$_[0] -eq "abbreviation-$transport"})
         $combinations=@($abbreviations|ForEach-Object {"$($_[3])/$($_[4])/$($_[5])"}|Sort-Object -Unique)
         Assert-Check ($abbreviations.Count -eq 8 -and $combinations.Count -eq 8) "Abbreviation $transport covers both mixing, interaction and ranking modes with keyboard $keyboard"
@@ -88,6 +91,8 @@ $plan=@(Get-HarnessCasePlan $rows)
 Assert-Check ($plan.Count -eq 42) 'Plan expands parent groups into every input combination'
 Assert-Check (@($plan | Where-Object { !$_.selected -and $_.reason -eq 'unrelated' }).Count -eq 4) 'Unselected combinations retain their reason'
 Assert-Check (@($plan | Where-Object status -ne 'not-run').Count -eq 0) 'Planning never marks combinations passed'
+$candidatePlan=@(Get-HarnessCasePlan @([pscustomobject]@{name='full.submission.candidate-options-local.x64';preset='windows-x64';selected=$true;reason='selected'}))
+Assert-Check ($candidatePlan.Count -eq 8 -and @($candidatePlan | ForEach-Object {"$($_.parameters.keyboard)/$($_.parameters.mix)/$($_.parameters.interaction)"} | Sort-Object -Unique).Count -eq 8) 'Report every keyboard, mixing and interaction candidate-options result separately'
 
 # Exercise the real selection and retry functions without invoking compilers or CTest.
 $tokens=$null;$errors=$null

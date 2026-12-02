@@ -30,6 +30,7 @@ pub struct Candidates {
     pub anchor_right: Cell<bool>,
     pub reading_panel: Cell<bool>,
     pub english_hint: Cell<bool>,
+    pub vertical: Cell<bool>,
     owner: Weak<Data>,
     view: Cell<HWND>,
     _count: Count,
@@ -65,6 +66,7 @@ pub unsafe fn new(
         anchor_right: Cell::new(true),
         reading_panel: Cell::new(false),
         english_hint: Cell::new(true),
+        vertical: Cell::new(true),
         owner,
         view: Cell::new(HWND::default()),
         _count: Count::new(),
@@ -225,6 +227,7 @@ impl Candidates {
                 self.snapshot.borrow().clone(),
                 self.theme.get(),
                 self.size.get(),
+                self.vertical.get(),
                 self.caret.get(),
                 visible && self.native.get(),
             )?;
@@ -316,10 +319,10 @@ impl ITfCandidateListUIElement_Impl for Element_Impl {
     }
     fn GetPageIndex(&self, index: *mut u32, size: u32, count: *mut u32) -> Result<()> {
         unsafe {
-            let pages = (self.data.snapshot.borrow().candidates.len() as u32 + 8) / 9;
+            let pages = self.data.snapshot.borrow().candidates.len().div_ceil(crate::input::CANDIDATE_PAGE_SIZE) as u32;
             *count = pages;
             for i in 0..pages.min(size) {
-                *index.add(i as usize) = i * 9;
+                *index.add(i as usize) = i * crate::input::CANDIDATE_PAGE_SIZE as u32;
             }
             if size < pages {
                 return Err(S_FALSE.into());
@@ -331,7 +334,7 @@ impl ITfCandidateListUIElement_Impl for Element_Impl {
         Err(E_NOTIMPL.into())
     }
     fn GetCurrentPage(&self) -> Result<u32> {
-        Ok(self.data.snapshot.borrow().selected.unwrap_or(0) as u32 / 9)
+        Ok((self.data.snapshot.borrow().selected.unwrap_or(0) / crate::input::CANDIDATE_PAGE_SIZE) as u32)
     }
 }
 impl ITfCandidateListUIElementBehavior_Impl for Element_Impl {

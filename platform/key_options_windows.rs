@@ -4,11 +4,14 @@ impl Engine {
     /// bit 21: Enter commits only up to the cursor; bit 22: punctuation keeps an unfinished reading;
     /// bit 23: a lone digit shows as the digit; bit 24: standalone tones win over upstream digit runs.
     /// bit 25: output Zhuyin symbols without conversion; bit 26: McBopomofo punctuation layout.
+    /// bit 27: candidates advance down each column before moving right.
+    /// bit 28: Windows ten-item pages and five-item horizontal rows.
     pub fn set_windows_input_options(&mut self, flags: u32) {
         self.windows_shifted_boundaries = true;
         self.windows_punctuation_candidates = true;
         self.windows_digit_zhuyin = true;
-        self.candidate_grid_columns = 3;
+        self.candidate_grid_columns = if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { 5 } else { 3 };
+        self.candidate_page_size = if flags & ((1 << 27) | (1 << 28)) != 0 { 10 } else { PAGE_SIZE };
         self.windows_selection_learning = true;
         self.standalone_tones = flags & 1 != 0;
         self.shift_punctuation = (flags >> 1) & 0x1fff;

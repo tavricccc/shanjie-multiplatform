@@ -207,6 +207,10 @@ fn animated(policy: shanjie_shell::appearance::Animation) -> bool {
 struct Item {
     word: IDWriteTextLayout,
     label: IDWriteTextLayout,
+    hint: Option<IDWriteTextLayout>,
+    hint_width: f32,
+    hint_middle: f32,
+    word_width: f32,
     width: f32,
     natural: f32,
     tag: f32,
@@ -219,6 +223,8 @@ pub struct Host {
     callback: HWND,
     pub sequence: i32,
     state: Snapshot,
+    vertical: bool,
+    visible_rows: usize,
     theme: u32,
     pub(crate) appearance: crate::appearance::Appearance,
     hint_brush: ID2D1SolidColorBrush,
@@ -258,16 +264,31 @@ pub struct Host {
     /// Show the "空白：英文斷開" hint while an English run is open (profile `english_hint`).
     pub english_hint: bool,
 }
-/// The visible grid items: whole rows, moved only as far as needed to keep the selection inside.
-fn grid_window(count: usize, selected: Option<usize>, start: usize, max_rows: usize) -> (usize, usize) {
-    let columns = crate::input::GRID_COLUMNS;
+const COLUMN_ROWS: usize = crate::input::CANDIDATE_PAGE_SIZE;
+/// One logical column means column-first; otherwise `columns` is the horizontal row width.
+fn grid_window(count: usize, selected: Option<usize>, start: usize, max_rows: usize, columns: usize) -> (usize, usize, usize) {
+    let vertical = columns == 1;
+    let columns = if vertical { crate::input::GRID_COLUMNS } else { columns };
+    if vertical {
+        let total_rows = count.min(COLUMN_ROWS).max(1);
+        let rows = max_rows.clamp(1, total_rows);
+        let mut column = (start / COLUMN_ROWS).min(count.div_ceil(COLUMN_ROWS).saturating_sub(columns));
+        let mut top = (start % COLUMN_ROWS).min(total_rows - rows);
+        if let Some(index) = selected {
+            let (col, row) = (index / COLUMN_ROWS, index % COLUMN_ROWS);
+            if col < column { column = col } else if col >= column + columns { column = col + 1 - columns }
+            if row < top { top = row } else if row >= top + rows { top = row + 1 - rows }
+        }
+        // A shortened window keeps the same visible rows in each column.
+        return (column * COLUMN_ROWS + top, ((column + columns) * COLUMN_ROWS).min(count), rows);
+    }
     let total = count.div_ceil(columns);
     let rows = max_rows.clamp(1, total.max(1));
     let mut top = (start / columns).min(total.saturating_sub(rows));
     if let Some(row) = selected.map(|i| i / columns) {
         if row < top { top = row } else if row >= top + rows { top = row + 1 - rows }
     }
-    (top * columns, ((top + rows) * columns).min(count))
+    (top * columns, ((top + rows) * columns).min(count), rows)
 }
 impl Host {
     pub fn start(callback: HWND, owner: Option<HWND>) -> Result<Box<Self>> {
@@ -290,6 +311,8 @@ impl Host {
                 callback,
                 sequence: 0,
                 state: Snapshot::default(),
+                vertical: true,
+                visible_rows: 0,
                 theme: 0,
                 appearance: crate::appearance::Appearance::default(),
                 size: 16,
@@ -398,16 +421,15 @@ impl Host {
             self.row = 24.0 * ratio;
             let candidates: &[String] = if self.state.reading_hint { &[] } else { &self.state.candidates };
             for (i, value) in candidates.iter().enumerate() {
-                let tag = if self.state.selected.is_none() {
-                    if i == 0 && self.state.prediction && !self.state.reading_hint && !self.state.associated {
-                        "Tab".to_owned()
-                    } else {
-                        String::new()
-                    }
-                } else {
-                    let number = if self.state.columns > 0 { (self.state.first as usize + i) % 9 + 1 } else { i + 1 };
-                    format!("{}{}", if self.state.associated { "⇧" } else { "" }, number)
-                };
+                let number = self.state.first as usize + i + 1;
+                let tag = format!("{}{}", if self.state.associated { "⇧" } else { "" }, number);
+                let hint = if i == 0 && self.state.selected.is_none() && self.state.prediction && !self.state.reading_hint && !self.state.associated {
+                    Some(self.text_factory.CreateTextLayout(&"Tab".encode_utf16().collect::<Vec<_>>(), &label, 1000.0, 1000.0)?)
+                } else { None };
+                let mut hint_metrics = DWRITE_TEXT_METRICS::default();
+                if let Some(hint) = &hint { hint.GetMetrics(&mut hint_metrics)?; }
+                let hint_width = if hint.is_some() { hint_metrics.widthIncludingTrailingWhitespace + 6.0 * ratio } else { 0.0 };
+                let hint_middle = hint.as_ref().map_or(0.0, |h| middle(h, (self.size as f32 * 9.0 / 16.0).max(8.0)));
                 let word = self.text_factory.CreateTextLayout(
                     &value.encode_utf16().collect::<Vec<_>>(),
                     &text,
@@ -424,6 +446,7 @@ impl Host {
                 let mut nm = DWRITE_TEXT_METRICS::default();
                 word.GetMetrics(&mut wm)?;
                 number.GetMetrics(&mut nm)?;
+                let word_width = wm.widthIncludingTrailingWhitespace.ceil();
                 let tag_width = if tag.is_empty() {
                     0.0
                 } else {
@@ -435,12 +458,25 @@ impl Host {
                 self.items.push(Item {
                     word,
                     label: number,
-                    width: wm.widthIncludingTrailingWhitespace + tag_width + 11.0 * ratio,
-                    natural: wm.widthIncludingTrailingWhitespace + tag_width + 11.0 * ratio,
+                    hint,
+                    hint_width,
+                    hint_middle,
+                    word_width,
+                    width: word_width + tag_width + hint_width + 11.0 * ratio,
+                    natural: word_width + tag_width + hint_width + 11.0 * ratio,
                     tag: tag_width,
                     word_middle,
                     label_middle,
                 });
+            }
+            let widest_tag = self.items.iter().map(|item| item.tag).fold(0.0, f32::max);
+            for item in &mut self.items {
+                let extra = widest_tag - item.tag;
+                item.tag = widest_tag;
+                item.width += extra;
+                item.natural += extra;
+                item.label.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+                item.label.SetMaxWidth((widest_tag - 6.0 * ratio).max(1.0))?;
             }
             // The row shows the whole sentence with the character being chosen (or the Zhuyin being typed,
             // swapped in for its Latin keys) in the accent colour.
@@ -550,7 +586,7 @@ impl Host {
             let width = self.fit_view(self.state.selected);
             for item in &mut self.items {
                 item.word
-                    .SetMaxWidth((item.width - item.tag - 11.0 * ratio).max(1.0))?;
+                    .SetMaxWidth((item.width - item.tag - item.hint_width - 11.0 * ratio).max(1.0))?;
                 item.word.SetTrimming(
                     &DWRITE_TRIMMING {
                         granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -574,11 +610,27 @@ impl Host {
         }
     }
     fn row_top(&self, index: usize) -> f32 {
-        let row = if self.state.columns > 0 { (index - self.start) / crate::input::GRID_COLUMNS } else { index - self.start };
+        let row = self.cell(index).1;
         self.top() + row as f32 * (self.row + 2.0 * self.size as f32 / 16.0)
     }
+    fn visible_index(&self, index: usize) -> bool {
+        index >= self.start && index < self.end && (self.state.columns == 0 || !self.vertical_order()
+            || (self.start % COLUMN_ROWS..self.start % COLUMN_ROWS + self.visible_rows).contains(&(index % COLUMN_ROWS)))
+    }
+    fn vertical_order(&self) -> bool {
+        if self.state.columns == 0 { self.vertical } else { self.state.columns == 1 }
+    }
+    fn horizontal_columns(&self) -> usize {
+        if self.state.columns > 1 { self.state.columns as usize } else { crate::input::HORIZONTAL_COLUMNS }
+    }
+    fn cell(&self, index: usize) -> (usize, usize) {
+        if self.state.columns > 0 || !self.vertical_order() {
+            if self.vertical_order() { (index / COLUMN_ROWS - self.start / COLUMN_ROWS, index % COLUMN_ROWS - self.start % COLUMN_ROWS) }
+            else { ((index - self.start) % self.horizontal_columns(), (index - self.start) / self.horizontal_columns()) }
+        } else { (0, index - self.start) }
+    }
     fn height(&self) -> f32 {
-        let lines = if self.state.columns > 0 { (self.end - self.start).div_ceil(crate::input::GRID_COLUMNS) } else { self.end - self.start };
+        let lines = self.visible_rows;
         let rows = if self.items.is_empty() {
             0.0
         } else {
@@ -591,52 +643,53 @@ impl Host {
     fn fit_view(&mut self, selected: Option<usize>) -> f32 {
         let ratio = self.size as f32 / 16.0;
         let count = self.items.len();
-        if self.state.columns > 0 && count > 0 {
-            let gap = 2.0 * ratio;
-            let rows = (self.work_height - self.top() - 5.0 * ratio + gap) / (self.row + gap);
-            (self.start, self.end) = grid_window(count, selected, self.start, rows.max(1.0) as usize);
-            let columns = crate::input::GRID_COLUMNS;
-            let mut widths = [0.0f32; crate::input::GRID_COLUMNS];
-            for (i, item) in self.items.iter().enumerate() {
-                widths[i % columns] = widths[i % columns].max(item.natural);
-            }
-            let gaps = (columns - 1) as f32 * 2.0 * ratio;
-            let natural = widths.iter().sum::<f32>();
-            let scale = ((self.work_width - 10.0 * ratio - gaps).max(1.0) / natural).min(1.0);
-            for (i, item) in self.items.iter_mut().enumerate() {
-                item.width = widths[i % columns] * scale;
-            }
-            return (natural * scale + gaps + 10.0 * ratio).min(self.work_width);
-        }
-        // A page holds at most nine candidates, so every row is shown; rows share one width.
-        self.start = 0;
-        self.end = count;
-        // The reading row alone has no rows to keep wide: the panel is exactly its text (`measure` adds the insets).
         if count == 0 {
+            self.start = 0;
+            self.end = 0;
+            self.visible_rows = 0;
             return 0.0;
         }
-        // Rows keep a minimum width so a list of single characters is not a thin strip.
-        let widest = self.items.iter().map(|i| i.natural).fold(112.0 * ratio, f32::max);
-        let width = widest.min((self.work_width - 10.0 * ratio).max(1.0));
-        for item in &mut self.items {
-            item.width = width;
+        let gap = 2.0 * ratio;
+        let rows = (self.work_height - self.top() - 5.0 * ratio + gap) / (self.row + gap);
+        let vertical = self.vertical_order();
+        let logical_columns = if vertical { 1 } else { self.horizontal_columns() };
+        (self.start, self.end, self.visible_rows) = grid_window(count, selected, self.start, rows.max(1.0) as usize, logical_columns);
+        if self.state.columns == 0 && vertical {
+            self.end = (self.start + self.visible_rows).min(count);
         }
-        (width + 10.0 * ratio).min(self.work_width)
+        let columns = if vertical { self.end.div_ceil(COLUMN_ROWS) - self.start / COLUMN_ROWS }
+            else { logical_columns.min(self.end - self.start) };
+        let minimum = if self.state.columns == 0 && vertical { 112.0 * ratio } else { 0.0 };
+        let mut widths = vec![minimum; columns];
+        for i in self.start..self.end {
+            if !self.visible_index(i) { continue; }
+            let col = self.cell(i).0;
+            widths[col] = widths[col].max(self.items[i].natural);
+        }
+        let gaps = (columns - 1) as f32 * gap;
+        let natural = widths.iter().sum::<f32>();
+        let scale = ((self.work_width - 10.0 * ratio - gaps).max(1.0) / natural).min(1.0);
+        for i in self.start..self.end {
+            if !self.visible_index(i) { continue; }
+            self.items[i].width = widths[self.cell(i).0] * scale;
+        }
+        (natural * scale + gaps + 10.0 * ratio).min(self.work_width)
     }
     /// Left edge, top and width of candidate `i` inside the panel.
     fn slot(&self, i: usize) -> (f32, f32, f32) {
         let ratio = self.size as f32 / 16.0;
         let mut x = 5.0 * ratio;
-        if self.state.columns > 0 {
-            for item in &self.items[..i % crate::input::GRID_COLUMNS] {
-                x += item.width + 2.0 * ratio;
-            }
+        let column = self.cell(i).0;
+        for col in 0..column {
+            let first = if self.state.columns > 0 && self.vertical_order() { (self.start / COLUMN_ROWS + col) * COLUMN_ROWS + self.start % COLUMN_ROWS }
+                else { self.start + col };
+            x += self.items[first].width + 2.0 * ratio;
         }
         (x, self.row_top(i), self.items[i].width)
     }
     /// The highlight where it is drawn now: gliding toward the selected candidate or resting on it.
     fn highlight(&self) -> Option<(f32, f32, f32)> {
-        let selected = self.state.selected.filter(|&i| i >= self.start && i < self.end)?;
+        let selected = self.state.selected.filter(|&i| self.visible_index(i))?;
         let to = self.slot(selected);
         let Some((start, from)) = self.glide else { return Some(to) };
         let Some(t) = progress(Some(start), GLIDE_MS, GLIDE) else { return Some(to) };
@@ -673,6 +726,7 @@ impl Host {
         state: Snapshot,
         theme: u32,
         size: u32,
+        vertical: bool,
         caret: RECT,
         visible: bool,
     ) -> Result<()> {
@@ -690,10 +744,11 @@ impl Host {
             let same = shown && self.state.candidates == state.candidates && self.state.first == state.first && self.size == size;
             let from = if same && self.state.selected != state.selected { self.highlight() } else { None };
             let page = self.start;
-            if self.state.candidates != state.candidates || self.state.first != state.first || self.state.columns != state.columns {
+            if self.state.candidates != state.candidates || self.state.first != state.first || self.state.columns != state.columns || self.vertical != vertical {
                 self.start = 0;
             }
             self.state = state;
+            self.vertical = vertical;
             self.theme = theme;
             self.size = size;
             self.palette = Palette::with(theme, self.appearance)?;
@@ -929,6 +984,7 @@ impl Host {
             self.target.FillRoundedRectangle(&rounded(x, y, x + w, y + self.row, corner), &self.brush);
         }
         for i in self.start..self.end {
+            if !self.visible_index(i) { continue; }
             let item = &self.items[i];
             let selected = self.state.selected == Some(i);
             let (x, y, _) = self.slot(i);
@@ -967,6 +1023,14 @@ impl Host {
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
+            if let Some(hint) = &item.hint {
+                let word_width = item.word_width.min((item.width - item.tag - item.hint_width - 11.0 * ratio).max(1.0));
+                self.brush.SetColor(&self.palette.hint);
+                self.target.DrawTextLayout(
+                    Vector2 { X: x + 4.0 * ratio + item.tag + word_width + 6.0 * ratio, Y: y + self.row / 2.0 - item.hint_middle },
+                    hint, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
             self.target.PopAxisAlignedClip();
         }
         self.target.PopAxisAlignedClip();
@@ -1017,6 +1081,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
             let x = (lp.0 as u16 as i16) as f32 / host.scale - SIDE;
             let y = ((lp.0 >> 16) as u16 as i16) as f32 / host.scale - TOP;
             for i in host.start..host.end {
+                if !host.visible_index(i) { continue; }
                 let (left, top, width) = host.slot(i);
                 if x >= left
                     && x < left + width
@@ -1136,7 +1201,7 @@ mod appearance_tests {
             ((c.dwHighDateTime as u64)<<32|c.dwLowDateTime as u64)+((d.dwHighDateTime as u64)<<32|d.dwLowDateTime as u64)
         };
         for size in [16,32] {
-            host.publish(state.clone(),2,size,caret,true).unwrap();
+            host.publish(state.clone(),2,size,true,caret,true).unwrap();
             let panel=host.panel;let(_,_,w,h)=host.frame(panel,100,100);
             let baseline=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
             let buffer=Buffer::new(w,h).unwrap();
@@ -1164,18 +1229,148 @@ mod appearance_tests {
 }
 #[cfg(test)]
 mod grid_tests {
-    use super::grid_window;
+    use super::*;
+    #[test]
+    fn candidate_order_and_numbers_follow_the_requested_layout() { unsafe {
+        use windows::Win32::System::Com::*;
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        std::env::set_var("SHANJIE_VERIFY_UI", "1");
+        let capture = |host: &Host, name: &str| {
+            let Some(folder) = std::env::var_os("SHANJIE_CANDIDATE_CAPTURE_DIR") else { return };
+            let (_, _, width, height) = host.frame(host.panel, 100, 100);
+            let buffer = Buffer::new(width, height).unwrap();
+            host.paint(buffer.dc, width, height, host.panel).unwrap();
+            SelectObject(buffer.dc, buffer.old);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = width;
+            info.bmiHeader.biHeight = -height;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB.0;
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            assert_eq!(GetDIBits(buffer.dc, buffer.bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS), height);
+            SelectObject(buffer.dc, buffer.bitmap.into());
+            for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
+            let image = tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width as u32, height as u32).unwrap()).unwrap();
+            image.save_png(std::path::Path::new(&folder).join(format!("{name}.png"))).unwrap();
+        };
+        let mut kept_layouts = true;
+        let mut vertical_first_page = false;
+        let mut repeated_numbers = false;
+        let mut passive_numbers = true;
+        let mut horizontal_first_row = false;
+        for requested in ["vertical", "horizontal"] {
+            let profile = shanjie_shell::profile::Document::parse(&format!("[candidates]\nlayout={requested}\n")).unwrap();
+            let kept = profile.get("candidates", "layout", "missing");
+            kept_layouts &= kept == requested;
+            let mut host = Host::start(HWND::default(), None).unwrap();
+            let caret = RECT { left: 100, top: 100, right: 101, bottom: 140 };
+            let mut state = Snapshot { prediction: true, candidates: (1..=9).map(|i| format!("候選{i:02}")).collect(), total: 9, ..Default::default() };
+            host.publish(state.clone(), 2, 16, requested == "vertical", caret, true).unwrap();
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            host.items[1].label.GetMetrics(&mut metrics).unwrap();
+            passive_numbers &= metrics.width > 0.0;
+            assert!(host.items[0].hint.is_some() && host.items[1..].iter().all(|item| item.hint.is_none()), "Tab is a separate trailing hint on the first prediction");
+            let (first, tenth) = (host.slot(0), host.slot(host.end - 1));
+            assert!(if requested == "vertical" { first.0 == tenth.0 && first.1 < tenth.1 }
+                else { first.1 == host.slot(4).1 && host.slot(5).1 > first.1 && first.0 == host.slot(5).0 });
+            capture(&host, &format!("{requested}-prediction"));
+            state.prediction = false;
+            state.columns = 0;
+            state.selected = Some(1);
+            state.total = 60;
+            state.candidates = (1..=10).map(|i| format!("候選{i:02}")).collect();
+            host.publish(state.clone(), 2, 16, requested == "vertical", caret, true).unwrap();
+            capture(&host, &format!("{requested}-collapsed"));
+            state.columns = if requested == "vertical" { 1 } else { 5 };
+            state.selected = Some(9);
+            state.candidates = (1..=50).map(|i| format!("候選{i:02}")).collect();
+            host.publish(state, 2, 16, requested == "vertical", caret, true).unwrap();
+            let first = host.slot(0);
+            let tenth = host.slot(9);
+            if requested == "vertical" { vertical_first_page = (first.0 - tenth.0).abs() < 0.01 && tenth.1 > first.1; }
+            else { horizontal_first_row = first.1 == host.slot(4).1 && first.0 < host.slot(4).0; }
+            let mut one = DWRITE_TEXT_METRICS::default();
+            let mut ten = DWRITE_TEXT_METRICS::default();
+            host.items[0].label.GetMetrics(&mut one).unwrap();
+            host.items[9].label.GetMetrics(&mut ten).unwrap();
+            repeated_numbers |= (one.width - ten.width).abs() < 0.01;
+            capture(&host, &format!("{requested}-expanded"));
+            for index in host.start..host.end {
+                if !host.visible_index(index) { continue; }
+                let (x, y, width) = host.slot(index);
+                let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
+                let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
+                SendMessageW(host.window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM((px as u32 | ((py as u32) << 16)) as isize)));
+                let mut message = MSG::default();
+                assert!(PeekMessageW(&mut message, None, WM_APP + 42, WM_APP + 42, PM_REMOVE).as_bool());
+                assert_eq!(message.wParam.0, index, "mouse target {requested}/{index}");
+            }
+            let mut later = host.state.clone();
+            later.first = 10;
+            later.selected = Some(0);
+            later.candidates = (11..=60).map(|i| format!("候選{i:02}")).collect();
+            host.publish(later, 2, 16, requested == "vertical", caret, true).unwrap();
+            let mut later_label = DWRITE_TEXT_METRICS::default();
+            host.items[0].label.GetMetrics(&mut later_label).unwrap();
+            assert!(later_label.width > one.width, "a later page starts at 11 rather than repeating 1");
+            capture(&host, &format!("{requested}-page2-expanded"));
+            let (x, y, width) = host.slot(0);
+            let px = ((SIDE + x + width / 2.0) * host.scale).round() as u16;
+            let py = ((TOP + y + host.row / 2.0) * host.scale).round() as u16;
+            SendMessageW(host.window, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM((px as u32 | ((py as u32) << 16)) as isize)));
+            let mut message = MSG::default();
+            assert!(PeekMessageW(&mut message, None, WM_APP + 42, WM_APP + 42, PM_REMOVE).as_bool());
+            assert_eq!(message.wParam.0, 0, "a later page click stays relative; the core adds the page offset exactly once");
+            let mut next_page = host.state.clone();
+            next_page.columns = 0;
+            next_page.candidates.truncate(crate::input::CANDIDATE_PAGE_SIZE);
+            host.publish(next_page, 2, 16, requested == "vertical", caret, true).unwrap();
+            let mut collapsed_label = DWRITE_TEXT_METRICS::default();
+            host.items[0].label.GetMetrics(&mut collapsed_label).unwrap();
+            assert!(collapsed_label.width > one.width, "Next page also keeps continuous numbering before expansion");
+            capture(&host, &format!("{requested}-page2-collapsed"));
+            let mut passive = Snapshot { prediction: true, candidates: vec!["後面的".into(), "候選詞".into(), "更多候選".into()], total: 3, ..Default::default() };
+            std::env::set_var("SHANJIE_VERIFY_WORK_WIDTH", "320");
+            host.publish(passive.clone(), 2, 32, requested == "vertical", caret, true).unwrap();
+            let hint_item = &host.items[0];
+            assert!(hint_item.width > hint_item.tag + hint_item.hint_width + 11.0 * 2.0, "leave separate room for number, word and Tab");
+            capture(&host, &format!("{requested}-large-narrow"));
+            passive.prediction = false;
+            passive.columns = if requested == "vertical" { 1 } else { 5 };
+            passive.selected = Some(29);
+            passive.total = 30;
+            passive.candidates = (1..=30).map(|i| format!("候選{i:02}")).collect();
+            host.publish(passive, 2, 32, requested == "vertical", caret, true).unwrap();
+            assert!(host.visible_index(29), "selected item remains inside the small viewport");
+            capture(&host, &format!("{requested}-large-narrow-expanded"));
+            std::env::remove_var("SHANJIE_VERIFY_WORK_WIDTH");
+            println!("CANDIDATE requested={requested} parsed={kept} first={first:?} tenth={tenth:?} number1_width={} number10_width={} passive_numbers={passive_numbers}", one.width, ten.width);
+            host.hide();
+        }
+        std::env::remove_var("SHANJIE_VERIFY_UI");
+        CoUninitialize();
+        assert!(kept_layouts && vertical_first_page && horizontal_first_row && !repeated_numbers && passive_numbers,
+            "kept_layouts={kept_layouts}, vertical_first_page={vertical_first_page}, repeated_numbers={repeated_numbers}, passive_numbers={passive_numbers}");
+    }}
     #[test]
     fn the_grid_window_keeps_whole_rows_and_the_selection_visible() {
-        assert_eq!(grid_window(45, Some(0), 0, 20), (0, 45), "everything fits");
-        assert_eq!(grid_window(44, Some(43), 0, 20), (0, 44), "a short last row");
-        assert_eq!(grid_window(45, Some(0), 0, 4), (0, 12));
-        assert_eq!(grid_window(45, Some(12), 0, 4), (3, 15), "down scrolls one row");
-        assert_eq!(grid_window(45, Some(5), 3, 4), (3, 15), "inside: no movement");
-        assert_eq!(grid_window(45, Some(2), 3, 4), (0, 12), "up scrolls one row");
-        assert_eq!(grid_window(45, Some(44), 0, 4), (33, 45));
-        assert_eq!(grid_window(44, Some(43), 0, 4), (33, 44));
-        assert_eq!(grid_window(45, Some(20), 0, 0), (18, 21), "always one row");
-        assert_eq!(grid_window(9, None, 6, 20), (0, 9), "a stale start is clamped");
+        assert_eq!(grid_window(45, Some(0), 0, 20, 3), (0, 45, 15), "everything fits");
+        assert_eq!(grid_window(44, Some(43), 0, 20, 3), (0, 44, 15), "a short last row");
+        assert_eq!(grid_window(45, Some(0), 0, 4, 3), (0, 12, 4));
+        assert_eq!(grid_window(45, Some(12), 0, 4, 3), (3, 15, 4), "down scrolls one row");
+        assert_eq!(grid_window(45, Some(5), 3, 4, 3), (3, 15, 4), "inside: no movement");
+        assert_eq!(grid_window(45, Some(2), 3, 4, 3), (0, 12, 4), "up scrolls one row");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 3), (33, 45, 4));
+        assert_eq!(grid_window(44, Some(43), 0, 4, 3), (33, 44, 4));
+        assert_eq!(grid_window(45, Some(20), 0, 0, 3), (18, 21, 1), "always one row");
+        assert_eq!(grid_window(9, None, 6, 20, 3), (0, 9, 3), "a stale start is clamped");
+        assert_eq!(grid_window(50, Some(0), 0, 20, 5), (0, 50, 10), "new horizontal ordering has five per row");
+        assert_eq!(grid_window(50, Some(49), 0, 4, 5), (30, 50, 4), "horizontal scrolling preserves the fifth column");
+        assert_eq!(grid_window(45, Some(9), 0, 20, 1), (0, 30, 10), "the original page is the first column");
+        assert_eq!(grid_window(45, Some(30), 0, 20, 1), (10, 40, 10), "later columns remain visible");
+        assert_eq!(grid_window(45, Some(44), 0, 4, 1), (21, 45, 4), "a short work area scrolls rows and columns");
+        assert_eq!(grid_window(5, Some(4), 0, 20, 1), (0, 5, 5), "a short list uses one column");
     }
 }

@@ -41,6 +41,7 @@ public partial class SettingsViewModel
             Interaction = profile.Read("profile", "interaction", "windows") == "windows" ? 0 : 1;
             Trigger = Array.IndexOf(new[] { "down", "space", "both" }, profile.Read("candidates", "open", "down"));
             Anchor = profile.Read("candidates", "anchor", "right") == "right" ? 0 : 1;
+            CandidateLayout = profile.Read("candidates", "layout", "vertical") == "vertical" ? 0 : 1;
             Ranking = Math.Max(0, Array.IndexOf(Rankings, profile.Read("engine", "ranking", "auto")));
             ChatApps = string.Join("\r", profile.Read("engine", "chat_apps", DefaultChatApps).Split([';', ',', ' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries));
             ModelId=profile.Read("engine","model_id",ModelCatalog.Builtin);
@@ -194,6 +195,7 @@ public partial class SettingsViewModel
         profile.Set("input", "escape", new[] { "staged", "clear", "ignore" }[Escape]);
         profile.Set("engine", "rerank_level", RerankLevels[RerankLevel]);
         profile.Set("candidates", "anchor", Anchor == 0 ? "right" : "left");
+        profile.Set("candidates", "layout", CandidateLayout == 0 ? "vertical" : "horizontal");
         profile.Set("candidates", "open", new[] { "down", "space", "both" }[Trigger]);
     }
     private void SetHalfPunctMask(int mask)
