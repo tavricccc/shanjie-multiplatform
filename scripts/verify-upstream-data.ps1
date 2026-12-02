@@ -96,9 +96,9 @@ if ($Dist) {
     # Selected lexicon updates match their recorded BopoMola blobs. The drop
     # list composes the pinned metadata with the five submitted reading fixes.
     $backportedLexicon = @{
-        'overlay-add.tsv' = 'c0939853f669f336f1860d494f33e3e7d70e8510'
+        'overlay-add.tsv' = '210ac8a1c6caafd146877f330ccf10a91ec4fe60'
         'overlay-drop.tsv' = '035eccd2ab9302ec07445664ff743e4bfa2c99ed'
-        'overlay-manual.tsv' = '3e224c78d5908b0bd4577afdeb9464fa9d25df91'
+        'overlay-manual.tsv' = '19e5111bece59a9ce4f9c417822d9eddb7dbb5f5'
         'slang-add.tsv' = '4c1822690dcf38810e58a40165df049e176ffb48'
         'names-add.tsv' = '8035f157b2de9512314586899764c3d31f470182'
         'names-sources.tsv' = '0e595b01596d6fe9c2efa23dfe3ab24a945a4a85'
