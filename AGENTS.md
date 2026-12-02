@@ -81,7 +81,8 @@
 | 日常程式修改 | `pwsh -File scripts/test.ps1 -Level FAST` | 靜態資料清冊、核心 overlay 與共用／Windows Rust 單元測試；純文件不建置、不測試；程式碼檔不以行首符號判定純註解 |
 | 功能完成 | `pwsh -File scripts/test.ps1 -Level AFFECTED` | FAST 加上依變更模組選出的完整相關回歸；未知影響自動擴大至 FULL |
 | PR 或整合前 | `pwsh -File scripts/test.ps1 -Level FULL` | 完整 x64 驗收，保留上游核心、模型、TSF 與每項既有回歸斷言 |
-| Release 前 | `pwsh -File scripts/test.ps1 -Level RELEASE` | FULL、x86 回歸、離屏互動 harness、WinUI、候選 host 與安裝包檢查 |
+| 正式版 Release 前 | `pwsh -File scripts/test.ps1 -Level RELEASE` | FULL、x86 回歸、離屏互動 harness、WinUI、候選 host 與安裝包檢查 |
+| beta Release 前 | `ctest --preset windows-x64 -L ui -LE ci-safe` 與 `ctest --preset windows-x86 -L ui -LE ci-safe` | 只補雲端 `RELEASE -CiSafe` 略過的 `release.ui.*`；其餘由升版合入後的 Actions RELEASE 驗收 |
 
 ### 條件式驗證與去重
 
