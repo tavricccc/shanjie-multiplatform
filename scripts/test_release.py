@@ -56,75 +56,6 @@ class ReleaseArtifactTests(unittest.TestCase):
                 artifacts.main(['unpack', str(archive), '--root', str(root / 'output')])
             self.assertFalse((root / 'outside.txt').exists())
 
-DEFAULT_CI_WORKFLOW_TEXT = (
-    'name: ci\n'
-    'on:\n'
-    '  pull_request:\n'
-    '    branches: [main]\n'
-    'jobs:\n'
-    '  unit-tests:\n'
-    '    runs-on: windows-2025-vs2026\n'
-    '    steps:\n'
-    '      - run: pwsh -File scripts/test.ps1 -Level CI -CiSafe\n'
-)
-DEFAULT_CI_CONTRACT_FILES = {
-    path: (DEFAULT_CI_WORKFLOW_TEXT if path == r.REQUIRED_CI_WORKFLOW else f'# synthetic contract {path}\n')
-    for path in r.CI_TEST_CONTRACT_PATHS
-}
-DEFAULT_CI_CTEST_RESULTS = [
-    {'name': name, 'preset': 'windows-x64', 'status': 'passed', 'duration_seconds': round(1.0 + index, 3)}
-    for index, name in enumerate(r.REQUIRED_CI_CTEST_NAMES)
-]
-DEFAULT_CI_CTEST_JUNIT_SHA256 = {'junit-windows-x64.xml': 'a' * 64}
-
-def make_ci_context_zip(receipt, filename=r.CI_CONTEXT_FILENAME):
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-        payload = receipt if isinstance(receipt, (bytes, str)) else json.dumps(receipt, indent=2) + '\n'
-        archive.writestr(filename, payload)
-    return buffer.getvalue()
-
-def write_synthetic_ci_report(root, checkout_sha, test_names=r.REQUIRED_CI_CTEST_NAMES,
-                              status='passed', junit_cases=None, run_dir_name='ci-20261128-210000-12345678',
-                              level='CI', ci_safe=True, plan_only=False):
-    report_dir = pathlib.Path(root) / 'build/reports' / run_dir_name
-    report_dir.mkdir(parents=True, exist_ok=True)
-    junit_path = report_dir / 'junit-windows-x64.xml'
-    cases_for_xml = list(test_names) if junit_cases is None else list(junit_cases)
-    xml_lines = ['<testsuite name="windows-x64">']
-    for index, item in enumerate(cases_for_xml):
-        if isinstance(item, tuple):
-            name, extra = item
-        else:
-            name, extra = item, ''
-        xml_lines.append(f'  <testcase name="{name}" classname="{name}" time="{1.0 + index:.3f}" status="run">{extra}</testcase>')
-    xml_lines.append('</testsuite>\n')
-    junit_path.write_text('\n'.join(xml_lines), encoding='utf-8')
-    selected = [{'name': name, 'preset': 'windows-x64', 'labels': ['ci'], 'reason': 'Fixed CI baseline'} for name in test_names]
-    results = [
-        {'name': name, 'class': name, 'preset': 'windows-x64', 'status': status,
-         'duration_seconds': round(1.0 + index, 3), 'failure': None, 'reason': None}
-        for index, name in enumerate(test_names)
-    ]
-    report = {
-        'schema': 3,
-        'version': '0.16.1-beta.1',
-        'commit': checkout_sha,
-        'worktree_dirty': False,
-        'level': level,
-        'requested_level': level,
-        'architecture': 'x64',
-        'plan_only': plan_only,
-        'status': status,
-        'ci_safe': ci_safe,
-        'selection': {'selected': selected, 'not_selected': []},
-        'results': results,
-        'ctest': [{'preset': 'windows-x64', 'wave': '', 'attempt': 1, 'junit': str(junit_path), 'diagnostic': False}],
-    }
-    report_file = report_dir / 'report.json'
-    report_file.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-    return report_file, junit_path
-
 class FakeGitHub:
     def __init__(self):
         self.repository = 'tavricccc/shanjie-multiplatform'
@@ -135,7 +66,6 @@ class FakeGitHub:
         self.ref = None
         self.files = {}
         self.commit_pulls = {}
-        self.ci_runs = {}
         self.run_jobs = {}
         self.run_artifacts = {}
         self.artifact_zips = {}
@@ -148,8 +78,7 @@ class FakeGitHub:
         self.fail_publish = False
         self.release_runs = []
     def set_commit_files(self, sha, version, prerelease=None, recommended_stable='0.16.0',
-                         build_linux=False, extra_cargo='', extra_channel=None, channel_override=None,
-                         ci_workflow=DEFAULT_CI_WORKFLOW_TEXT, contract_files=None):
+                         build_linux=False, extra_cargo='', extra_channel=None, channel_override=None):
         if prerelease is None:
             prerelease = '-beta.' in version
         channel_data = {
@@ -172,128 +101,23 @@ class FakeGitHub:
             'windows/Cargo.toml': cargo,
             'windows/Cargo.lock': lock,
             'ui/Shanjie.UI.csproj': csproj,
-            **DEFAULT_CI_CONTRACT_FILES,
         }
-        self.files[sha][r.REQUIRED_CI_WORKFLOW] = ci_workflow
-        if contract_files:
-            self.files[sha].update(contract_files)
-    def set_merged_pr_ci(self, sha, head_sha, pr_number=138, base_ref='main',
-                         base_sha='c' * 40, head_ref='feat/sync-upstream-reading-refills',
-                         head_repository='HolyBearTW/shanjie-multiplatform',
-                         merged_at='2026-11-27T15:37:17Z', merge_commit_sha=None,
-                         run_id=46025531322, run_attempt=1, run_status='completed', run_conclusion='success',
-                         run_event='pull_request', run_path='.github/workflows/ci.yml',
-                         created_at='2026-11-27T15:30:00Z', jobs=None,
-                         checkout_sha='f' * 40, tree_sha='2' * 40, main_tree_sha=None,
-                         checkout_parent_shas=None, ci_workflow=DEFAULT_CI_WORKFLOW_TEXT,
-                         contract_files=None, ctest_inventory=None, ctest_results=None,
-                         ctest_junit_sha256=None,
-                         artifact_id=15211522986, receipt_overrides=None,
-                         artifact_overrides=None, include_artifact=True):
+    def set_merged_pr(self, sha, head_sha, pr_number=138, base_ref='main', base_sha='c' * 40,
+                      head_ref='feat/sync-upstream-reading-refills', head_repository='HolyBearTW/shanjie-multiplatform',
+                      merged_at='2026-11-27T15:37:17Z'):
         head_files = self.files.setdefault(sha, {})
         for rel_path in ev.VERSION_FILES:
             if rel_path in self.files.get(base_sha, {}):
                 head_files.setdefault(rel_path, self.files[base_sha][rel_path])
-        for rel_path, default_content in DEFAULT_CI_CONTRACT_FILES.items():
-            head_files.setdefault(rel_path, default_content)
-        head_files[r.REQUIRED_CI_WORKFLOW] = ci_workflow
-        if contract_files:
-            head_files.update(contract_files)
-        if base_sha in self.files:
-            for rel_path, default_content in DEFAULT_CI_CONTRACT_FILES.items():
-                self.files[base_sha].setdefault(rel_path, ci_workflow if rel_path == r.REQUIRED_CI_WORKFLOW else default_content)
         self.commit_pulls[sha] = [{
             'number': pr_number,
             'state': 'closed',
             'merged_at': merged_at,
-            'merge_commit_sha': sha if merge_commit_sha is None else merge_commit_sha,
+            'merge_commit_sha': sha,
             'base': {'ref': base_ref, 'sha': base_sha},
             'head': {'ref': head_ref, 'sha': head_sha, 'repo': {'full_name': head_repository}},
         }]
-        self.ci_runs[head_sha] = [{
-            'id': run_id,
-            'run_attempt': run_attempt,
-            'name': 'ci',
-            'path': run_path,
-            'event': run_event,
-            'status': run_status,
-            'conclusion': run_conclusion,
-            'head_sha': head_sha,
-            'head_branch': head_ref,
-            'repository': {'id': self.repository_id, 'full_name': self.repository},
-            'head_repository': {'id': 1445984360, 'full_name': head_repository},
-            'created_at': created_at,
-            'pull_requests': [],
-        }]
-        self.run_jobs[run_id] = (
-            [{'id': 140595826542, 'name': 'unit-tests', 'run_attempt': run_attempt,
-              'status': 'completed', 'conclusion': 'success'}]
-            if jobs is None else copy.deepcopy(jobs)
-        )
-        self.git_commits[sha] = {
-            'sha': sha,
-            'tree': {'sha': tree_sha if main_tree_sha is None else main_tree_sha},
-            'parents': [{'sha': base_sha}, {'sha': head_sha}],
-        }
-        if include_artifact:
-            wf_bytes = ci_workflow.encode('utf-8') if isinstance(ci_workflow, str) else ci_workflow
-            contract_blobs = {
-                rel_path: (head_files[rel_path].encode('utf-8') if isinstance(head_files[rel_path], str) else head_files[rel_path])
-                for rel_path in r.CI_TEST_CONTRACT_PATHS
-                if rel_path in head_files and isinstance(head_files[rel_path], (str, bytes, bytearray))
-            }
-            contract_sha256 = (
-                r.compute_ci_test_contract_sha256(contract_blobs)
-                if len(contract_blobs) == len(r.CI_TEST_CONTRACT_PATHS)
-                else '0' * 64
-            )
-            receipt = {
-                'repository': self.repository,
-                'pull_request_number': pr_number,
-                'base_ref': base_ref,
-                'base_sha': base_sha,
-                'head_repository': head_repository,
-                'head_ref': head_ref,
-                'head_sha': head_sha,
-                'checkout_sha': checkout_sha,
-                'checkout_tree_sha': tree_sha,
-                'checkout_parent_shas': [base_sha, head_sha] if checkout_parent_shas is None else list(checkout_parent_shas),
-                'ci_workflow_sha256': hashlib.sha256(wf_bytes).hexdigest(),
-                'ci_test_contract_sha256': contract_sha256,
-                'test_command_identity': r.CI_TEST_COMMAND_IDENTITY,
-                'ctest_inventory': list(r.REQUIRED_CI_CTEST_NAMES) if ctest_inventory is None else copy.deepcopy(ctest_inventory),
-                'ctest_results': copy.deepcopy(DEFAULT_CI_CTEST_RESULTS) if ctest_results is None else copy.deepcopy(ctest_results),
-                'ctest_junit_sha256': copy.deepcopy(DEFAULT_CI_CTEST_JUNIT_SHA256) if ctest_junit_sha256 is None else copy.deepcopy(ctest_junit_sha256),
-                'run_id': run_id,
-                'run_attempt': run_attempt,
-                'job_name': r.REQUIRED_CI_JOB,
-                'test_result': 'success',
-            }
-            if receipt_overrides:
-                receipt.update(receipt_overrides)
-            raw_zip = make_ci_context_zip(receipt)
-            artifact = {
-                'id': artifact_id,
-                'name': f'{r.CI_CONTEXT_ARTIFACT_PREFIX}{run_id}-{run_attempt}',
-                'expired': False,
-                'digest': 'sha256:' + hashlib.sha256(raw_zip).hexdigest(),
-                'size_in_bytes': len(raw_zip),
-                'archive_download_url': f'https://api.github.com/repos/{self.repository}/actions/artifacts/{artifact_id}/zip',
-                'workflow_run': {
-                    'id': run_id,
-                    'repository_id': self.repository_id,
-                    'head_repository_id': 1445984360,
-                    'head_branch': head_ref,
-                    'head_sha': head_sha,
-                },
-            }
-            if artifact_overrides:
-                artifact.update(artifact_overrides)
-            self.run_artifacts[run_id] = [artifact]
-            self.artifact_zips[artifact_id] = raw_zip
-        else:
-            self.run_artifacts[run_id] = []
-    def download_artifact(self, artifact_id, max_bytes=r.CI_CONTEXT_MAX_ZIP_BYTES):
+    def download_artifact(self, artifact_id, max_bytes=1024 * 1024):
         if self.fail_download and self.fail_download(artifact_id):
             raise self.fail_download(artifact_id)
         return self.artifact_zips.get(artifact_id)
@@ -325,18 +149,6 @@ class FakeGitHub:
                 sha = parsed.path.removeprefix('/commits/').removesuffix('/pulls')
                 pulls = self.commit_pulls.get(sha, [])
                 return copy.deepcopy(pulls)
-            if path.startswith('/actions/workflows/ci.yml/runs'):
-                parsed = urllib.parse.urlsplit(path)
-                params = urllib.parse.parse_qs(parsed.query)
-                head_sha = params.get('head_sha', [''])[0]
-                event = params.get('event', [''])[0]
-                runs = self.ci_runs.get(head_sha)
-                if runs is None:
-                    return {'workflow_runs': []}
-                if isinstance(runs, dict):
-                    return copy.deepcopy(runs)
-                filtered = [run for run in runs if not event or run.get('event') == event]
-                return {'workflow_runs': copy.deepcopy(filtered)}
             if path.startswith('/actions/workflows/release.yml/runs'):
                 return {'workflow_runs': copy.deepcopy(self.release_runs)}
             if path.startswith('/actions/runs/') and '/jobs' in path:
@@ -551,32 +363,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('jobs.package.outputs.run_release', windows)
         self.assertIn('jobs.package.outputs.publish', windows)
         self.assertNotIn('build_linux', windows)
-    def test_pr138_same_version_cargo_feature_push_requires_full_release(self):
-        repo = self.folder / 'pr138'
-        before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=138, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1')
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=138)
-        self.api.files[head_sha]['windows/Cargo.toml'] += '# new Cargo feature contract\nrerank-timing = []\n'
-        self.api.files[head_sha]['windows/src/engine.rs'] = '// new product behavior\n'
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual(outputs, {
-            'tag': 'v0.16.1-beta.1',
-            'run_release': 'true',
-            'run_full_tests': 'true',
-            'reuse_source_commit': '',
-            'publish': 'false',
-            'reason': 'product_changes_require_full_release',
-        })
-        flow = self._eval_parent_workflow(
-            run_release=(outputs['run_release'] == 'true'),
-            publish_requested=(outputs['publish'] == 'true'),
-        )
-        self.assertEqual(flow, {'windows': True, 'publish': False})
     def test_release_channel_prerelease_change_on_published_tag_fails_closed(self):
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=140)
+        self.api.set_merged_pr(head_sha, pr_head_sha, pr_number=140)
         for label, version, before_pre, head_pre in [
             ('beta_to_non_prerelease', '0.16.1-beta.1', True, False),
             ('stable_to_prerelease', '0.16.0', False, True),
@@ -603,13 +392,40 @@ class ReleaseTests(unittest.TestCase):
                 'v0.16.1-beta.1',
             )
         self.assertEqual(self.api.writes, [])
+    def test_same_version_main_push_never_builds_even_with_product_changes(self):
+        # PR CI and local FULL/RELEASE cover ordinary merges; Actions builds only a new version.
+        before_sha, head_sha = 'c' * 40, 'e' * 40
+        repo = self.folder / 'same-version-product-change'
+        self._write_repo_version_tree(repo, '0.16.1-beta.1')
+        self.api.release = dict(draft=False, id=150, tag_name='v0.16.1-beta.1', body='published')
+        self.api.set_commit_files(before_sha, '0.16.1-beta.1', extra_cargo='old-feature = []\n')
+        def no_ci_or_tree_lookup(path):
+            if path.startswith(('/actions/', '/git/trees/', '/commits/')):
+                return AssertionError(f'unexpected post-merge verification lookup: {path}')
+            return None
+        self.api.fail_get = no_ci_or_tree_lookup
+        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
+        self.assertEqual((outputs['run_release'], outputs['run_full_tests'], outputs['publish'], outputs['reason']),
+                         ('false', 'false', 'false', 'existing_published_tag_no_release_needed'))
+        self.assertEqual(self.api.writes, [])
+    def test_ci_skips_documentation_only_pull_requests(self):
+        workflow = (r.ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        trigger = workflow.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
+        self.assertIn("    paths-ignore:\n      - '*.md'\n      - 'docs/**'\n"
+                      "      - '.github/ISSUE_TEMPLATE/**'\n      - '.github/pull_request_template.md'\n", trigger)
+        self.assertIn('  workflow_dispatch:', trigger)
+        jobs = re.findall(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
+        self.assertEqual(jobs, ['unit-tests'])
+        self.assertIn('pwsh -File scripts/test.ps1 -Level CI -CiSafe', workflow)
+        # Shipped licence and data notices are not documentation-only.
+        self.assertNotIn('LICENSES', trigger)
     def test_release_channel_recommended_stable_change_on_published_tag_fails_closed(self):
         repo = self.folder / 'channel-recommended-stable'
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
         self._write_repo_version_tree(repo, '0.16.1-beta.1', recommended_stable='0.16.1')
         self.api.release = dict(draft=False, id=142, tag_name='v0.16.1-beta.1', body='published beta.1')
         self.api.set_commit_files(before_sha, '0.16.1-beta.1', recommended_stable='0.16.0')
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=142)
+        self.api.set_merged_pr(head_sha, pr_head_sha, pr_number=142)
         with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*recommended_stable.*bump to a new version'):
             self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(self.api.writes, [])
@@ -622,7 +438,7 @@ class ReleaseTests(unittest.TestCase):
     def test_release_channel_unknown_field_on_published_tag_fails_closed(self):
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
         self.api.release = dict(draft=False, id=144, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=144)
+        self.api.set_merged_pr(head_sha, pr_head_sha, pr_number=144)
         # Unknown field added in current commit.
         repo = self.folder / 'channel-unknown-current'
         self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_channel={'rollout_tier': 'canary'})
@@ -643,7 +459,7 @@ class ReleaseTests(unittest.TestCase):
     def test_release_channel_other_non_version_setting_changes_fail_closed(self):
         before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
         self.api.release = dict(draft=False, id=145, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=145)
+        self.api.set_merged_pr(head_sha, pr_head_sha, pr_number=145)
         # Multiple non-version settings changed together.
         repo_multi = self.folder / 'channel-multi-change'
         self._write_repo_version_tree(repo_multi, '0.16.1', prerelease=False, recommended_stable='0.16.1')
@@ -673,250 +489,6 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r'release_channel_policy_conflict.*update_channel_note'):
                 self._run_plan_cli(repo_type, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(self.api.writes, [])
-    def test_main_push_without_merged_pr_cannot_skip_release(self):
-        repo = self.folder / 'direct-push-main'
-        before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=150, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1')
-        cases = [
-            ('direct_push_no_pr', []),
-            ('unmerged_pr', [{'number': 150, 'merged_at': None, 'merge_commit_sha': head_sha,
-                              'base': {'ref': 'main'}, 'head': {'sha': pr_head_sha}}]),
-            ('wrong_base_branch', [{'number': 150, 'merged_at': '2026-11-27T15:37:17Z', 'merge_commit_sha': head_sha,
-                                    'base': {'ref': 'develop'}, 'head': {'sha': pr_head_sha}}]),
-            ('mismatched_merge_sha', [{'number': 150, 'merged_at': '2026-11-27T15:37:17Z', 'merge_commit_sha': '9' * 40,
-                                       'base': {'ref': 'main'}, 'head': {'sha': pr_head_sha}}]),
-            ('ambiguous_multiple_prs', [
-                {'number': 150, 'merged_at': '2026-11-27T15:37:17Z', 'merge_commit_sha': head_sha,
-                 'base': {'ref': 'main'}, 'head': {'sha': pr_head_sha}},
-                {'number': 151, 'merged_at': '2026-11-27T15:38:17Z', 'merge_commit_sha': head_sha,
-                 'base': {'ref': 'main'}, 'head': {'sha': '2' * 40}},
-            ]),
-            ('pulls_lookup_404', None),
-        ]
-        for label, pulls in cases:
-            with self.subTest(case=label):
-                self.api.commit_pulls[head_sha] = pulls
-                outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-                self.assertEqual(outputs, {
-                    'tag': 'v0.16.1-beta.1',
-                    'run_release': 'true',
-                    'run_full_tests': 'true',
-                    'reuse_source_commit': '',
-                    'publish': 'false',
-                    'reason': 'pr_ci_unverified_release_required',
-                })
-                self.assertEqual(
-                    self._eval_parent_workflow(True, False),
-                    {'windows': True, 'publish': False},
-                )
-    def test_main_push_requires_successful_pr_ci_before_skipping_release(self):
-        repo = self.folder / 'pr-ci-trust'
-        before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        head_ref = 'feat/pr-ci-trust'
-        head_repo = 'HolyBearTW/shanjie-multiplatform'
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=160, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1')
-        self.api.files.setdefault(head_sha, {})[r.REQUIRED_CI_WORKFLOW] = DEFAULT_CI_WORKFLOW_TEXT
-        def make_run(run_id, status='completed', conclusion='success', event='pull_request',
-                     created_at='2026-11-27T15:30:00Z', run_attempt=1):
-            return {
-                'id': run_id, 'run_attempt': run_attempt, 'path': '.github/workflows/ci.yml',
-                'event': event, 'head_sha': pr_head_sha, 'head_branch': head_ref,
-                'repository': {'id': self.api.repository_id, 'full_name': self.api.repository},
-                'head_repository': {'id': 1445984360, 'full_name': head_repo},
-                'status': status, 'conclusion': conclusion, 'created_at': created_at,
-            }
-        unverified_cases = [
-            ('ci_run_missing', [], {}),
-            ('ci_run_in_progress', [make_run(10, status='in_progress', conclusion=None)], {}),
-            ('ci_run_failed', [make_run(11, conclusion='failure')], {}),
-            ('ci_run_cancelled', [make_run(12, conclusion='cancelled')], {}),
-            ('latest_ci_run_failed_after_earlier_success', [
-                make_run(13, conclusion='success', created_at='2026-11-27T15:20:00Z'),
-                make_run(14, conclusion='failure', created_at='2026-11-27T15:35:00Z'),
-            ], {13: [{'name': 'unit-tests', 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}]}),
-            ('only_workflow_dispatch_run', [make_run(15, event='workflow_dispatch')],
-             {15: [{'name': 'unit-tests', 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}]}),
-            ('required_job_missing', [make_run(16)],
-             {16: [{'name': 'other-job', 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}]}),
-            ('required_job_skipped', [make_run(17)],
-             {17: [{'name': 'unit-tests', 'run_attempt': 1, 'status': 'completed', 'conclusion': 'skipped'}]}),
-            ('jobs_payload_unavailable', [make_run(18)], {}),
-        ]
-        for label, runs, jobs_map in unverified_cases:
-            with self.subTest(case=label):
-                self.api.commit_pulls[head_sha] = [{
-                    'number': 160, 'state': 'closed', 'merged_at': '2026-11-27T15:37:17Z',
-                    'merge_commit_sha': head_sha, 'base': {'ref': 'main', 'sha': before_sha},
-                    'head': {'ref': head_ref, 'sha': pr_head_sha, 'repo': {'full_name': head_repo}},
-                }]
-                self.api.ci_runs[pr_head_sha] = runs
-                self.api.run_jobs = dict(jobs_map)
-                outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-                self.assertEqual(outputs['run_release'], 'true')
-                self.assertEqual(outputs['publish'], 'false')
-                self.assertEqual(outputs['reason'], 'pr_ci_unverified_release_required')
-        # Positive case: squash-merged PR where earlier CI failed and latest rerun passed allows skipping.
-        self.api.set_merged_pr_ci(
-            head_sha, pr_head_sha, pr_number=136, base_sha=before_sha,
-            head_ref=head_ref, head_repository=head_repo, run_id=101,
-            created_at='2026-11-24T17:15:00Z',
-        )
-        self.api.ci_runs[pr_head_sha].insert(0, make_run(100, conclusion='failure', created_at='2026-11-24T17:00:00Z'))
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual(outputs['run_release'], 'false')
-        self.assertEqual(outputs['publish'], 'false')
-        self.assertEqual(outputs['reason'], 'existing_published_tag_no_release_needed')
-    def test_pr_ci_lookup_api_failure_fails_closed(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=170, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=170, base_sha=before_sha, run_id=17001, artifact_id=17099)
-        http_403 = urllib.error.HTTPError('https://api.github.com/repos/o/r', 403, 'Forbidden', {}, None)
-        for label, target in [
-            ('pulls_api_error', '/pulls'),
-            ('ci_runs_api_error', '/actions/workflows/ci.yml/runs'),
-            ('ci_jobs_api_error', '/actions/runs/17001/jobs'),
-            ('ci_workflow_api_error', '/contents/.github/workflows/ci.yml'),
-            ('ci_contract_api_error', '/contents/scripts/test.ps1'),
-            ('ci_artifacts_api_error', '/actions/runs/17001/artifacts'),
-            ('main_commit_api_error', f'/git/commits/{head_sha}'),
-        ]:
-            with self.subTest(case=label):
-                self.api.fail_get = lambda path, needle=target: http_403 if needle in path else None
-                with self.assertRaises(urllib.error.HTTPError):
-                    r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.api.fail_get = None
-        self.api.fail_download = lambda artifact_id: http_403 if artifact_id == 17099 else None
-        with self.assertRaises(urllib.error.HTTPError):
-            r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.api.fail_download = None
-    def test_ci_workflow_records_and_uploads_ci_context_receipt(self):
-        workflow = (r.ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        jobs_section = workflow.split('\njobs:\n', 1)[1]
-        job_ids = re.findall(r'^  ([A-Za-z][A-Za-z0-9-]*):\n', jobs_section, flags=re.M)
-        self.assertEqual(job_ids, ['unit-tests'])
-        self.assertIn('Write CI context receipt', workflow)
-        self.assertIn('Upload CI context receipt', workflow)
-        self.assertIn("if: success() && github.event_name == 'pull_request'", workflow)
-        self.assertIn('python scripts/release.py ci-context --output build/ci-context/ci-context.json', workflow)
-        self.assertIn('name: ci-context-${{ github.run_id }}-${{ github.run_attempt }}', workflow)
-        self.assertIn('path: build/ci-context/ci-context.json', workflow)
-        self.assertIn('retention-days: 14', workflow)
-        self.assertLess(workflow.index('scripts/test.ps1 -Level CI -CiSafe'), workflow.index('Write CI context receipt'))
-        self.assertLess(workflow.index('Write CI context receipt'), workflow.index('Upload CI context receipt'))
-    def test_build_ci_context_in_shallow_merge_checkout_records_all_16_fields(self):
-        git_env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_CONFIG')}
-        git_env.update({
-            'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com',
-            'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.com',
-        })
-        origin = self.folder / 'ci-origin'
-        origin.mkdir()
-        def git(repo_dir, *args):
-            return subprocess.check_output(['git', '-C', str(repo_dir), *args], env=git_env, text=True).strip()
-        git(origin, 'init', '-b', 'main')
-        git(origin, 'config', 'core.autocrlf', 'false')
-        for rel_path, content in DEFAULT_CI_CONTRACT_FILES.items():
-            target = origin / rel_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content.encode('utf-8'))
-        (origin / 'app.txt').write_text('base\n', encoding='utf-8')
-        git(origin, 'add', '.')
-        git(origin, 'commit', '-m', 'base')
-        base_sha = git(origin, 'rev-parse', 'HEAD')
-        git(origin, 'checkout', '-b', 'pr-branch')
-        (origin / 'app.txt').write_text('feature\n', encoding='utf-8')
-        git(origin, 'add', 'app.txt')
-        git(origin, 'commit', '-m', 'pr change')
-        head_sha = git(origin, 'rev-parse', 'HEAD')
-        git(origin, 'checkout', 'main')
-        git(origin, 'merge', '--no-ff', 'pr-branch', '-m', 'synthetic pr merge')
-        merge_sha = git(origin, 'rev-parse', 'HEAD')
-        merge_tree_sha = git(origin, 'rev-parse', 'HEAD^{tree}')
-        shallow = self.folder / 'ci-shallow'
-        subprocess.check_call(
-            ['git', 'clone', '-c', 'core.autocrlf=false', '--depth', '1', origin.as_uri(), str(shallow)],
-            env=git_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        self.assertTrue((shallow / '.git/shallow').is_file())
-        report_file, junit_file = write_synthetic_ci_report(shallow, merge_sha)
-        output = shallow / 'build/ci-context/ci-context.json'
-        env = {
-            'CI_REPOSITORY': 'tavricccc/shanjie-multiplatform',
-            'CI_PULL_REQUEST_NUMBER': '138',
-            'CI_BASE_REF': 'main',
-            'CI_BASE_SHA': base_sha,
-            'CI_HEAD_REPOSITORY': 'HolyBearTW/shanjie-multiplatform',
-            'CI_HEAD_REF': 'feat/sync-upstream-reading-refills',
-            'CI_HEAD_SHA': head_sha,
-            'CI_RUN_ID': '46025531322',
-            'CI_RUN_ATTEMPT': '1',
-            'CI_JOB_NAME': 'unit-tests',
-        }
-        with mock.patch.dict(os.environ, git_env | env, clear=True):
-            with mock.patch.object(sys, 'argv', ['release.py', 'ci-context', '--root', str(shallow), '--output', str(output)]):
-                r.main()
-            receipt = json.loads(output.read_text(encoding='utf-8'))
-            self.assertEqual(set(receipt), r.CI_CONTEXT_KEYS)
-            expected_wf_sha = hashlib.sha256(DEFAULT_CI_WORKFLOW_TEXT.encode('utf-8')).hexdigest()
-            expected_contract_sha = r.compute_ci_test_contract_sha256(
-                {path: text.encode('utf-8') for path, text in DEFAULT_CI_CONTRACT_FILES.items()}
-            )
-            self.assertEqual(receipt, {
-                'repository': 'tavricccc/shanjie-multiplatform',
-                'pull_request_number': 138,
-                'base_ref': 'main',
-                'base_sha': base_sha,
-                'head_repository': 'HolyBearTW/shanjie-multiplatform',
-                'head_ref': 'feat/sync-upstream-reading-refills',
-                'head_sha': head_sha,
-                'checkout_sha': merge_sha,
-                'checkout_tree_sha': merge_tree_sha,
-                'checkout_parent_shas': [base_sha, head_sha],
-                'ci_workflow_sha256': expected_wf_sha,
-                'ci_test_contract_sha256': expected_contract_sha,
-                'test_command_identity': r.CI_TEST_COMMAND_IDENTITY,
-                'ctest_inventory': list(r.REQUIRED_CI_CTEST_NAMES),
-                'ctest_results': DEFAULT_CI_CTEST_RESULTS,
-                'ctest_junit_sha256': {'junit-windows-x64.xml': r.filehash(junit_file)},
-                'run_id': 46025531322,
-                'run_attempt': 1,
-                'job_name': 'unit-tests',
-                'test_result': 'success',
-            })
-            # CRLF working copy on Windows runners must still match the LF Git blob hash.
-            (shallow / '.github/workflows/ci.yml').write_bytes(DEFAULT_CI_WORKFLOW_TEXT.replace('\n', '\r\n').encode('utf-8'))
-            (shallow / 'scripts/test.ps1').write_bytes(DEFAULT_CI_CONTRACT_FILES['scripts/test.ps1'].replace('\n', '\r\n').encode('utf-8'))
-            crlf_receipt = r.build_ci_context(shallow, env)
-            self.assertEqual(crlf_receipt['ci_workflow_sha256'], expected_wf_sha)
-            self.assertEqual(crlf_receipt['ci_test_contract_sha256'], expected_contract_sha)
-            # Tampering with a test contract script before writing the receipt must be rejected.
-            (shallow / 'scripts/test.ps1').write_text('# tampered test driver\n', encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'Working tree CI test contract file differs'):
-                r.build_ci_context(shallow, env)
-            (shallow / 'scripts/test.ps1').write_bytes(DEFAULT_CI_CONTRACT_FILES['scripts/test.ps1'].encode('utf-8'))
-            # Missing CTest inventory or failed/skipped JUnit testcases must be rejected when generating a receipt.
-            bad_report, _ = write_synthetic_ci_report(
-                shallow, merge_sha, test_names=r.REQUIRED_CI_CTEST_NAMES[:-1],
-                run_dir_name='ci-20261128-210100-missing1',
-            )
-            with self.assertRaisesRegex(ValueError, 'incomplete or unexpected'):
-                r.build_ci_context(shallow, env, report_path=bad_report)
-            skipped_report, _ = write_synthetic_ci_report(
-                shallow, merge_sha,
-                junit_cases=[(name, '<skipped/>' if index == 0 else '') for index, name in enumerate(r.REQUIRED_CI_CTEST_NAMES)],
-                run_dir_name='ci-20261128-210200-skipped1',
-            )
-            with self.assertRaisesRegex(ValueError, 'failed or was skipped'):
-                r.build_ci_context(shallow, env, report_path=skipped_report)
-            # Tampering with the checked-out CI workflow before writing the receipt must be rejected.
-            (shallow / '.github/workflows/ci.yml').write_text('name: tampered\n', encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'Working tree CI workflow differs'):
-                r.build_ci_context(shallow, env)
     def test_github_download_artifact_strips_authorization_on_redirect(self):
         client = r.GitHub('tavricccc/shanjie-multiplatform', 'secret-token')
         redirect_url = 'https://pipelines.actions.githubusercontent.com/signed-zip'
@@ -952,329 +524,12 @@ class ReleaseTests(unittest.TestCase):
         with mock.patch.object(r.urllib.request, 'build_opener', return_value=ForbiddenOpener()):
             with self.assertRaises(urllib.error.HTTPError):
                 client.download_artifact(15211522986)
-    def test_pr_ci_matching_merge_tree_cannot_replace_functional_release(self):
-        repo = self.folder / 'pr138-exact-tree'
-        before_sha = 'c1cc71f36489f035d08edf34ca51b5fc6fb95870'
-        head_sha = 'ef1856d50bb4f0ac1c9a3f90004743b3b4394a2a'
-        pr_head_sha = '1c56c4efb5ac8431555cc1153c4a1caf424e4c40'
-        ci_checkout_sha = 'f8840f76d43f8e826dc62631b6255f7646635be8'
-        shared_tree_sha = 'c2f4d6ce3f312faece6d5e54bbe3accf5af89452'
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=138, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1')
-        self.api.set_merged_pr_ci(
-            head_sha, pr_head_sha, pr_number=138, base_sha=before_sha,
-            checkout_sha=ci_checkout_sha, tree_sha=shared_tree_sha, main_tree_sha=shared_tree_sha,
-        )
-        self.api.files[head_sha]['windows/Cargo.toml'] += '# new Cargo feature contract\nrerank-timing = []\n'
-        self.api.files[head_sha]['windows/src/engine.rs'] = '// new product behavior\n'
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual(outputs, {
-            'tag': 'v0.16.1-beta.1',
-            'run_release': 'true',
-            'run_full_tests': 'true',
-            'reuse_source_commit': '',
-            'publish': 'false',
-            'reason': 'product_changes_require_full_release',
-        })
-    def test_pr_head_same_but_main_advanced_after_ci_requires_full_release(self):
-        repo = self.folder / 'main-advanced-after-ci'
-        old_base_sha, advanced_before_sha = 'a' * 40, 'b' * 40
-        head_sha, pr_head_sha = 'e' * 40, '1' * 40
-        old_tree_sha, new_tree_sha = '3' * 40, '4' * 40
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=181, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(advanced_before_sha, '0.16.1-beta.1')
-        for label, pr_base_sha in [('pr_base_updated', advanced_before_sha), ('pr_base_stale', old_base_sha)]:
-            with self.subTest(case=label):
-                self.api.set_merged_pr_ci(
-                    head_sha, pr_head_sha, pr_number=181, base_sha=pr_base_sha,
-                    tree_sha=old_tree_sha, main_tree_sha=new_tree_sha,
-                    receipt_overrides={'base_sha': old_base_sha, 'checkout_parent_shas': [old_base_sha, pr_head_sha]},
-                )
-                outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', advanced_before_sha])
-                self.assertEqual(outputs['run_release'], 'true')
-                self.assertEqual(outputs['publish'], 'false')
-                self.assertEqual(outputs['reason'], 'pr_ci_unverified_release_required')
-    def test_pr_ci_artifact_missing_or_expired_requires_full_release(self):
-        repo = self.folder / 'artifact-missing'
-        before_sha, head_sha, pr_head_sha = 'c' * 40, 'e' * 40, '1' * 40
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=182, tag_name='v0.16.1-beta.1', body='published beta.1')
-        self.api.set_commit_files(before_sha, '0.16.1-beta.1')
-        # Case A: no ci-context artifact uploaded.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=182, base_sha=before_sha, include_artifact=False)
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual((outputs['run_release'], outputs['publish'], outputs['reason']),
-                         ('true', 'false', 'pr_ci_unverified_release_required'))
-        # Case B: artifact expired.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=182, base_sha=before_sha,
-                                  artifact_overrides={'expired': True})
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual((outputs['run_release'], outputs['publish'], outputs['reason']),
-                         ('true', 'false', 'pr_ci_unverified_release_required'))
-        # Case C: artifact download returns 404/None.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=182, base_sha=before_sha, artifact_id=18201)
-        self.api.artifact_zips.pop(18201, None)
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual((outputs['run_release'], outputs['publish'], outputs['reason']),
-                         ('true', 'false', 'pr_ci_unverified_release_required'))
-    def test_pr_ci_artifact_run_id_mismatch_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=183, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        # Receipt run_id differs from workflow run ID.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=183, base_sha=before_sha,
-                                  run_id=18301, receipt_overrides={'run_id': 99999})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_run_id_mismatch'))
-        # Artifact metadata workflow_run.id differs.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=183, base_sha=before_sha, run_id=18301)
-        self.api.run_artifacts[18301][0]['workflow_run']['id'] = 99999
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_artifact_run_mismatch'))
-    def test_pr_ci_artifact_attempt_mismatch_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=184, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        # Receipt inside attempt 2 artifact claims attempt 1.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=184, base_sha=before_sha,
-                                  run_id=18401, run_attempt=2, receipt_overrides={'run_attempt': 1})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_run_attempt_mismatch'))
-        # Only attempt 1 artifact exists while latest run is attempt 2.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=184, base_sha=before_sha,
-                                  run_id=18401, run_attempt=2, artifact_overrides={'name': 'ci-context-18401-1'})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_artifact_missing'))
-    def test_pr_ci_artifact_pr_number_mismatch_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=185, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=185, base_sha=before_sha,
-                                  receipt_overrides={'pull_request_number': 999})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_pr_number_mismatch'))
-    def test_pr_ci_artifact_tree_sha_mismatch_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=186, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=186, base_sha=before_sha,
-                                  tree_sha='5' * 40, main_tree_sha='6' * 40)
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_tree_sha_mismatch'))
-        # Artifact zip digest mismatch must also refuse skipping.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=186, base_sha=before_sha,
-                                  run_id=18602, tree_sha='5' * 40, main_tree_sha='5' * 40,
-                                  artifact_overrides={'digest': 'sha256:' + '0' * 64})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_artifact_digest_mismatch'))
-    def test_pr_ci_head_repository_mismatch_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=187, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        # Case A: workflow run head_repository differs from PR head repository.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=187, base_sha=before_sha, run_id=18701)
-        self.api.ci_runs[pr_head_sha][0]['head_repository'] = {'id': 999, 'full_name': 'OtherUser/shanjie-multiplatform'}
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_head_repository_mismatch'))
-        # Case B: receipt head_repository differs from PR head repository.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=187, base_sha=before_sha, run_id=18702,
-                                  receipt_overrides={'head_repository': 'OtherUser/shanjie-multiplatform'})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_head_repository_mismatch'))
-        # Case C: artifact repository_id differs from target repository.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=187, base_sha=before_sha, run_id=18703)
-        self.api.run_artifacts[18703][0]['workflow_run']['repository_id'] = 999999
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_context_artifact_repo_mismatch'))
-    def test_pr_ci_workflow_hash_mismatch_or_modified_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=188, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        # Case A: receipt ci_workflow_sha256 does not match trusted main ci.yml hash.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=188, base_sha=before_sha, run_id=18801,
-                                  receipt_overrides={'ci_workflow_sha256': '0' * 64})
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_workflow_hash_mismatch'))
-        # Case B: PR itself modified .github/workflows/ci.yml compared to before commit.
-        modified_ci = DEFAULT_CI_WORKFLOW_TEXT + '# modified in PR\n'
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=188, base_sha=before_sha, run_id=18802,
-                                  ci_workflow=modified_ci)
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_workflow_modified'))
-    def test_pr_ci_latest_attempt_failed_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=189, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        # Case A: attempt 1 succeeded with an artifact, but latest attempt 2 failed.
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=189, base_sha=before_sha,
-                                  run_id=18901, run_attempt=1, run_conclusion='success')
-        self.api.ci_runs[pr_head_sha][0]['run_attempt'] = 2
-        self.api.ci_runs[pr_head_sha][0]['conclusion'] = 'failure'
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                         (True, False, 'pr_ci_unverified_release_required', 'ci_run_conclusion:failure'))
-        # Case B: run reports attempt 2 success, but latest unit-tests job for attempt 2 failed (or only attempt 1 job exists).
-        for label, jobs in [
-            ('attempt2_job_failed', [{'id': 2, 'name': 'unit-tests', 'run_attempt': 2, 'status': 'completed', 'conclusion': 'failure'}]),
-            ('stale_attempt1_job_only', [{'id': 1, 'name': 'unit-tests', 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}]),
-        ]:
-            with self.subTest(case=label):
-                self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=189, base_sha=before_sha,
-                                          run_id=18902, run_attempt=2, jobs=jobs)
-                decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-                self.assertEqual((decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                                 (True, False, 'pr_ci_unverified_release_required', 'ci_required_job_not_succeeded'))
-    def test_ci_test_contract_paths_and_ctest_names_match_repository(self):
-        required_contract_files = {
-            '.github/workflows/ci.yml',
-            'CMakeLists.txt',
-            'CMakePresets.json',
-            'scripts/test.ps1',
-            'scripts/test-plan.psm1',
-            'scripts/test-support.psm1',
-            'scripts/test-mixed.ps1',
-            'scripts/ctest-case.ps1',
-            'scripts/release.py',
-            'tests/mixed_regression_cases.txt',
-        }
-        self.assertTrue(required_contract_files.issubset(set(r.CI_TEST_CONTRACT_PATHS)))
-        self.assertEqual(list(r.CI_TEST_CONTRACT_PATHS), sorted(set(r.CI_TEST_CONTRACT_PATHS)))
-        for rel_path in r.CI_TEST_CONTRACT_PATHS:
-            self.assertTrue((r.ROOT / rel_path).is_file(), f'Missing contract file: {rel_path}')
-        # The CI fixture executes these overlay generators before Cargo tests.
-        prepare_core = (r.ROOT / 'scripts/prepare-core.ps1').read_text(encoding='utf-8')
-        prepare_delegates = re.findall(r'& "\$PSScriptRoot/(prepare-[\w-]+\.ps1)"', prepare_core)
-        self.assertTrue(prepare_delegates)
-        self.assertTrue({f'scripts/{name}' for name in prepare_delegates}.issubset(r.CI_TEST_CONTRACT_PATHS))
-        cmake = (r.ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
-        cmake_ci_tests = sorted(re.findall(r'set_tests_properties\(([^\s\)]+) PROPERTIES LABELS "ci(?:;|")', cmake))
-        self.assertEqual(tuple(cmake_ci_tests), r.REQUIRED_CI_CTEST_NAMES)
-        plan_module = (r.ROOT / 'scripts/test-plan.psm1').read_text(encoding='utf-8')
-        fn_block = plan_module.split('function Assert-FixedCiSelection', 1)[1].split('\n}', 1)[0]
-        plan_ci_tests = sorted(re.findall(r"'([^']+)'", fn_block.split('\n', 2)[1]))
-        self.assertEqual(tuple(plan_ci_tests), r.REQUIRED_CI_CTEST_NAMES)
-    def test_pr_ci_contract_modification_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=190, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        for index, rel_path in enumerate(r.CI_TEST_CONTRACT_PATHS, start=1):
-            if rel_path == r.REQUIRED_CI_WORKFLOW:
-                continue  # The existing ci.yml mutation test covers its specific failure reason.
-            with self.subTest(path=rel_path):
-                self.api.files.pop(head_sha, None)
-                modified = DEFAULT_CI_CONTRACT_FILES[rel_path] + '# altered in PR\n'
-                self.api.set_merged_pr_ci(
-                    head_sha, pr_head_sha, pr_number=190, base_sha=before_sha,
-                    run_id=19000 + index, contract_files={rel_path: modified},
-                )
-                decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-                self.assertEqual(
-                    (decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                    (True, False, 'pr_ci_unverified_release_required', 'ci_test_contract_modified'),
-                )
-        # Receipt claiming a different ci_test_contract_sha256 than the trusted baseline must be rejected.
-        self.api.files.pop(head_sha, None)
-        self.api.set_merged_pr_ci(
-            head_sha, pr_head_sha, pr_number=190, base_sha=before_sha,
-            run_id=19090, receipt_overrides={'ci_test_contract_sha256': '0' * 64},
-        )
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual(
-            (decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-            (True, False, 'pr_ci_unverified_release_required', 'ci_test_contract_hash_mismatch'),
-        )
-        # Missing contract file at before commit must fail conservatively without skipping Release.
-        self.api.files.pop(head_sha, None)
-        self.api.set_merged_pr_ci(head_sha, pr_head_sha, pr_number=190, base_sha=before_sha, run_id=19091)
-        self.api.files[before_sha].pop('scripts/ctest-case.ps1', None)
-        decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-        self.assertEqual(
-            (decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-            (True, False, 'pr_ci_unverified_release_required', 'ci_test_contract_untrusted'),
-        )
-    def test_pr_ci_ctest_inventory_or_results_incomplete_requires_full_release(self):
-        before_sha, head_sha, pr_head_sha = 'c' * 40, self.config['sha'], '1' * 40
-        self.api.release = dict(draft=False, id=191, tag_name=self.config['tag'], body='published')
-        self.api.set_commit_files(before_sha, self.config['version'], recommended_stable=self.config['recommended_stable'])
-        bad_cases = [
-            ('missing_inventory_item', {'ctest_inventory': list(r.REQUIRED_CI_CTEST_NAMES[:-1])}, 'ci_ctest_inventory_incomplete'),
-            ('extra_inventory_item', {'ctest_inventory': list(r.REQUIRED_CI_CTEST_NAMES) + ['full.core-suite']}, 'ci_ctest_inventory_incomplete'),
-            ('duplicate_inventory_item', {'ctest_inventory': list(r.REQUIRED_CI_CTEST_NAMES[:-1]) + [r.REQUIRED_CI_CTEST_NAMES[0]]}, 'ci_ctest_inventory_incomplete'),
-            ('missing_result_item', {'ctest_results': copy.deepcopy(DEFAULT_CI_CTEST_RESULTS[:-1])}, 'ci_ctest_inventory_incomplete'),
-            ('failed_result_item', {'ctest_results': [dict(item, status='failed') if item['name'] == 'fast.rust.windows' else dict(item) for item in DEFAULT_CI_CTEST_RESULTS]}, 'ci_ctest_results_invalid'),
-            ('skipped_result_item', {'ctest_results': [dict(item, status='not-run') if item['name'] == 'fast.infrastructure' else dict(item) for item in DEFAULT_CI_CTEST_RESULTS]}, 'ci_ctest_results_invalid'),
-            ('wrong_preset_result', {'ctest_results': [dict(item, preset='windows-x86') if item['name'] == 'fast.rust.shared' else dict(item) for item in DEFAULT_CI_CTEST_RESULTS]}, 'ci_ctest_results_invalid'),
-            ('negative_duration_result', {'ctest_results': [dict(item, duration_seconds=-1.0) if item['name'] == 'fast.prepare-core' else dict(item) for item in DEFAULT_CI_CTEST_RESULTS]}, 'ci_ctest_results_invalid'),
-            ('nan_duration_result', {'ctest_results': [dict(item, duration_seconds=float('nan')) if item['name'] == 'fast.prepare-core' else dict(item) for item in DEFAULT_CI_CTEST_RESULTS]}, 'ci_ctest_results_invalid'),
-            ('empty_junit_hashes', {'ctest_junit_sha256': {}}, 'ci_ctest_results_invalid'),
-            ('invalid_junit_hash', {'ctest_junit_sha256': {'junit-windows-x64.xml': 'not-a-sha256'}}, 'ci_ctest_results_invalid'),
-        ]
-        for index, (label, overrides, expected_detail) in enumerate(bad_cases, start=1):
-            with self.subTest(case=label):
-                self.api.files.pop(head_sha, None)
-                self.api.set_merged_pr_ci(
-                    head_sha, pr_head_sha, pr_number=191, base_sha=before_sha,
-                    run_id=19100 + index, receipt_overrides=overrides,
-                )
-                decision = r.plan_release(self.api, self.config, verify=False, event_name='push', before=before_sha)
-                self.assertEqual(
-                    (decision['run_release'], decision['publish'], decision['reason'], decision['ci_trust_detail']),
-                    (True, False, 'pr_ci_unverified_release_required', expected_detail),
-                )
-    def test_pr138_same_contract_and_matching_tree_still_requires_full_release(self):
-        repo = self.folder / 'pr138-contract-verified'
-        before_sha = 'c1cc71f36489f035d08edf34ca51b5fc6fb95870'
-        head_sha = 'ef1856d50bb4f0ac1c9a3f90004743b3b4394a2a'
-        pr_head_sha = '1c56c4efb5ac8431555cc1153c4a1caf424e4c40'
-        ci_checkout_sha = 'f8840f76d43f8e826dc62631b6255f7646635be8'
-        shared_tree_sha = 'c2f4d6ce3f312faece6d5e54bbe3accf5af89452'
-        self._write_repo_version_tree(repo, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.release = dict(draft=False, id=138, tag_name='v0.16.1-beta.1', body='published beta.1')
-        real_contract = {path: (r.ROOT / path).read_bytes() for path in r.CI_TEST_CONTRACT_PATHS}
-        self.api.set_commit_files(
-            before_sha, '0.16.1-beta.1',
-            ci_workflow=real_contract[r.REQUIRED_CI_WORKFLOW], contract_files=real_contract,
-        )
-        self.api.set_merged_pr_ci(
-            head_sha, pr_head_sha, pr_number=138, base_sha=before_sha,
-            checkout_sha=ci_checkout_sha, tree_sha=shared_tree_sha, main_tree_sha=shared_tree_sha,
-            ci_workflow=real_contract[r.REQUIRED_CI_WORKFLOW], contract_files=real_contract,
-        )
-        self.api.files[head_sha]['windows/Cargo.toml'] += '# new Cargo feature contract\nrerank-timing = []\n'
-        self.api.files[head_sha]['windows/src/engine.rs'] = '// new product behavior\n'
-        outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
-        self.assertEqual(outputs, {
-            'tag': 'v0.16.1-beta.1',
-            'run_release': 'true',
-            'run_full_tests': 'true',
-            'reuse_source_commit': '',
-            'publish': 'false',
-            'reason': 'product_changes_require_full_release',
-        })
-        self.assertEqual(
-            self._eval_parent_workflow(True, False),
-            {'windows': True, 'publish': False},
-        )
     def test_pr139_version_bump_to_new_tag_runs_full_release_and_publishes(self):
         repo = self.folder / 'pr139'
         before_sha, head_sha = 'e' * 40, 'f' * 40
         self._write_repo_version_tree(repo, '0.16.1-beta.2', extra_cargo='rerank-timing = []\n')
         self.api.set_commit_files(before_sha, '0.16.1-beta.1', extra_cargo='rerank-timing = []\n')
-        self.api.set_merged_pr_ci(head_sha, '6'*40, pr_number=139, base_sha=before_sha)
+        self.api.set_merged_pr(head_sha, '6'*40, pr_number=139, base_sha=before_sha)
         with mock.patch.dict(os.environ, {'GITHUB_REF_NAME': 'pr/release-workflow-parallelization'}):
             outputs, _ = self._run_plan_cli(repo, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(outputs, {
@@ -1289,18 +544,6 @@ class ReleaseTests(unittest.TestCase):
             self._eval_parent_workflow(True, True),
             {'windows': True, 'publish': True},
         )
-    def test_non_product_notes_can_skip_but_unknown_input_tree_requires_full(self):
-        before,head=self.config['sha'], '6'*40
-        self.api.set_commit_files(before,self.config['version'],recommended_stable=self.config['recommended_stable'])
-        self.api.set_merged_pr_ci(head,'7'*40,base_sha=before)
-        self.api.files[head]['Changelog.md']='approved non-product release notes'
-        config=dict(self.config,sha=head)
-        self.api.release=dict(draft=False,id=199,tag_name=config['tag'],body='published')
-        decision=r.plan_release(self.api,config,event_name='push',before=before)
-        self.assertEqual((decision['run_release'],decision['run_full_tests'],decision['publish']),(False,False,False))
-        self.api.fail_get=lambda p: OSError('input tree unavailable') if p.startswith('/git/trees/') else None
-        decision=r.plan_release(self.api,config,event_name='push',before=before)
-        self.assertEqual((decision['run_release'],decision['run_full_tests'],decision['publish']),(True,True,False))
     def test_new_version_direct_push_cannot_publish_without_merged_pr_source(self):
         before='6'*40
         self.api.set_commit_files(before,'0.16.0-beta.1')
@@ -1309,7 +552,7 @@ class ReleaseTests(unittest.TestCase):
     def test_new_version_with_unreadable_before_keeps_full_release_without_reuse(self):
         head='6'*40
         config=dict(self.config,sha=head)
-        self.api.set_merged_pr_ci(head,'7'*40,base_sha='e'*40)
+        self.api.set_merged_pr(head,'7'*40,base_sha='e'*40)
         for label,before in [('missing_404','d'*40),('zero_sha','0'*40)]:
             with self.subTest(case=label):
                 decision=r.plan_release(self.api,config,event_name='push',before=before)
