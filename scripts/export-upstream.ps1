@@ -9,6 +9,7 @@ $upstreamLexiconBackports = @(
     'data/user-submitted-cli-goldens.patch'
     'data/user-submitted-digit-goldens.patch'
     'data/overlay-supplement.patch'
+    'data/overlay-supplement-cli-goldens.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
