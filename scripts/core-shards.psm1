@@ -1,7 +1,7 @@
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop
 
 function Get-CoreTestNames([string]$ProjectRoot) {
-    @(@('core','colloquial_overlay_bits','pack_layer','engine_pred_async') + @(Get-ChildItem "$ProjectRoot/upstream/shanjie/core/tests" -Filter *.rs |
+    @(@('core','colloquial_overlay_bits','pack_layer','engine_pred_async','word_boost') + @(Get-ChildItem "$ProjectRoot/upstream/shanjie/core/tests" -Filter *.rs |
         Where-Object BaseName -ne 'learn_store' | ForEach-Object BaseName) | Sort-Object -Unique)
 }
 
@@ -40,8 +40,8 @@ function Get-CoreShardPlan([string[]]$Names) {
 function Assert-CoreShardPlan([string[]]$Names,[object[]]$Shards) {
     $assigned=@($Shards | ForEach-Object tests)
     $expected=[Collections.Generic.HashSet[string]]::new([string[]]$Names,[StringComparer]::Ordinal)
-    if($Names.Count -ne 40 -or $expected.Count -ne $Names.Count -or $assigned.Count -ne $Names.Count -or !$expected.SetEquals([string[]]$assigned)){
-        throw 'All 40 upstream core test binaries must be assigned exactly once.'
+    if($Names.Count -ne 41 -or $expected.Count -ne $Names.Count -or $assigned.Count -ne $Names.Count -or !$expected.SetEquals([string[]]$assigned)){
+        throw 'All 41 upstream core test binaries must be assigned exactly once.'
     }
     if(($Shards.id -join ',') -cne 'cap,mixed,share,latency' -or ($Shards[0].tests -join ',') -cne 'engine_cap') {throw 'Invalid core shard identities or dedicated cap shard.'}
     foreach($name in 'engine_lm','engine_replay','engine_newword'){
@@ -88,7 +88,7 @@ function Assert-CoreTestBundle([string]$ProjectRoot,[string]$BundleRoot) {
     foreach($binary in $record.binaries){
         if(!$record.files.ContainsKey($binary.executable) -or !$binary.cases.Count){throw 'Core executable inventory is incomplete.'}
     }
-    if($record.binaries.Count -ne 40 -or @(Compare-Object (Get-CoreTestNames $ProjectRoot) @($record.binaries.name)).Count){throw 'Core binary inventory differs from the pinned upstream suite.'}
+    if($record.binaries.Count -ne 41 -or @(Compare-Object (Get-CoreTestNames $ProjectRoot) @($record.binaries.name)).Count){throw 'Core binary inventory differs from the pinned upstream suite.'}
     $record
 }
 
@@ -187,7 +187,7 @@ function Assert-CoreShardEvidence([string]$ProjectRoot,$Snapshot,[string]$Eviden
         }
     }
     if(!$seen.SetEquals([string[]](Get-CoreTestNames $ProjectRoot))){throw 'Upstream core suite coverage is incomplete.'}
-    Write-Host 'PASS all 40 core test binaries: exact shard ownership, executed assertions, logs, source and snapshot hashes verified.'
+    Write-Host 'PASS all 41 core test binaries: exact shard ownership, executed assertions, logs, source and snapshot hashes verified.'
 }
 
 Export-ModuleMember -Function Get-CoreTestNames,Get-CoreSourceFingerprint,Get-CoreShardPlan,Assert-CoreShardPlan,New-CoreTestBundle,Assert-CoreTestBundle,Invoke-CoreTestShard,Assert-CoreShardEvidence

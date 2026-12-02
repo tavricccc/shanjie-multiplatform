@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import release_evidence as evidence
 
 SCHEMA = 6
+CORE_TEST_COUNT = 41
 COSTS = json.loads(pathlib.Path(__file__).with_name('release-costs.json').read_bytes())
 TIMING_CORE = frozenset({'engine_fuzzy', 'engine_learn', 'engine_lm', 'engine_mixed',
                          'engine_newword', 'engine_predict', 'engine_replay', 'engine_rerank'})
@@ -134,7 +135,9 @@ def environment_matches(old, current, timing=False):
 def make_plan(inventories, identity, bundle, reused_core=None):
     rows=rows_from_inventories(inventories);reused_core=reused_core or {}
     names=[b['name'] for b in bundle['binaries']]
-    if len(names)!=40 or len(set(names))!=40 or not set(reused_core)<=set(names):raise ValueError('All 40 unique Core binaries are required')
+    name_set=set(names)
+    if len(names)!=CORE_TEST_COUNT or len(name_set)!=CORE_TEST_COUNT or 'word_boost' not in name_set or not set(reused_core)<=name_set:
+        raise ValueError(f'All {CORE_TEST_COUNT} unique Core binaries, including word_boost, are required')
     native=native_partitions(rows)
     core=core_partitions([n for n in names if n not in reused_core])
     return dict(schema=SCHEMA,source=identity,rows=rows,native=native,core=core,reused_core=reused_core,
@@ -410,7 +413,8 @@ def validate_core_results(plan, bundle, receipts, snapshot_hash, bundle_hash, so
             if row['arguments']!=bundle['skip_arguments']+[f"--test-threads={row['threads']}"] or row['threads']<1 or (name in LATENCY_ORDER and row['threads']!=1):
                 raise ValueError('Core parameters or isolated thread count changed')
             found[name]=row
-    if len(found)!=40 or set(found)!=set(expected):raise ValueError('All 40 Core binaries must be executed or proven reused exactly once')
+    if len(found)!=CORE_TEST_COUNT or 'word_boost' not in found or set(found)!=set(expected):
+        raise ValueError(f'All {CORE_TEST_COUNT} Core binaries, including word_boost, must be executed or proven reused exactly once')
     return found
 
 def validate_coverage(plan, report, read, bundle, snapshot_hash, bundle_hash, source=None, before_package=False, bind_current=None):
@@ -628,7 +632,7 @@ def main():
         collect_group(a.root,a.snapshot_root,a.evidence_root,a.partition,a.snapshot_hash)
     elif a.mode=='core-check':
         core=check_core(a.snapshot_root,a.evidence_root,a.snapshot_hash)
-        print(f"Verified all 40 Core binaries: {sum(r['executed'] for r in core.values())} executed, {sum(r['reused'] for r in core.values())} reused")
+        print(f"Verified all {len(core)} Core binaries: {sum(r['executed'] for r in core.values())} executed, {sum(r['reused'] for r in core.values())} reused")
     elif a.mode=='aggregate':
         a.output.write_text(json.dumps(aggregate(a.root,a.snapshot_root,a.evidence_root,a.snapshot_hash),indent=2,ensure_ascii=False),encoding='utf-8')
     else:
@@ -637,6 +641,6 @@ def main():
         cases,core=validate_coverage(plan,report,lambda p:read_local(a.root,p),json.loads(bundle),
                                      a.snapshot_hash,evidence.sha256(bundle),load_source(a.snapshot_root),a.before_package,
                                      bind_current=lambda row,env:make_bindings(a.root,a.snapshot_root,plan,row,env,declared_invocation(row)))
-        print(f'Complete CI RELEASE coverage: {len(cases)} native tests and 40 Core binaries')
+        print(f'Complete CI RELEASE coverage: {len(cases)} native tests and {len(core)} Core binaries')
 
 if __name__=='__main__':main()

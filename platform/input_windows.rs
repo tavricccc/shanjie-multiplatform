@@ -22,7 +22,7 @@ impl Engine {
         personal: Option<&Path>,
         packs: u32,
         shared_core: Option<&Lexicon>,
-        shared_tables: Option<(Option<Arc<DigitTable>>, Option<Option<Arc<MixedTable>>>, Option<Arc<EnglishTable>>, Option<Arc<AutoTable>>)>,
+        shared_tables: Option<(Option<Arc<DigitTable>>, Option<Option<Arc<MixedTable>>>, Option<Arc<EnglishTable>>, Option<Arc<AutoTable>>, Option<Arc<WordBoost>>)>,
     ) -> Result<Engine, EngineError> {
         if packs & !PACK_ALL != 0 { return Err(EngineError::LoadFailed); }
         let pack_dir = data.join("packs");
@@ -63,7 +63,9 @@ impl Engine {
         if !Demote::parse(&demote).is_some_and(|d| d.check(&lex)) { return Err(EngineError::LoadFailed); }
         let mut engine = Engine::with_lexicon(lex, layout);
         engine.data_dir = Some(data.to_path_buf());
-        if let Some((digit_table, mixed, en_table, auto_table)) = shared_tables {
+        engine.word_boost = load_word_boost(data, true, shared_tables.as_ref().and_then(|tables| tables.4.as_ref()))
+            .map_err(|_| EngineError::LoadFailed)?;
+        if let Some((digit_table, mixed, en_table, auto_table, _)) = shared_tables {
             engine.digit_table = digit_table;
             match mixed {
                 Some(table) => engine.mixed = table,

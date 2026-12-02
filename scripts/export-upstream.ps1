@@ -10,6 +10,7 @@ $upstreamLexiconBackports = @(
     'data/user-submitted-digit-goldens.patch'
     'data/overlay-supplement.patch'
     'data/overlay-supplement-cli-goldens.patch'
+    'data/word-boost.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
@@ -25,6 +26,7 @@ $upstreamCoreBackports = @(
     'platform/upstream/retire-overlay-score-tag.patch'
     'platform/upstream/retire-overlay-lm-tests.patch'
     'platform/upstream/supplement-prediction-tests.patch'
+    'platform/upstream/word-boost.patch'
 )
 
 function Export-Upstream([string]$Destination, [string[]]$Paths, [switch]$WithLexiconBackport, [switch]$WithCoreBackport) {

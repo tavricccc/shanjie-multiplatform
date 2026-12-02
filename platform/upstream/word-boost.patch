@@ -1,0 +1,1904 @@
+diff --git a/cli/src/bin/replay.rs b/cli/src/bin/replay.rs
+index b9e5ddf..530f021 100644
+--- a/cli/src/bin/replay.rs
++++ b/cli/src/bin/replay.rs
+@@ -4,7 +4,7 @@
+ //! shanjie-replay (--rows FILE | --dev N) [--profile chat|formal] [--no-tinylm] [--learn off|on] [--rerank each|final]
+ //!                [--learn-file FILE] [--learn-guard on|off] [--correct] [--colloquial FILE | --no-colloquial] [--no-reading-decode] [--rowstats FILE] [--keys FILE]
+ //!                [--firsts FILE] [--packs LIST] [--rerank-level conservative|standard|aggressive] [--sinit-stretches FILE]
+-//!                [--no-recur] [--no-pool-recur] [--no-tone3] [--key-times FILE]
++//!                [--no-recur] [--no-pool-recur] [--no-tone3] [--no-word-boost | --word-boost V] [--key-times FILE]
+ //!
+ //! A row's reading may hold the marks `，。？！：、` as tokens of their own (sent as the App sends them, so the mark stays in the composition).
+ //! `--rerank-level` (default standard, the App's) is evaluation only (`EPS_SINIT_FINE` 4, `EPS_SINIT_MID` 4 and `EPS_SINIT_COARSE` 2 are constants: docs/spec/learning.md §7.4);
+@@ -28,6 +28,10 @@
+ //! (`--no-recur` turns both off). `--key-times FILE` writes the microseconds of every `Engine::key` call and of each row's `set_left_context`
+ //! (`cli::replay::format_key_times`); the summary line does not change.
+ //!
++//! The word boost (docs/spec/decoder.md §4.8) is on when `data/lexicon/word-boost.tsv` is there (the engine reads it, as in the App): the tag then has
++//! `+wb:<first 8 hex of the file's SHA-256>` right after the reading marks. `--no-word-boost` (evaluation only, `Engine::set_word_boost(false, …)`) leaves the
++//! term and the mark out, the output of a data folder without the file; `--word-boost V` (evaluation only, V > 0, not with `--no-word-boost`, needs the
++//! file) replaces `WORD_BOOST` and the mark becomes `+wb:<sha8>:bV` off the default.
+ //! Third-tone and colloquial sandhi (docs/spec/decoder.md §6.6) are on, as in the App, and the tag ends `+t3c` after the reading marks; `--no-tone3` (evaluation only,
+ //! `Engine::set_tone3(false)`) turns it off and leaves the mark out.
+ use cli::common::{dev_rows, format_rowstats, load_lenient, read_rows, root};
+@@ -77,6 +81,7 @@ fn run() -> Result<(), String> {
+     let (mut sinit_stretches, mut key_times, mut recur) = (None::<String>, None::<String>, true);
+     let mut pool_recur = true;
+     let mut tone3 = true;
++    let (mut word_boost, mut word_boost_value) = (true, None::<f64>);
+     let (mut learn_file, mut guard) = (None::<String>, true);
+     let (mut colloquial, mut no_colloquial, mut reading_decode) = (None::<String>, false, true);
+     let (mut packs_mask, mut packs_given) = (cli::replay::PACKS, false);
+@@ -117,6 +122,8 @@ fn run() -> Result<(), String> {
+             "--no-colloquial" => no_colloquial = true,
+             "--no-reading-decode" => reading_decode = false,
+             "--no-recur" => recur = false,
++            "--no-word-boost" => word_boost = false,
++            "--word-boost" => word_boost_value = Some(val()?.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or("--word-boost takes a number above 0")?),
+             "--no-pool-recur" => pool_recur = false,
+             "--no-tone3" => tone3 = false,
+             "--key-times" => key_times = Some(val()?),
+@@ -151,6 +158,9 @@ fn run() -> Result<(), String> {
+             _ => return Err("unknown argument".into()),
+         }
+     }
++    if word_boost_value.is_some() && !word_boost {
++        return Err("--word-boost cannot be combined with --no-word-boost".into());
++    }
+     let profile = match profile_name.as_str() {
+         "chat" => Profile::Chat,
+         "formal" => Profile::Formal,
+@@ -221,6 +231,10 @@ fn run() -> Result<(), String> {
+     e.set_learn_guard(guard);
+     e.set_reading_decode(reading_decode);
+     e.set_recur(recur);
++    if word_boost_value.is_some() && !e.word_boost_loaded() {
++        return Err("--word-boost needs data/lexicon/word-boost.tsv".into());
++    }
++    e.set_word_boost(word_boost, word_boost_value.unwrap_or(core::lm::WORD_BOOST));
+     e.set_pool_recur(pool_recur);
+     e.set_tone3(tone3).map_err(|_| "set_tone3 failed")?;
+     let tag = format!(
+@@ -243,7 +257,7 @@ fn run() -> Result<(), String> {
+             (true, false) => "+recur",
+             (true, true) => "+recur+pr",
+         },
+-        e.reading_tag(),
++        e.reading_tag() + &e.word_boost_tag(),
+         if tone3 { "+t3c" } else { "" },
+     );
+     let tag = if cfg.strict { format!("{tag}+strict") } else { tag };
+diff --git a/cli/src/common.rs b/cli/src/common.rs
+index 3bca426..3066b2d 100644
+--- a/cli/src/common.rs
++++ b/cli/src/common.rs
+@@ -9,6 +9,12 @@ pub fn root() -> PathBuf {
+     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+ }
+ 
++/// The summary-line mark of the checkout's word-boost table at the default value (`+wb:<first 8 hex of data/lexicon/word-boost.tsv>`,
++/// docs/spec/decoder.md §4.8), "" without the file: the tests that pin a default tag build it with this, so a new row in the table moves no pin.
++pub fn word_boost_mark() -> String {
++    fs::read(root().join("data/lexicon/word-boost.tsv")).map_or(String::new(), |b| format!("+wb:{}", &sha256_hex(&b)[..8]))
++}
++
+ /// S2v lenient table: SHANJIE_VARIANTS if set, else the repo's eval/variants.tsv; missing or bad is an error.
+ pub fn load_lenient() -> Result<Lenient, String> {
+     // An empty value counts as unset, same as the Python reference (`os.environ.get(...) or default`).
+diff --git a/cli/src/main.rs b/cli/src/main.rs
+index f9dd283..d2da8e0 100644
+--- a/cli/src/main.rs
++++ b/cli/src/main.rs
+@@ -1,10 +1,10 @@
+ use cli::common::{dev_rows, dev_rows_raw, format_rowstats, levenshtein, load_accept, load_forms, load_forms_v2, load_lenient, read_rows, read_rows_raw, root, three_field_rows};
+ use core::colloquial::{self, Colloquial};
+-use core::engine::{Engine, Key, KeyKind, Layout, ResetMode, capping_overlay_detailed, load_lexicon_extra_detailed, load_reading_decode, load_lexicon_packs_detailed, read_packs_detailed, PACK_ACG, PACK_BEAUTY, PACK_FILES, PACK_IT, PACK_MEME, PACK_OOV, PACK_QUOTES};
++use core::engine::{Engine, Key, KeyKind, Layout, ResetMode, capping_overlay_detailed, load_lexicon_extra_detailed, load_reading_decode, load_word_boost, load_lexicon_packs_detailed, read_packs_detailed, PACK_ACG, PACK_BEAUTY, PACK_FILES, PACK_IT, PACK_MEME, PACK_OOV, PACK_QUOTES};
+ use core::eval::*;
+ use core::learn::{context_key, SENTINEL};
+ use core::fuzzy::FUZZY_ALL;
+-use core::lm::{decode_from_fuzzy_scored, history, pool_order, rerank_pool, CappedLexicon, Demote, Lm, Profile, RecurGrams};
++use core::lm::{decode_from_fuzzy_scored, history, pool_order, rerank_pool, CappedLexicon, Demote, Lm, Profile, RecurGrams, WORD_BOOST};
+ use core::tinylm::{manual_mask, KnPairing, RerankLevel, TinyLm, TinyLmError, BATCH, TOPK};
+ use core::predict::{parse_units, predict, units_of, units_str, Index, Mode, Unit};
+ use core::{decode_beam, Error, Lexicon, NoLearning, Syls, BEAM_S1};
+@@ -406,6 +406,11 @@ struct RowOut {
+ /// `path_readings` maps a sandhi word to its lexicon reading; the tag ends `+t3c` after the reading marks (`+uc` too). `--no-tone3` (evaluation only) hands the switch off
+ /// to the table function and leaves the mark out: the output is byte for byte that of the tree before the feature. `--tone3-delta D` (evaluation only, D >= 0, not with
+ /// `--no-tone3`) replaces `DELTA_TONE3`; off the default the mark is `+t3c:dD`.
++/// The word boost (docs/spec/decoder.md §4.8) is on when `data/lexicon/word-boost.tsv` is there, as in the App: the table is read and checked by
++/// `core::engine::load_word_boost` (the engine's own function; a row that breaks a rule stops the run naming the line; with `--no-names` its `school-list`
++/// rows are left out) and the tag gains `+wb:<first 8 hex of the file's SHA-256>` right after the reading marks. `--no-word-boost` (evaluation only) does not
++/// read the file: the output is byte for byte that of a data folder without it, the tag included. `--word-boost V` (evaluation only, V > 0, not with
++/// `--no-word-boost`, needs the file) replaces `WORD_BOOST`; off the default the mark is `+wb:<sha8>:bV`.
+ /// Colloquial sandhi (docs/spec/decoder.md §6.6, §8.7) rides the same switch, hence the `c` of the mark: the position table carries the neutral syllables too, and the
+ /// `colloq` rows are read. `--neutral-delta D` (evaluation only, D >= 0, not with `--no-tone3`) replaces `DELTA_NEUTRAL`; off the default the mark gets `:nD`.
+ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+@@ -456,6 +461,8 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+     // `--unseen-ceiling K` (evaluation only, `CappedLexicon::with_packs_ceil`): a generated overlay word the model never saw is scored at most
+     // log10(K / N). The summary line gets `+uc:K`; without the option the output is unchanged.
+     let mut unseen_ceil = None::<f64>;
++    // docs/spec/decoder.md §4.8: the word-boost table is read unless `--no-word-boost`; `--word-boost V` (evaluation only, V > 0) replaces `WORD_BOOST`.
++    let (mut word_boost, mut word_boost_value) = (true, None::<f64>);
+     let mut it = args.iter();
+     while let Some(a) = it.next() {
+         let mut val = || it.next().cloned().ok_or_else(|| "missing option value".to_string());
+@@ -525,6 +532,8 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+             "--no-pool-recur" => pool_recur = false,
+             "--pool-mask-diff" => pool_mask_diff = Some(val()?),
+             "--no-reading-decode" => reading_decode = false,
++            "--no-word-boost" => word_boost = false,
++            "--word-boost" => word_boost_value = Some(val()?.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or("--word-boost takes a number above 0")?),
+             "--no-tone3" => tone3 = false,
+             "--tone3-delta" => {
+                 delta_t3 = val()?.parse::<f64>().ok().filter(|d| d.is_finite() && *d >= 0.0).ok_or("--tone3-delta takes a number of at least 0")?;
+@@ -577,6 +586,9 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+     if neutral_delta.is_some() && !tone3 {
+         return Err("--neutral-delta cannot be combined with --no-tone3".into());
+     }
++    if word_boost_value.is_some() && !word_boost {
++        return Err("--word-boost cannot be combined with --no-word-boost".into());
++    }
+     // Before the lexicon is loaded: the `colloq` rows' scores move with it.
+     core::tone3::set_neutral_delta(neutral_delta);
+     // The sound penalty only exists on a fuzzy-sound bit; without one the option would silently change nothing.
+@@ -704,6 +716,20 @@ fn run_lm(args: &[String], len: &Lenient) -> Result<(), String> {
+     } else {
+         (capped, String::new())
+     };
++    // The word-boost table (docs/spec/decoder.md §4.8), the engine's own loader; its mark follows the reading marks.
++    let wb = if word_boost { load_word_boost(&dir, names, None).map_err(|e| e.to_string())? } else { None };
++    if word_boost_value.is_some() && wb.is_none() {
++        return Err("--word-boost needs data/lexicon/word-boost.tsv".into());
++    }
++    let (capped, rd_tag) = match &wb {
++        Some(wb) => {
++            let capped = capped.with_word_boost(wb);
++            capped.set_word_boost(true, word_boost_value.unwrap_or(WORD_BOOST));
++            let tag = rd_tag + &capped.word_boost_tag().unwrap_or_default();
++            (capped, tag)
++        }
++        None => (capped, rd_tag),
++    };
+ 
+     // `--accept` ties to the rows' original text; read here, where `dev` and `rows_file` are still whole (the holdout was refused above).
+     let raw_rows = match (&accept, dev, &rows_file) {
+diff --git a/cli/tests/colloq.rs b/cli/tests/colloq.rs
+index 96fce0c..f80f9c5 100644
+--- a/cli/tests/colloq.rs
++++ b/cli/tests/colloq.rs
+@@ -110,10 +110,12 @@ fn tags() {
+         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+         summary(&String::from_utf8(o.stdout).unwrap()).to_string()
+     };
+-    assert!(line(&[]).contains("+rm+rn+t3c  {'n': 2, 'top1': 2,"), "{}", line(&[]));
+-    assert!(line(&["--neutral-delta", "4"]).contains("+rm+rn+t3c  {"), "the default: no mark");
+-    assert!(line(&["--neutral-delta", "1.5"]).contains("+rm+rn+t3c:n1.5  {"));
+-    assert!(line(&["--tone3-delta", "2", "--neutral-delta", "1.5"]).contains("+rm+rn+t3c:d2:n1.5  {"));
++    // The sandhi mark follows the reading marks and the word-boost table's mark (docs/spec/decoder.md §4.8).
++    let wb = cli::common::word_boost_mark();
++    assert!(line(&[]).contains(&format!("+rm+rn{wb}+t3c  {{'n': 2, 'top1': 2,")), "{}", line(&[]));
++    assert!(line(&["--neutral-delta", "4"]).contains(&format!("+rm+rn{wb}+t3c  {{")), "the default: no mark");
++    assert!(line(&["--neutral-delta", "1.5"]).contains(&format!("+rm+rn{wb}+t3c:n1.5  {{")));
++    assert!(line(&["--tone3-delta", "2", "--neutral-delta", "1.5"]).contains(&format!("+rm+rn{wb}+t3c:d2:n1.5  {{")));
+     assert!(!with(&["--no-tone3", "--neutral-delta", "1.5"]).status.success());
+     assert!(!with(&["--neutral-delta", "-1"]).status.success());
+     let off = line(&["--no-tone3", "--fuzzy", "0"]);
+diff --git a/cli/tests/colloquial.rs b/cli/tests/colloquial.rs
+index a45e5ea..9829db5 100644
+--- a/cli/tests/colloquial.rs
++++ b/cli/tests/colloquial.rs
+@@ -109,8 +109,9 @@ fn row25(dir: &Path) -> String {
+ fn no_option_is_byte_identical_to_before() {
+     let d = tmp("golden");
+     // `--no-reading-decode` and `--no-recur`: the decoder without the reading term (docs/spec/decoder.md §5) and without the context recurrence term
+-    // (docs/spec/decoder.md §4.6), and `--no-tone3` (without third-tone sandhi, docs/spec/decoder.md §6.6): the binary these hashes were taken from
+-    let o = full_run(&d, &BASE, &["16"], &["--no-reading-decode", "--no-recur", "--no-tone3"]);
++    // (docs/spec/decoder.md §4.6), `--no-tone3` (without third-tone sandhi, docs/spec/decoder.md §6.6) and `--no-word-boost` (without the word boost,
++    // docs/spec/decoder.md §4.8): the binary these hashes were taken from
++    let o = full_run(&d, &BASE, &["16"], &["--no-reading-decode", "--no-recur", "--no-tone3", "--no-word-boost"]);
+     let h = |s: &str| sha256_hex(s.as_bytes());
+     assert_eq!(h(&o.dump), "ea7dac7b34a98ba85be7cab65e0c67cc41331981c127af618a50b12b08b184c7");
+     assert_eq!(h(&o.words), "5c8e89a037daa1056ac9295d95995c8504c70a529272621cc45dcaf312a26bc9");
+@@ -227,7 +228,7 @@ fn the_term_applies_at_every_strength() {
+         let new = full_run(&a, &BASE[..9], &set, &[&extra[..], &["--colloquial-core", TABLE]].concat());
+         assert_eq!(chosen(&new.sc), with, "{level}: the level's own cell");
+         let rl = if level == "standard" { String::new() } else { format!("+rl:{level}") };
+-        assert!(new.stdout.contains(&format!("{rl}+acg+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {{")), "{level}: {}", new.stdout);
++        assert!(new.stdout.contains(&format!("{rl}+acg+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn{}+t3c  {{", cli::common::word_boost_mark())), "{level}: {}", new.stdout);
+         if let Some(plain) = without {
+             let old = full_run(&b, &BASE[..9], &set, &extra);
+             assert_eq!(chosen(&old.sc), plain, "{level}: the header triple, no term");
+@@ -301,7 +302,8 @@ fn the_colloquial_term_stands_alone() {
+     for out in [&with.stdout, &off.stdout] {
+         assert!(out.contains("+colloq:81c2470d") && !out.contains("+rc"), "{out}");
+     }
+-    assert!(with.stdout.contains("+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {") && off.stdout.contains("+colloq:81c2470d+t3c  {"), "{}{}", with.stdout, off.stdout);
++    let wb = cli::common::word_boost_mark();
++    assert!(with.stdout.contains(&format!("+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn{wb}+t3c  {{")) && off.stdout.contains(&format!("+colloq:81c2470d{wb}+t3c  {{")), "{}{}", with.stdout, off.stdout);
+     let mut args: Vec<String> = BASE[..9].iter().map(|s| s.to_string()).collect();
+     args.extend(["--rows".to_string(), rows.clone(), "--colloquial-core".to_string(), TABLE.to_string(), "--no-reading-channel".to_string()]);
+     let o = run(&args);
+diff --git a/cli/tests/golden.rs b/cli/tests/golden.rs
+index 3bd7957..b8cefa2 100644
+--- a/cli/tests/golden.rs
++++ b/cli/tests/golden.rs
+@@ -9,9 +9,9 @@ fn run(args: &[&str]) -> String {
+ /// `run` for the LM-mode goldens that the Python reference (`reference/proto/lm_eval.py`) produced: Python has no reading term
+ /// (docs/spec/decoder.md §5), so they are compared with `--no-reading-decode`, the decoder it implements. The shipping default, which has the term,
+ /// is pinned by `shipping_default_matches_its_rust_only_pins`. Python has no context-recurrence term either: `--no-recur`; nor third-tone sandhi
+-/// (docs/spec/decoder.md §6.6): `--no-tone3`.
++/// (docs/spec/decoder.md §6.6): `--no-tone3`; nor the word boost (docs/spec/decoder.md §4.8): `--no-word-boost`.
+ fn run_py(args: &[&str]) -> String {
+-    run(&[args, &["--no-reading-decode", "--no-recur", "--no-tone3"]].concat())
++    run(&[args, &["--no-reading-decode", "--no-recur", "--no-tone3", "--no-word-boost"]].concat())
+ }
+ 
+ #[test]
+@@ -113,6 +113,8 @@ fn lm_context_mode_matches_golden_byte_for_byte() {
+ /// The default has the context recurrence term (docs/spec/decoder.md §4.6), so every line's tag has `+recur` (the n-gram-only lines too: `--context` builds
+ /// the set from the row's context column), and the shipping lines also its pool weight (docs/spec/semantic-rerank.md §3.1.1: `+recur+pr`, which picks the
+ /// same rows here: no context of these sets reaches 32 characters with a recurring pair in a pool).
++/// The default reads the word-boost table (docs/spec/decoder.md §4.8), so every line's tag has `+wb:<sha8 of data/lexicon/word-boost.tsv>` after the reading
++/// marks: regenerate too when that file or `WORD_BOOST` changes.
+ #[test]
+ fn shipping_default_matches_its_rust_only_pins() {
+     let (lm, root) = (lm_path(), concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+@@ -361,8 +363,8 @@ fn kn_side_file_beside_the_model_is_announced_and_can_be_turned_off() {
+     let (lm, rows) = (format!("{root}/eval/golden/kn-tiny/bigram.sjlm"), std::env::temp_dir().join(format!("shanjie-kn-rows-{}.txt", std::process::id())));
+     std::fs::write(&rows, "|他占|ㄊㄚ ㄓㄢˋ\n").unwrap();
+     let args = |extra: &[&'static str]| {
+-        // the tags are lm_eval.py's: no reading term (docs/spec/decoder.md §5), no third-tone sandhi (§6.6)
+-        let mut a = vec!["--lm", lm.as_str(), "--profile", "chat", "--rows", rows.to_str().unwrap(), "--name", "t", "--no-reading-decode", "--no-tone3"];
++        // the tags are lm_eval.py's: no reading term (docs/spec/decoder.md §5), no third-tone sandhi (§6.6), no word boost (§4.8)
++        let mut a = vec!["--lm", lm.as_str(), "--profile", "chat", "--rows", rows.to_str().unwrap(), "--name", "t", "--no-reading-decode", "--no-tone3", "--no-word-boost"];
+         a.extend(extra);
+         run(&a)
+     };
+@@ -389,8 +391,8 @@ fn each_profile_reads_only_its_own_trigram_table() {
+     let (lm, rows) = (dir.join("bigram.sjlm"), dir.join("rows.txt"));
+     std::fs::write(&rows, "|他占|ㄊㄚ ㄓㄢˋ\n").unwrap();
+     let go = |extra: &[&str]| {
+-        // the tags are lm_eval.py's: no reading term (docs/spec/decoder.md §5), no third-tone sandhi (§6.6)
+-        let mut a = vec!["--lm", lm.to_str().unwrap(), "--rows", rows.to_str().unwrap(), "--name", "t", "--no-reading-decode", "--no-tone3"];
++        // the tags are lm_eval.py's: no reading term (docs/spec/decoder.md §5), no third-tone sandhi (§6.6), no word boost (§4.8)
++        let mut a = vec!["--lm", lm.to_str().unwrap(), "--rows", rows.to_str().unwrap(), "--name", "t", "--no-reading-decode", "--no-tone3", "--no-word-boost"];
+         a.extend(extra);
+         let out = Command::new(env!("CARGO_BIN_EXE_shanjie-eval")).args(&a).output().unwrap();
+         (out.status.success(), String::from_utf8(out.stdout).unwrap())
+diff --git a/cli/tests/reading_decode.rs b/cli/tests/reading_decode.rs
+index a822ae4..b5ae60f 100644
+--- a/cli/tests/reading_decode.rs
++++ b/cli/tests/reading_decode.rs
+@@ -87,7 +87,7 @@ fn args<'a>(profile: &'a str, tinylm: bool, rows: &'a str) -> Vec<&'a str> {
+ 
+ /// `--no-reading-decode`: the summary line (tag, n, top1, oracle@64, top1_sha256) of eight settings is that of main before the term existed, and (macOS only:
+ /// the f64 dump values round differently under the Linux libm) so is the dump of four. The tag has no `+rd`, `+rx`, `+rm` or `+rn`. `--no-recur` too: main had
+-/// no context recurrence term either (docs/spec/decoder.md §4.6).
++/// no context recurrence term either (docs/spec/decoder.md §4.6), and `--no-word-boost`: nor the word boost (docs/spec/decoder.md §4.8).
+ #[test]
+ fn no_reading_decode_is_what_main_printed() {
+     let dir = tmp("off");
+@@ -95,7 +95,7 @@ fn no_reading_decode_is_what_main_printed() {
+         let rows = format!("eval/bench/suite-v1/{set}.txt");
+         let dump = dir.0.join(format!("{profile}-{set}-{tinylm}.dump")).to_string_lossy().into_owned();
+         let mut a = args(profile, tinylm, &rows);
+-        a.extend(["--dump", &dump, "--no-reading-decode", "--no-recur", "--no-tone3"]);
++        a.extend(["--dump", &dump, "--no-reading-decode", "--no-recur", "--no-tone3", "--no-word-boost"]);
+         let o = run(&a);
+         assert!(o.status.success(), "{}", text(&o.stderr));
+         let line = text(&o.stdout);
+@@ -119,7 +119,7 @@ fn exempt_sha8() -> String {
+ /// typing76 with the small model aside, `FORMAL_TYPING76_DEFAULT`: the term acts on other rows, see the next test).
+ #[test]
+ fn every_setting_ends_its_tag_with_rd_and_rx() {
+-    let want = format!("+rd+rx:{}+rm+rn+t3c  {{'n': ", exempt_sha8());
++    let want = format!("+rd+rx:{}+rm+rn{}+t3c  {{'n': ", exempt_sha8(), cli::common::word_boost_mark());
+     for (profile, tinylm, set, _n, _top1, _o64, sha) in BEFORE {
+         let rows = format!("eval/bench/suite-v1/{set}.txt");
+         let o = run(&args(profile, tinylm, &rows));
+@@ -226,7 +226,7 @@ fn a_reading_table_of_the_built_in_values_changes_nothing() {
+             (text(&o.stdout), std::fs::read(d).unwrap(), std::fs::read(r).unwrap())
+         };
+         let (off, on) = (go(false), go(true));
+-        assert!(!off.0.contains("+rt") && on.0.contains(&format!("+rd+rx:{}+rm+rn+rt:{sha8}+t3c  {{", exempt_sha8())), "{}", on.0);
++        assert!(!off.0.contains("+rt") && on.0.contains(&format!("+rd+rx:{}+rm+rn+rt:{sha8}{}+t3c  {{", exempt_sha8(), cli::common::word_boost_mark())), "{}", on.0);
+         assert_eq!(on.0.replace(&format!("+rt:{sha8}"), ""), off.0, "{profile} {tinylm} {set}: summary");
+         assert!(on.1 == off.1 && on.2 == off.2, "{profile} {tinylm} {set}: dump / rowstats");
+     }
+diff --git a/cli/tests/replay.rs b/cli/tests/replay.rs
+index 3df0aad..0ab3589 100644
+--- a/cli/tests/replay.rs
++++ b/cli/tests/replay.rs
+@@ -448,7 +448,8 @@ fn reading_decode_replay_agrees_with_the_cli() {
+         let (rep_on, rep_off) = (run(replay, &["--rows", rows, "--profile", profile]), run(replay, &["--rows", rows, "--profile", profile, "--no-reading-decode"]));
+         assert_eq!(sha_of(&on), sha_of(&rep_on), "{profile}: the replay's engine decodes like the CLI");
+         assert_eq!(sha_of(&off), sha_of(&rep_off), "{profile}: --no-reading-decode");
+-        assert!(on.contains(&format!("+rd+rx:{sha8}+rm+rn+t3c  {{")) && rep_on.contains(&format!("+rd+rx:{sha8}+rm+rn+t3c  {{")), "{profile}: {on}{rep_on}");
++        let wb = cli::common::word_boost_mark();
++        assert!(on.contains(&format!("+rd+rx:{sha8}+rm+rn{wb}+t3c  {{")) && rep_on.contains(&format!("+rd+rx:{sha8}+rm+rn{wb}+t3c  {{")), "{profile}: {on}{rep_on}");
+         assert!(!off.contains("+rd") && !rep_off.contains("+rd") && !rep_off.contains("+rx"), "{profile}: {off}{rep_off}");
+     }
+     // the reading-channel switch is gone from the replay too
+diff --git a/cli/tests/tinylm.rs b/cli/tests/tinylm.rs
+index f59b33f..2faf967 100644
+--- a/cli/tests/tinylm.rs
++++ b/cli/tests/tinylm.rs
+@@ -77,7 +77,8 @@ fn another_ngram_model_is_refused() {
+     let line = text(&ok.stdout);
+     let sha8 = &core::eval::sha256_hex(&std::fs::read(&patched).unwrap())[..8];
+     let rx8 = &core::eval::sha256_hex(&std::fs::read(root().join("data/lexicon/std-exempt.tsv")).unwrap())[..8];
+-    assert!(line.starts_with(&format!("## {}  lm-chat+tl:{sha8}+rd+rx:{rx8}+rm+rn+t3c  {{", rows.file_name().unwrap().to_string_lossy())), "{line}");
++    let wb = cli::common::word_boost_mark();
++    assert!(line.starts_with(&format!("## {}  lm-chat+tl:{sha8}+rd+rx:{rx8}+rm+rn{wb}+t3c  {{", rows.file_name().unwrap().to_string_lossy())), "{line}");
+     std::fs::remove_dir_all(dir).unwrap();
+     std::fs::remove_file(rows).unwrap();
+ }
+diff --git a/cli/tests/tone3.rs b/cli/tests/tone3.rs
+index 1e4a9ab..8d2dfdf 100644
+--- a/cli/tests/tone3.rs
++++ b/cli/tests/tone3.rs
+@@ -130,9 +130,11 @@ fn tags_and_the_off_arm_with_fuzzy_0() {
+     let on = with(&[]);
+     assert!(on.status.success());
+     let s = String::from_utf8(on.stdout).unwrap();
+-    assert!(summary(&s).contains("+rm+rn+t3c  {"), "{s}");
++    // The sandhi mark follows the reading marks and the word-boost table's mark (docs/spec/decoder.md §4.8).
++    let wb = cli::common::word_boost_mark();
++    assert!(summary(&s).contains(&format!("+rm+rn{wb}+t3c  {{")), "{s}");
+     let d = String::from_utf8(with(&["--tone3-delta", "1.5"]).stdout).unwrap();
+-    assert!(summary(&d).contains("+rm+rn+t3c:d1.5  {"), "{d}");
++    assert!(summary(&d).contains(&format!("+rm+rn{wb}+t3c:d1.5  {{")), "{d}");
+     assert!(!with(&["--no-tone3", "--tone3-delta", "1.5"]).status.success());
+     assert!(!with(&["--no-tone3"]).status.success(), "premise: off without --fuzzy, the row stops the run as before");
+     let off = with(&["--no-tone3", "--fuzzy", "0"]);
+diff --git a/cli/tests/word_boost.rs b/cli/tests/word_boost.rs
+new file mode 100644
+index 0000000..9f57d5c
+--- /dev/null
++++ b/cli/tests/word_boost.rs
+@@ -0,0 +1,148 @@
++//! The word boost in the two CLIs (docs/spec/decoder.md §4.8, docs/spec/evaluation.md): `data/lexicon/word-boost.tsv` is read by default and marked
++//! `+wb:<sha8>` right after the reading marks; `--no-word-boost` leaves the term and the mark out; `--word-boost V` replaces `WORD_BOOST` and the mark
++//! becomes `+wb:<sha8>:bV` off the default; `--no-names` leaves the table's `school-list` rows out and keeps its `base` rows. On the school check
++//! set (eval/dev/names/schools.txt), the n-gram alone.
++use core::lm::WORD_BOOST;
++use std::path::{Path, PathBuf};
++use std::process::{Command, Output};
++
++fn root() -> PathBuf {
++    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
++}
++const ROWS: &str = "eval/dev/names/schools.txt";
++const EVAL: &str = env!("CARGO_BIN_EXE_shanjie-eval");
++const REPLAY: &str = env!("CARGO_BIN_EXE_shanjie-replay");
++
++fn run(bin: &str, args: &[&str]) -> Output {
++    assert!(root().join("data/lm/bigram.sjlm").exists(), "data/lm/ is needed: see tests/golden.rs and data/*.sha256");
++    Command::new(bin).args(args).current_dir(root()).output().unwrap()
++}
++/// The summary line of a run that must succeed: (tag, the rest of the line).
++fn line(bin: &str, args: &[&str]) -> (String, String) {
++    let o = run(bin, args);
++    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
++    let out = String::from_utf8(o.stdout).unwrap();
++    let mut it = out.trim_end().splitn(3, "  ");
++    let (_, tag, rest) = (it.next().unwrap(), it.next().unwrap().to_string(), it.next().unwrap().to_string());
++    (tag, rest)
++}
++fn top1(rest: &str) -> usize {
++    rest.split("'top1': ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap()
++}
++fn sha8() -> String {
++    core::eval::sha256_hex(&std::fs::read(root().join("data/lexicon/word-boost.tsv")).unwrap())[..8].to_string()
++}
++fn eval(extra: &[&str]) -> (String, String) {
++    let mut args = vec!["--lm", "data/lm/bigram.sjlm", "--profile", "chat", "--rows", ROWS];
++    args.extend(extra);
++    line(EVAL, &args)
++}
++
++struct Dir(PathBuf);
++impl Drop for Dir {
++    fn drop(&mut self) {
++        let _ = std::fs::remove_dir_all(&self.0);
++    }
++}
++
++#[test]
++fn eval_marks_the_table_and_the_two_options_switch_and_change_it() {
++    let wb = format!("+wb:{}", sha8());
++    let (tag, rest) = eval(&[]);
++    let (tag_off, rest_off) = eval(&["--no-word-boost"]);
++    assert!(!tag_off.contains("+wb"), "{tag_off}");
++    assert!(tag_off.ends_with("+rm+rn+t3c"), "premise: the reading marks, then the sandhi mark: {tag_off}");
++    assert_eq!(tag, tag_off.replace("+rm+rn+t3c", &format!("+rm+rn{wb}+t3c")), "the mark follows the reading marks");
++    if WORD_BOOST == 0.0 {
++        assert_eq!(rest, rest_off, "at value 0 the table changes no pick");
++    } else {
++        let v = WORD_BOOST.to_string();
++        assert_eq!(eval(&["--word-boost", &v]), (tag.clone(), rest.clone()), "the default value given: the line without the option");
++    }
++    // Another value: the mark says so, and the picks move (the n-gram alone puts few of these rows first).
++    let (tag_v, rest_v) = eval(&["--word-boost", "2"]);
++    if WORD_BOOST != 2.0 {
++        assert_eq!(tag_v, tag.replace(&wb, &format!("{wb}:b2")));
++    }
++    assert!(top1(&rest_v) > top1(&rest_off) + 5, "{rest_off} -> {rest_v}");
++    let (tag_q, _) = eval(&["--word-boost", "0.25"]);
++    if WORD_BOOST != 0.25 {
++        assert!(tag_q.contains(&format!("{wb}:b0.25+t3c")), "{tag_q}");
++    }
++    assert_ne!(tag_q, tag_v, "two grid values, two tags");
++    // Without the reading term the mark still stands where the reading marks would end.
++    let (tag_nr, _) = eval(&["--no-reading-decode"]);
++    assert!(tag_nr.ends_with(&format!("{wb}+t3c")) && !tag_nr.contains("+rd"), "{tag_nr}");
++}
++
++#[test]
++fn eval_refuses_bad_option_values_and_the_two_options_together() {
++    for args in [&["--word-boost", "0"][..], &["--word-boost", "-1"], &["--word-boost", "x"], &["--word-boost", "inf"], &["--word-boost", "1", "--no-word-boost"], &["--word-boost"]] {
++        let mut all = vec!["--lm", "data/lm/bigram.sjlm", "--profile", "chat", "--rows", ROWS];
++        all.extend(args);
++        let o = run(EVAL, &all);
++        assert!(!o.status.success() && o.stdout.is_empty(), "{args:?}");
++    }
++}
++
++/// With the names layer (the default) a `school-list` row acts like a `base` row. `--no-names`: the run does not fail on the `school-list` rows
++/// (they are left out), the `base` rows still act, and the school-list word (which the lexicon then lacks as an entry) is not boosted.
++#[test]
++fn eval_school_list_rows_act_with_the_names_layer_and_are_left_out_without_it() {
++    let d = Dir(std::env::temp_dir().join(format!("shanjie-cli-word-boost-{}", std::process::id())));
++    let _ = std::fs::remove_dir_all(&d.0);
++    std::fs::create_dir_all(&d.0).unwrap();
++    let picks_of = |names: bool, extra: &[&str], name: &str| {
++        let f = d.0.join(name);
++        let mut args = vec!["--picks", f.to_str().unwrap()];
++        if !names {
++            args.push("--no-names");
++        }
++        args.extend(extra);
++        let (tag, rest) = eval(&args);
++        let firsts: Vec<String> = std::fs::read_to_string(&f).unwrap().lines().map(|l| l.split('\t').nth(2).unwrap().to_string()).collect();
++        (tag, top1(&rest), firsts)
++    };
++    let rows = std::fs::read_to_string(root().join(ROWS)).unwrap();
++    let at = |w: &str| rows.lines().position(|l| l.split('|').nth(1) == Some(w)).unwrap_or_else(|| panic!("{w} is a row of the check set"));
++    let (_, _, with_on) = picks_of(true, &["--word-boost", "2"], "names-on.tsv");
++    let (_, _, with_off) = picks_of(true, &["--no-word-boost"], "names-off.tsv");
++    assert_eq!((with_off[at("藝大")].as_str() == "藝大", with_on[at("藝大")].as_str()), (false, "藝大"), "a school-list row, the names layer loaded");
++    assert_eq!((with_off[at("屏大")].as_str() == "屏大", with_on[at("屏大")].as_str()), (false, "屏大"), "a base row, the names layer loaded");
++    let picks = |extra: &[&str], name: &str| picks_of(false, extra, name);
++    let (tag, n_on, on) = picks(&["--word-boost", "2"], "on.tsv");
++    let (tag_off, n_off, off) = picks(&["--no-word-boost"], "off.tsv");
++    assert!(tag.contains("-nonames") && tag.contains("+wb:") && !tag_off.contains("+wb:"), "{tag} {tag_off}");
++    assert!(n_on > n_off + 5, "the base rows act without the names layer: {n_off} -> {n_on}");
++    assert_eq!((off[at("屏大")].as_str() == "屏大", on[at("屏大")].as_str()), (false, "屏大"), "a base row");
++    assert_eq!(on[at("藝大")], off[at("藝大")], "the school-list row is left out with the layer");
++}
++
++/// The replay builds the real engine, which reads the table itself: the same mark at the same place, the same two options.
++#[test]
++fn replay_marks_the_table_and_takes_the_two_options() {
++    let wb = format!("+wb:{}", sha8());
++    let replay = |extra: &[&str]| {
++        let mut args = vec!["--rows", ROWS, "--profile", "chat", "--no-tinylm"];
++        args.extend(extra);
++        line(REPLAY, &args)
++    };
++    let (tag, rest) = replay(&[]);
++    let (tag_off, rest_off) = replay(&["--no-word-boost"]);
++    assert!(!tag_off.contains("+wb") && tag_off.ends_with("+rm+rn+t3c"), "{tag_off}");
++    assert_eq!(tag, tag_off.replace("+rm+rn+t3c", &format!("+rm+rn{wb}+t3c")));
++    if WORD_BOOST == 0.0 {
++        assert_eq!(rest, rest_off);
++    }
++    let (tag_v, rest_v) = replay(&["--word-boost", "2"]);
++    if WORD_BOOST != 2.0 {
++        assert_eq!(tag_v, tag.replace(&wb, &format!("{wb}:b2")));
++    }
++    assert!(top1(&rest_v) > top1(&rest_off) + 5, "{rest_off} -> {rest_v}");
++    for args in [&["--word-boost", "0"][..], &["--word-boost", "1", "--no-word-boost"]] {
++        let mut all = vec!["--rows", ROWS, "--profile", "chat", "--no-tinylm"];
++        all.extend(args);
++        let o = run(REPLAY, &all);
++        assert!(!o.status.success() && o.stdout.is_empty(), "{args:?}");
++    }
++}
+diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+index 12c02bb..bd8f776 100644
+--- a/core/include/shanjie.h
++++ b/core/include/shanjie.h
+@@ -73,6 +73,13 @@
+  *  - data_dir must hold rerank-protect.tsv (docs/spec/lexicon-and-packs.md §2.12): `word TAB reading TAB note` rows, words the semantic rerank may not take
+  *    out of the n-gram's first choice. No score or entry changes. shanjie_engine_new / _new_packs read it with the lexicon: missing, unreadable,
+  *    malformed, or a row whose word is not in the lexicon under that reading fails with 3. shanjie_engine_load_lm does not read it again.
++ *  - data_dir may hold word-boost.tsv (docs/spec/decoder.md §4.8, optional): `word TAB reading TAB layer TAB note` rows (layer `base` or
++ *    `school-list`), words whose term gains one fixed value each time a path of the n-gram decoder uses them under that reading (so the
++ *    display and the n-gram scores of a rerank job hold it; the candidate window and the prediction row do not).
++ *    No entry and no lexicon score changes. Missing: the feature is off and nothing is reported. There but unreadable, malformed, a
++ *    (reading, word) twice, a `base` row that is a row of neither mcbpmf-data.txt nor overlay-add.tsv, or a `school-list` row that is no
++ *    `school-list` row of names-add.tsv: shanjie_engine_new / _new_packs fail with 3. shanjie_engine_load_lm does not read it again. No
++ *    switch, setting or function of its own.
+  *  - Load the LM once at startup while the composition is empty: loading does not recompute the
+  *    current display; the next change to the composition decodes with the new model.
+  *  - shanjie_engine_reset (both modes) and the automatic reset after code 4 clear the composition only;
+diff --git a/core/src/engine.rs b/core/src/engine.rs
+index c3e44f7..08917d1 100644
+--- a/core/src/engine.rs
++++ b/core/src/engine.rs
+@@ -9,7 +9,7 @@ use crate::predict::{
+     Mode, Unit,
+ };
+ use crate::fuzzy::{FUZZY_ADJACENT, FUZZY_ALL, FUZZY_ONE_SYM};
+-use crate::lm::{decode_segment_fuzzy, history, pool_order, rerank_pool, fuzzy_path, CappedLexicon, DecodedWord, Demote, End, Learn, Lm, Profile, RecurGrams, Scored, Scoring, Sinit, SinitLayer};
++use crate::lm::{decode_segment_fuzzy, history, pool_order, rerank_pool, fuzzy_path, CappedLexicon, DecodedWord, Demote, End, Learn, Lm, Profile, RecurGrams, Scored, Scoring, Sinit, SinitLayer, WordBoost, WordBoostRow};
+ use crate::trigram::TriMemo;
+ use crate::digits::DigitTable;
+ use crate::english_next::EnglishTable;
+@@ -959,6 +959,9 @@ pub struct Shared {
+     digit_table: Option<Arc<DigitTable>>,
+     en_table: Option<Arc<EnglishTable>>,
+     auto_table: Option<Arc<AutoTable>>,
++    /// The word-boost table the source engine checked against the lexicon files (docs/spec/decoder.md §4.8): reused when `word-boost.tsv` still
++    /// holds the bytes it was read from.
++    word_boost: Option<Arc<WordBoost>>,
+ }
+ 
+ impl Shared {
+@@ -1100,6 +1103,13 @@ pub struct Engine {
+     /// Whether the decoder adds the reading term (docs/spec/decoder.md §5; default on, the App's behavior). Off only from
+     /// `set_reading_decode`, an evaluation switch for `shanjie-replay --no-reading-decode`; not in shanjie.h.
+     reading_decode: bool,
++    /// The word-boost table (docs/spec/decoder.md §4.8), read when the engine is built (`word-boost.tsv`; `None`: no file, the feature is off)
++    /// and given to the capped lexicon by every `load_lm`, which does not read the file again.
++    word_boost: Option<Arc<WordBoost>>,
++    /// Evaluation only (`set_word_boost`, `shanjie-replay --no-word-boost` and `--word-boost V`; not in shanjie.h): whether the table applies
++    /// (default on) and the value of one use of a row (default `lm::WORD_BOOST`).
++    word_boost_on: bool,
++    word_boost_value: f64,
+     /// Whether rerank jobs are made (default off since S7c-2c, docs/spec/semantic-rerank.md §1.2; `set_rerank`).
+     /// `load_tinylm` leaves it as it is.
+     rerank_on: bool,
+@@ -1528,6 +1538,78 @@ pub fn load_reading_decode(lex: &Lexicon, data_dir: &Path) -> Result<crate::read
+     Ok(rd.with_mass_from_reader(lex, open()?).map_err(fail)?.with_syllable_norm(lex))
+ }
+ 
++/// The word-boost table in the data directory (docs/spec/decoder.md §4.8): optional; absent leaves the feature off.
++pub const WORD_BOOST_FILE: &str = "word-boost.tsv";
++
++/// The tag of the names-layer rows a `school-list` row of the word-boost table may name (docs/spec/lexicon-and-packs.md §3).
++const SCHOOL_LIST_TAG: &str = "school-list";
++
++/// The word-boost table of `data_dir` (docs/spec/decoder.md §4.8), the one function the engine (`Engine::new*`) and the evaluation CLI call.
++/// `Ok(None)` when the file is not there (the feature is off, the decoder is the one without it). A file that is there must hold: a row that
++/// breaks the format (`WordBoost::parse_rows`), a `base` row whose (reading, word) is a row of neither `mcbpmf-data.txt` nor `overlay-add.tsv`
++/// (a `colloq` row does not count), or a `school-list` row whose (reading, word) is not a `school-list` row of `names-add.tsv` is a parse
++/// error naming the line; a file that cannot be read is a read error. With `names` false (the CLI's evaluation-only `--no-names`; the engine
++/// always passes true) the `school-list` rows are left out unchecked, and the `base` rows are checked and kept as always. The three files
++/// are read line by line, only those a row needs (about 45 ms for the shipped base and overlay on the development Mac, measured 2026-12-01;
++/// ponytail: it is the read of their 26 MB, a prefilter on the line's start saved 8 ms of it; fold the check into `load_lm`'s own passes
++/// over these files if engine creation needs the time back). `reuse`: a table already checked against the same data files (`Shared`); when the file's
++/// bytes are the ones it was read from, it is returned and no lexicon file is read.
++pub fn load_word_boost(data_dir: &Path, names: bool, reuse: Option<&Arc<WordBoost>>) -> Result<Option<Arc<WordBoost>>, LoadError> {
++    let path = data_dir.join(WORD_BOOST_FILE);
++    let text = match read_file(path.clone()) {
++        Ok(t) => t,
++        Err(LoadError::Read { kind: std::io::ErrorKind::NotFound, .. }) => return Ok(None),
++        Err(e) => return Err(e),
++    };
++    if let Some(wb) = reuse.filter(|wb| wb.sha256() == crate::eval::sha256_hex(text.as_bytes())) {
++        return Ok(Some(wb.clone()));
++    }
++    let bad = |detail: String| LoadError::Parse { path: path.clone(), detail };
++    let rows: Vec<WordBoostRow> = WordBoost::parse_rows(&text).map_err(bad)?.into_iter().filter(|r| names || !r.school).collect();
++    // (reading with `-` between the syllables, word) of every row of each layer, and which of them a file of its layer held (a key is in one
++    // layer only: `parse_rows` refuses it twice).
++    let key = |r: &WordBoostRow| (r.syls.join("-"), r.word.clone());
++    let keys = |school: bool| -> Vec<(String, String)> { rows.iter().filter(|r| r.school == school).map(key).collect() };
++    let (want, want_school) = (keys(false), keys(true));
++    let mut found: HashSet<(String, String)> = HashSet::new();
++    // The table is a few dozen rows: a scan of them per line, an allocation only for a hit.
++    let mut hit = |want: &[(String, String)], r: &str, w: &str| {
++        if want.iter().any(|(wr, ww)| ww == w && wr == r) {
++            found.insert((r.to_string(), w.to_string()));
++        }
++    };
++    if !want.is_empty() {
++        // As `Builder::feed_base_line` reads the base (three whitespace-separated fields; `#` and `_` lines are no rows).
++        stream_lines(data_dir.join("mcbpmf-data.txt"), |line| {
++            let mut it = line.split_whitespace();
++            if let (Some(r), Some(w), Some(_), None, false) = (it.next(), it.next(), it.next(), it.next(), line.starts_with(['#', '_'])) {
++                hit(&want, r, w);
++            }
++        })?;
++        stream_lines(data_dir.join("overlay-add.tsv"), |line| {
++            let mut it = line.split('\t');
++            if let (Some(r), Some(w), Some(_), Some(tag)) = (it.next(), it.next(), it.next(), it.next()) {
++                if tag != crate::tone3::COLLOQ_TAG {
++                    hit(&want, r, w);
++                }
++            }
++        })?;
++    }
++    if !want_school.is_empty() {
++        stream_lines(data_dir.join(NAMES_FILE), |line| {
++            let mut it = line.split('\t');
++            if let (Some(r), Some(w), Some(_), Some(SCHOOL_LIST_TAG)) = (it.next(), it.next(), it.next(), it.next()) {
++                hit(&want_school, r, w);
++            }
++        })?;
++    }
++    if let Some(r) = rows.iter().find(|r| !found.contains(&key(r))) {
++        let why = if r.school { "a school-list row whose word under this reading is no school-list row of names-add.tsv" } else { "a base row whose word under this reading is in neither mcbpmf-data.txt nor overlay-add.tsv" };
++        return Err(bad(format!("line {}: {why}", r.line)));
++    }
++    Ok(Some(Arc::new(WordBoost::new(rows, &text))))
++}
++
+ /// The overlay text the lexicon is parsed with: `overlay-add.tsv` then `sandhi-add.tsv`, with a line
+ /// break between them even if the first lacks a trailing one. Appends in place
+ /// with an exact reserve: peak RSS of the engine_lm production replay (2026-10-04) was 373 MB before S2r,
+@@ -1577,6 +1659,7 @@ impl Engine {
+             return Err(EngineError::LoadFailed);
+         }
+         e.data_dir = Some(data_dir.to_path_buf());
++        e.word_boost = load_word_boost(data_dir, true, shared.and_then(|s| s.word_boost.as_ref())).map_err(|_| EngineError::LoadFailed)?;
+         // Optional (docs/spec/english-mixed.md §7.2, §7.8): a missing or malformed table leaves the digit feature off and says nothing.
+         e.digit_table = match shared {
+             Some(s) => s.digit_table.clone(),
+@@ -1627,6 +1710,7 @@ impl Engine {
+             digit_table: self.digit_table.clone(),
+             en_table: self.en_table.clone(),
+             auto_table: self.auto_table.clone(),
++            word_boost: self.word_boost.clone(),
+         })
+     }
+ 
+@@ -1720,6 +1804,9 @@ impl Engine {
+             rerank_on: false,
+             colloquial: None,
+             reading_decode: true,
++            word_boost: None,
++            word_boost_on: true,
++            word_boost_value: crate::lm::WORD_BOOST,
+             rerank_level: RerankLevel::Standard,
+             learn_guard: true,
+             guard_skips: 0,
+@@ -1894,6 +1981,30 @@ impl Engine {
+         }
+     }
+ 
++    /// Evaluation only (`shanjie-replay --no-word-boost`, `--word-boost V`; not in shanjie.h): with `on` false the decoder does not add the
++    /// word boost (docs/spec/decoder.md §4.8), the arithmetic of an engine whose data directory has no `word-boost.tsv`; `value` replaces
++    /// `lm::WORD_BOOST` for one use of a row. It reaches the model already loaded and the next `load_lm`; the pending job is dropped like
++    /// any decoding change.
++    pub fn set_word_boost(&mut self, on: bool, value: f64) {
++        self.setting_changed();
++        self.invalidate();
++        (self.word_boost_on, self.word_boost_value) = (on, value);
++        if let Some(st) = &self.lm {
++            st.capped.set_word_boost(on, value);
++        }
++    }
++
++    /// The summary tag of the word-boost table the decoder uses now (`+wb:<sha8>`, `:b<V>` after it off the default value; empty without a
++    /// model, without a table or with it switched off): what `shanjie-replay` prints.
++    pub fn word_boost_tag(&self) -> String {
++        self.lm.as_ref().and_then(|st| st.capped.word_boost_tag()).unwrap_or_default()
++    }
++
++    /// Whether the data directory had a word-boost table when the engine was built (tests).
++    pub fn word_boost_loaded(&self) -> bool {
++        self.word_boost.is_some()
++    }
++
+     /// Evaluation only (`shanjie-replay --no-recur`): with `false` the decoder does not get the context recurrence set (docs/spec/decoder.md §4.6), the arithmetic without the term; the set itself is kept and cleared as before. The pending job is dropped like any decoding change.
+     pub fn set_recur(&mut self, on: bool) {
+         self.setting_changed();
+@@ -2505,6 +2616,11 @@ impl Engine {
+             None => capped.with_reading(load_reading_decode(&self.lex, dir).map_err(|_| EngineError::LoadFailed)?),
+         };
+         capped.set_reading_active(self.reading_decode);
++        let capped = match &self.word_boost {
++            Some(wb) => capped.with_word_boost(wb),
++            None => capped,
++        };
++        capped.set_word_boost(self.word_boost_on, self.word_boost_value);
+         // Built now, not at the first key: the index takes hundreds of ms (docs/spec/prediction.md §3.1).
+         capped.predict_index(&lm);
+         self.lm = Some(LmState { lm, capped: Arc::new(capped) });
+@@ -6474,8 +6590,10 @@ mod shared_fields {
+     #[test]
+     fn shared_holds_only_models_tables_and_the_data_folder() {
+         fn fields(s: Shared) {
+-            let Shared { data_dir, lex_core, capped_core, lm, tinylm, colloquial, reading, src_pack_single, digit_table, en_table, auto_table } = s;
++            let Shared { data_dir, lex_core, capped_core, lm, tinylm, colloquial, reading, src_pack_single, digit_table, en_table, auto_table, word_boost } = s;
+             let _: Option<Arc<AutoTable>> = auto_table;
++            // The word-boost table: the rows of the data folder's word-boost.tsv and that file's hash, no user input.
++            let _: Option<Arc<WordBoost>> = word_boost;
+             // The always-on lexicon and its capped entries: built from the data folder's files, no user input.
+             let _: (Arc<Lexicon>, Arc<crate::lm::CappedCore>) = (lex_core, capped_core);
+             let _: (PathBuf, Arc<Lm>, Option<Arc<TinyLm>>, Option<Arc<ColloquialTable>>) = (data_dir, lm, tinylm, colloquial);
+diff --git a/core/src/ffi.rs b/core/src/ffi.rs
+index 77da262..7a86b94 100644
+--- a/core/src/ffi.rs
++++ b/core/src/ffi.rs
+@@ -466,7 +466,7 @@ pub unsafe extern "C" fn shanjie_engine_reset(
+ /// S2c. Loads the bigram model at `path` (with `classes.sjc` beside it, and a `kn.sjkn` Kneser-Ney side file if one
+ /// exists there: a broken or mismatching one fails the load with code 3, a valid one changes the scoring; the app
+ /// ships one since model-v6; likewise the two optional trigram tables beside it, `trigram.sjt3` (the formal profile's) and `trigram-chat.sjt3` (the chat
+-/// profile's), each a failure with code 3 when broken, both shipped by the app), reading `data_dir/overlay-add.tsv`, `names-add.tsv`, `demote.tsv`, `variant-order.tsv` and `std-exempt.tsv` (the reading term, docs/spec/decoder.md §5) again; any of them missing is code 3 (`rerank-protect.tsv` is read at engine creation only, docs/spec/lexicon-and-packs.md §2.12). Does not
++/// profile's), each a failure with code 3 when broken, both shipped by the app), reading `data_dir/overlay-add.tsv`, `names-add.tsv`, `demote.tsv`, `variant-order.tsv` and `std-exempt.tsv` (the reading term, docs/spec/decoder.md §5) again; any of them missing is code 3 (`rerank-protect.tsv` and optional `word-boost.tsv` are read at engine creation only, docs/spec/decoder.md §4.8). Does not
+ /// recompute the composition display. Any failure leaves the previous LM state (none or the old model).
+ ///
+ /// # Safety
+@@ -2032,6 +2032,27 @@ mod tests {
+             assert!(unsafe { shanjie_engine_new(dir_c.as_ptr(), 0, &mut e) } == 3 && e.is_null(), "new bad variant-order.tsv");
+         }
+         std::fs::write(dir.join("variant-order.tsv"), "").unwrap();
++        // docs/spec/decoder.md §4.8: word-boost.tsv is optional (the directory has had none so far), but one that is there must hold: a malformed
++        // row, a layer that is neither name, the same key twice, a `base` row that is no row of the base or the overlay, and a `school-list` row
++        // that is no school-list row of names-add.tsv each fail with 3; a table of right rows loads.
++        for bad in [
++            "\u{597d}\t\u{310f}\u{3120}\u{02c7}\tbase\n",
++            "\u{597d}\t\u{310f}\u{3120}\u{02c7}\tnames\tn\n",
++            "\u{597d}\t\u{310f}\u{3120}\u{02c7}\tbase\tn\n\u{597d}\t\u{310f}\u{3120}\u{02c7}\tbase\tn\n",
++            "\u{58de}\t\u{310f}\u{3120}\u{02c7}\tbase\tn\n",
++            "\u{597d}\t\u{310f}\u{3120}\u{02c7}\tschool-list\tn\n",
++        ] {
++            std::fs::write(dir.join("word-boost.tsv"), bad).unwrap();
++            e = sentinel();
++            assert!(unsafe { shanjie_engine_new(dir_c.as_ptr(), 0, &mut e) } == 3 && e.is_null(), "new bad word-boost.tsv");
++            e = sentinel();
++            assert!(unsafe { shanjie_engine_new_packs(dir_c.as_ptr(), 0, std::ptr::null(), 0, &mut e) } == 3 && e.is_null(), "new_packs bad word-boost.tsv");
++        }
++        std::fs::write(dir.join("word-boost.tsv"), "# a comment\n\u{597d}\t\u{310f}\u{3120}\u{02c7}\tbase\tn\n").unwrap();
++        e = sentinel();
++        assert!(unsafe { shanjie_engine_new(dir_c.as_ptr(), 0, &mut e) } == 0 && !e.is_null(), "new with a word-boost.tsv of right rows");
++        unsafe { shanjie_engine_free(e) };
++        std::fs::remove_file(dir.join("word-boost.tsv")).unwrap();
+         let e = new_engine(&dir, 0);
+ 
+         // engine_set_demote (docs/spec/decoder.md §2.4): codes like set_profile.
+diff --git a/core/src/lm.rs b/core/src/lm.rs
+index 8335ec5..800478c 100644
+--- a/core/src/lm.rs
++++ b/core/src/lm.rs
+@@ -908,6 +908,95 @@ pub struct CappedLexicon {
+     /// Evaluation switch (`set_reading_active`, `Engine::set_reading_decode`, the CLIs' `--no-reading-decode`): off, the decoder ignores `reading`.
+     /// Atomic because the capped lexicon is shared (`Arc`) and the switch is flipped on a loaded model.
+     reading_active: std::sync::atomic::AtomicBool,
++    /// The word-boost table (docs/spec/decoder.md §4.8, `with_word_boost`): the entry positions (this lexicon's numbering, sorted) of its rows and
++    /// the first 8 hex digits of the file's SHA-256. `None` for a lexicon built without the table, whose arithmetic is then untouched.
++    boost: Option<(Vec<usize>, String)>,
++    /// Evaluation switch (`set_word_boost`; the CLIs' `--no-word-boost`): off, the decoder ignores `boost`. Atomic like `reading_active`.
++    boost_on: std::sync::atomic::AtomicBool,
++    /// The bits of the value one use of a table row adds (`WORD_BOOST`, or the CLIs' evaluation-only `--word-boost V`).
++    boost_value: std::sync::atomic::AtomicU64,
++}
++
++/// docs/spec/decoder.md §4.8: what one use of a row of `word-boost.tsv` adds to the word's term on a decoder path (log10, the n-gram score's
++/// scale; one value for every row). Selected by the SCHOOL-1 contract §2.4 (revision 8): the value of the grid {0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0}
++/// that puts the most of the school check set's B rows first in the shipping chat setting, measured with `shanjie-eval --word-boost V`
++/// (22 rows: 4 without the table, 10 at 2.0; n-gram alone 17 at 2.0, the rest lost to the rerank and the colloquial term).
++pub const WORD_BOOST: f64 = 2.0;
++
++/// One row of `word-boost.tsv` as `WordBoost::parse_rows` reads it: its line in the file (from 1), the word, the reading's syllables and
++/// whether the layer column says `school-list` (else `base`).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct WordBoostRow {
++    pub line: usize,
++    pub word: String,
++    pub syls: Vec<String>,
++    pub school: bool,
++}
++
++/// The word-boost table (docs/spec/decoder.md §4.8; `data/lexicon/word-boost.tsv`), loaded and checked against the layers by
++/// `engine::load_word_boost`: the (reading, word) pairs in effect and the SHA-256 of the file's bytes.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct WordBoost {
++    rows: Vec<(Vec<String>, String)>,
++    sha256: String,
++}
++
++impl WordBoost {
++    /// The rows of the file's text, format only: `word<TAB>reading<TAB>layer<TAB>note`, the reading's syllables separated by one space,
++    /// the layer `base` or `school-list`; `#` lines and blank lines are skipped. An error names the line: a row that is not four fields, a
++    /// word that is not all Han characters, a reading with an empty syllable or not one syllable per character, a layer that is neither
++    /// name, or a (reading, word) that an earlier row has.
++    pub fn parse_rows(text: &str) -> Result<Vec<WordBoostRow>, String> {
++        let mut rows: Vec<WordBoostRow> = Vec::new();
++        let mut seen: HashSet<(Vec<String>, String)> = HashSet::new();
++        for (i, l) in text.lines().enumerate() {
++            if l.trim().is_empty() || l.starts_with('#') {
++                continue;
++            }
++            let line = i + 1;
++            let f: Vec<&str> = l.split('\t').collect();
++            let [word, reading, layer, _] = f[..] else { return Err(format!("line {line}: expected word<TAB>reading<TAB>layer<TAB>note")) };
++            if word.is_empty() || !word.chars().all(crate::learn::is_han) {
++                return Err(format!("line {line}: the word is not all Han characters"));
++            }
++            let syls: Vec<String> = reading.split(' ').map(String::from).collect();
++            if syls.iter().any(|s| s.is_empty() || s.contains(char::is_whitespace) || s.contains('-')) {
++                return Err(format!("line {line}: the reading is not syllables separated by one space"));
++            }
++            if word.chars().count() != syls.len() {
++                return Err(format!("line {line}: the word's length differs from its syllable count"));
++            }
++            let school = match layer {
++                "base" => false,
++                "school-list" => true,
++                _ => return Err(format!("line {line}: the layer is neither base nor school-list")),
++            };
++            if !seen.insert((syls.clone(), word.to_string())) {
++                return Err(format!("line {line}: this word under this reading is in an earlier row"));
++            }
++            rows.push(WordBoostRow { line, word: word.to_string(), syls, school });
++        }
++        Ok(rows)
++    }
++
++    /// The table of `rows` (those in effect) read from the file whose bytes are `text`.
++    pub fn new(rows: impl IntoIterator<Item = WordBoostRow>, text: &str) -> WordBoost {
++        WordBoost { rows: rows.into_iter().map(|r| (r.syls, r.word)).collect(), sha256: crate::eval::sha256_hex(text.as_bytes()) }
++    }
++
++    /// The SHA-256 (hex) of the file the table was read from.
++    pub fn sha256(&self) -> &str {
++        &self.sha256
++    }
++
++    /// How many rows are in effect.
++    pub fn len(&self) -> usize {
++        self.rows.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.rows.is_empty()
++    }
+ }
+ 
+ /// What `CappedCore::capped` asks of a word (see there).
+@@ -1151,6 +1240,47 @@ impl CappedLexicon {
+         self.reading_active.store(on, std::sync::atomic::Ordering::Relaxed);
+     }
+ 
++    /// Gives the decoder the word-boost table (docs/spec/decoder.md §4.8): every entry of this lexicon whose (lexicon reading, word) is a row
++    /// of `wb` gains the boost value on each decoder path that uses it. `wb` comes from `engine::load_word_boost`, the one function the engine
++    /// and the evaluation CLI call. Active from here at `WORD_BOOST` (`set_word_boost` switches it and changes the value). A row whose
++    /// (reading, word) this lexicon lacks marks nothing.
++    pub fn with_word_boost(mut self, wb: &WordBoost) -> CappedLexicon {
++        let base = &*self.base;
++        let mut pos: Vec<usize> = Vec::new();
++        for (syls, word) in &wb.rows {
++            if let Some(r) = base.find(&base.ids(syls)) {
++                pos.extend(base.range(r).filter(|&p| self.word_of(self.cent(p)) == word));
++            }
++        }
++        pos.sort_unstable();
++        pos.dedup();
++        self.boost = Some((pos, wb.sha256[..8].to_string()));
++        self
++    }
++
++    /// Evaluation switch and value (the CLIs' `--no-word-boost` and `--word-boost V`; the engine passes `true` and `WORD_BOOST`): whether the
++    /// decoder adds the boost from the next decode on, and how much one use of a row adds. Nothing to switch without `with_word_boost`.
++    pub fn set_word_boost(&self, on: bool, value: f64) {
++        self.boost_on.store(on, std::sync::atomic::Ordering::Relaxed);
++        self.boost_value.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
++    }
++
++    /// The summary-line tag of the table the decoder uses: `+wb:<first 8 hex of the file's SHA-256>`, then `:b<V>` when the value is not
++    /// `WORD_BOOST`. `None` without a table or while it is switched off.
++    pub fn word_boost_tag(&self) -> Option<String> {
++        let (_, sha8) = self.boost.as_ref().filter(|_| self.boost_on.load(std::sync::atomic::Ordering::Relaxed))?;
++        let v = f64::from_bits(self.boost_value.load(std::sync::atomic::Ordering::Relaxed));
++        Some(if v == WORD_BOOST { format!("+wb:{sha8}") } else { format!("+wb:{sha8}:b{v}") })
++    }
++
++    /// The boosted entry positions and the value for one decode: `None` without a table, with it switched off, or at value 0 (the
++    /// arithmetic is then exactly that of a lexicon without the table).
++    fn boost_now(&self) -> Option<(&[usize], f64)> {
++        let (pos, _) = self.boost.as_ref().filter(|_| self.boost_on.load(std::sync::atomic::Ordering::Relaxed))?;
++        let v = f64::from_bits(self.boost_value.load(std::sync::atomic::Ordering::Relaxed));
++        (v != 0.0 && !pos.is_empty()).then_some((pos.as_slice(), v))
++    }
++
+     /// Whether `word` is a forced pack word (a pack row tagged `PACK_OOV_TAG`, docs/spec/decoder.md §2.5).
+     pub fn is_pack(&self, word: &str) -> bool {
+         self.packs.binary_search_by(|&(off, len)| self.base.str_at(off, len).cmp(word)).is_ok()
+@@ -1209,7 +1339,7 @@ impl CappedLexicon {
+         if !core.all_found() {
+             return None;
+         }
+-        Some(CappedLexicon { index: OnceLock::new(), packs: core.packs.clone(), built_for: core.built_for, base, core: Arc::new(core), layer: CappedLayer::default(), reading: None, reading_active: std::sync::atomic::AtomicBool::new(true) })
++        Some(CappedLexicon { index: OnceLock::new(), packs: core.packs.clone(), built_for: core.built_for, base, core: Arc::new(core), layer: CappedLayer::default(), reading: None, reading_active: std::sync::atomic::AtomicBool::new(true), boost: None, boost_on: std::sync::atomic::AtomicBool::new(true), boost_value: std::sync::atomic::AtomicU64::new(WORD_BOOST.to_bits()) })
+     }
+ 
+     /// The capped lexicon of `base` over a capped core that is already built (`core`: of the same lexicon core and the same model, capped with
+@@ -1249,7 +1379,7 @@ impl CappedLexicon {
+     }
+ 
+     fn over(base: Arc<Lexicon>, core: Arc<CappedCore>, layer: CappedLayer, packs: Vec<(u32, u32)>, lm: &Lm) -> CappedLexicon {
+-        CappedLexicon { index: OnceLock::new(), built_for: lm.identity(), base, core, layer, packs, reading: None, reading_active: std::sync::atomic::AtomicBool::new(true) }
++        CappedLexicon { index: OnceLock::new(), built_for: lm.identity(), base, core, layer, packs, reading: None, reading_active: std::sync::atomic::AtomicBool::new(true), boost: None, boost_on: std::sync::atomic::AtomicBool::new(true), boost_value: std::sync::atomic::AtomicU64::new(WORD_BOOST.to_bits()) }
+     }
+ 
+     /// The layer's readings capped (`class` as `cap_part` takes it; `has_pack`: whether any word can be exempt or forced), its demotions
+@@ -1789,6 +1919,7 @@ pub fn decode_segment_fuzzy<'a>(
+     mixed: Option<MixedEdges<'_, 'a>>,
+ ) -> Result<Vec<Scored<'a>>, Error> {
+     let recur = recur.filter(|r| !r.is_empty());
++    let boost = lex.boost_now();
+     let base = &*lex.base;
+     // New words are 2..=NEWWORD_MAX syllables and their reading may be no lexicon reading at all.
+     let fresh_on = learn.filter(|ln| ln.learner.has_new_words());
+@@ -1913,6 +2044,13 @@ pub fn decode_segment_fuzzy<'a>(
+                     // The tolerance penalty rides in the delta (subtracted from the word's term, kept in the path), so that
+                     // `Engine::total_score` and the rerank job see the score the decoder used.
+                     let delta = p.and_then(|p| dl.iter().find(|&&(q, _)| q == p)).map_or(0.0, |x| x.1) + src.pen;
++                    // The word boost (docs/spec/decoder.md §4.8) rides in the delta as a negative part too, once per use of the entry: the entry is the one
++                    // under its lexicon reading (`p`, the typed reading's or a tolerant source's), so a path that reaches a table row through a fuzzy,
++                    // adjacent-key or sandhi reading gains it as well. A new word (`p` is `None`) and a colloquial row (another position) never do.
++                    let delta = match (boost, p) {
++                        (Some((pos, v)), Some(p)) if pos.binary_search(&p).is_ok() => delta - v,
++                        _ => delta,
++                    };
+                     // A single-character word of a lexicon entry adds its reading term to the path score, so the beam prunes on it (docs/spec/decoder.md §5).
+                     // The reading is the one the entry is under (`span`: the typed syllable, or a tolerant source's lexicon reading). A word learning
+                     // lifted (`was_boosted`) does not take it: the term costs up to LAMBDA * CAP = 8, the lift gives at most 6, and a reading the user taught must stand.
+@@ -2391,6 +2529,152 @@ mod tests {
+         assert_eq!(old, bits(&wrapped));
+     }
+ 
++    /// A table of `rows` (word, reading with spaces) over `lex_text`, at `value` (`None`: no table at all). -> the n-best as (score, text, summed delta).
++    fn boosted(lex_text: &str, rows: &[(&str, &str)], value: Option<f64>, syls: &[&str], beam: usize, fuzzy: u32) -> Vec<(f64, String, f64)> {
++        let lm = Lm::parse(&tiny()).unwrap();
++        let lex = Arc::new(Lexicon::parse(lex_text).unwrap());
++        let capped = CappedLexicon::new(lex, "", &lm, Some(&Demote::parse("").unwrap())).unwrap();
++        let text: String = rows.iter().map(|(w, r)| format!("{w}\t{r}\tbase\tn\n")).collect();
++        let capped = match value {
++            Some(v) => {
++                let c = capped.with_word_boost(&WordBoost::new(WordBoost::parse_rows(&text).unwrap(), &text));
++                c.set_word_boost(true, v);
++                c
++            }
++            None => capped,
++        };
++        let syls: Vec<String> = syls.iter().map(|s| s.to_string()).collect();
++        let r = decode_segment_fuzzy(&capped, &syls, &lm, 0.5, "<s>", End::Eos, beam, None, true, fuzzy, crate::fuzzy::DELTA_SOUND, None, None, None).unwrap();
++        r.into_iter().map(|(s, ws)| (s, ws.iter().map(|w| w.0.to_string()).collect::<String>(), ws.iter().map(|w| w.2).sum::<f64>())).collect()
++    }
++
++    /// docs/spec/decoder.md §4.8: each use of a table row on a path adds the value once, in the word's delta; a word that is not in the table, or
++    /// the table's word under another reading, gains nothing; no table, the switch off and the value 0 are the same decode bit for bit.
++    #[test]
++    fn word_boost_adds_the_value_per_use_and_only_to_the_table_rows() {
++        let lex = "ㄧ-ㄨ 甲丙 -1.0\nㄧ-ㄨ 乙丁 -1.5\nㄨ-ㄧ 乙丁 -1.0\nㄨ-ㄧ 丙甲 -1.0\n";
++        let rows = [("乙丁", "ㄧ ㄨ")];
++        let score = |r: &[(f64, String, f64)], t: &str| r.iter().find(|x| x.1 == t).unwrap_or_else(|| panic!("no path {t}")).0;
++        let plain = boosted(lex, &rows, None, &["ㄧ", "ㄨ"], 64, 0);
++        assert_eq!(plain[0].1, "甲丙", "premise: the table's word is second");
++        let on = boosted(lex, &rows, Some(1.5), &["ㄧ", "ㄨ"], 64, 0);
++        assert_eq!(on[0].1, "乙丁");
++        assert!((score(&on, "乙丁") - score(&plain, "乙丁") - 1.5).abs() < 1e-9, "one use, one value");
++        assert_eq!(score(&on, "甲丙").to_bits(), score(&plain, "甲丙").to_bits(), "a word that is not in the table");
++        assert!((on[0].2 + 1.5).abs() < 1e-9, "the path's delta holds the gain (what total_score and the rerank job read)");
++        // Twice on one path: two values.
++        let (p2, o2) = (boosted(lex, &rows, None, &["ㄧ", "ㄨ", "ㄧ", "ㄨ"], 64, 0), boosted(lex, &rows, Some(1.5), &["ㄧ", "ㄨ", "ㄧ", "ㄨ"], 64, 0));
++        assert!((score(&o2, "乙丁乙丁") - score(&p2, "乙丁乙丁") - 3.0).abs() < 1e-9);
++        // The same word under the reading the table does not name.
++        let (pr, or) = (boosted(lex, &rows, None, &["ㄨ", "ㄧ"], 64, 0), boosted(lex, &rows, Some(1.5), &["ㄨ", "ㄧ"], 64, 0));
++        assert_eq!(pr, or, "ㄨ-ㄧ 乙丁 is not the row");
++        // No table, the switch off, the value 0, a table of other words: the old decode, bit for bit.
++        let bits = |r: Vec<(f64, String, f64)>| r.into_iter().map(|(s, w, d)| (s.to_bits(), w, d.to_bits())).collect::<Vec<_>>();
++        let old = bits(plain);
++        assert_eq!(old, bits(boosted(lex, &rows, Some(0.0), &["ㄧ", "ㄨ"], 64, 0)));
++        assert_eq!(old, bits(boosted(lex, &[("丙甲", "ㄨ ㄧ")], Some(1.5), &["ㄧ", "ㄨ"], 64, 0)));
++        let lm = Lm::parse(&tiny()).unwrap();
++        let capped = CappedLexicon::new(Arc::new(Lexicon::parse(lex).unwrap()), "", &lm, Some(&Demote::parse("").unwrap())).unwrap();
++        let text = "乙丁\tㄧ ㄨ\tbase\tn\n";
++        let capped = capped.with_word_boost(&WordBoost::new(WordBoost::parse_rows(text).unwrap(), text));
++        capped.set_word_boost(false, 1.5);
++        assert_eq!(capped.word_boost_tag(), None, "off: no mark");
++        let syls = ["ㄧ".to_string(), "ㄨ".to_string()];
++        let off = decode_segment_fuzzy(&capped, &syls, &lm, 0.5, "<s>", End::Eos, 64, None, true, 0, crate::fuzzy::DELTA_SOUND, None, None, None).unwrap();
++        assert_eq!(old, bits(off.into_iter().map(|(s, ws)| (s, ws.iter().map(|w| w.0.to_string()).collect::<String>(), ws.iter().map(|w| w.2).sum::<f64>())).collect()));
++        // The mark: the file's hash, and the value only off the default.
++        let sha8 = &crate::eval::sha256_hex(text.as_bytes())[..8];
++        capped.set_word_boost(true, WORD_BOOST);
++        assert_eq!(capped.word_boost_tag(), Some(format!("+wb:{sha8}")));
++        capped.set_word_boost(true, 1.25);
++        assert_eq!(capped.word_boost_tag(), Some(format!("+wb:{sha8}:b1.25")));
++    }
++
++    /// The boost is in the beam (docs/spec/decoder.md §4.8), not added to finished paths: with a beam of 1 the first step keeps only the better of
++    /// 甲 and 乙, so without the table 乙丙 is never built; with 乙 boosted past 甲 it is the path kept, and 甲丙 the one pruned. A wide beam has both.
++    #[test]
++    fn word_boost_changes_what_the_beam_prunes() {
++        let lex = "ㄧ 甲 -1.0\nㄧ 乙 -2.0\nㄨ 丙 -1.0\n";
++        let rows = [("乙", "ㄧ")];
++        let texts = |r: Vec<(f64, String, f64)>| r.into_iter().map(|x| x.1).collect::<Vec<_>>();
++        assert_eq!(texts(boosted(lex, &rows, None, &["ㄧ", "ㄨ"], 1, 0)), ["甲丙"], "premise: 乙 is pruned at the first step");
++        assert_eq!(texts(boosted(lex, &rows, Some(3.0), &["ㄧ", "ㄨ"], 1, 0)), ["乙丙"], "boosted in the beam: 乙 survives and 甲 is pruned");
++        assert_eq!(texts(boosted(lex, &rows, Some(3.0), &["ㄧ", "ㄨ"], 64, 0)), ["乙丙", "甲丙"]);
++        assert_eq!(texts(boosted(lex, &rows, None, &["ㄧ", "ㄨ"], 64, 0)), ["甲丙", "乙丙"]);
++    }
++
++    /// A path that reaches a table row through a fuzzy-sound reading gains the value too (the entry is matched under its lexicon reading, ㄗ, not the
++    /// typed ㄓ): its delta is the sound penalty minus the value. A row under the typed reading's spelling of another word gains nothing.
++    #[test]
++    fn word_boost_reaches_a_row_through_a_fuzzy_reading() {
++        let lex = "ㄓ 甲 -1.0\nㄗ 乙 -1.0\n";
++        let get = |r: &[(f64, String, f64)], t: &str| r.iter().find(|x| x.1 == t).unwrap_or_else(|| panic!("no path {t}")).clone();
++        let plain = boosted(lex, &[("乙", "ㄗ")], None, &["ㄓ"], 64, 0b0010);
++        let on = boosted(lex, &[("乙", "ㄗ")], Some(1.0), &["ㄓ"], 64, 0b0010);
++        assert!((get(&plain, "乙").2 - crate::fuzzy::DELTA_SOUND).abs() < 1e-12, "premise: 乙 is read through the sound alternative");
++        assert!((get(&on, "乙").2 - (crate::fuzzy::DELTA_SOUND - 1.0)).abs() < 1e-12);
++        assert!((get(&on, "乙").0 - get(&plain, "乙").0 - 1.0).abs() < 1e-9);
++        assert_eq!(get(&on, "甲"), get(&plain, "甲"));
++    }
++
++    /// A learned word that is also a table row gets both: the learned lift on its lp and the boost in its delta (docs/spec/decoder.md §4.8).
++    #[test]
++    fn word_boost_adds_to_a_learned_word() {
++        use crate::learn::{context_key, Learner};
++        let lm = Lm::parse(&tiny()).unwrap();
++        let text = "乙\tㄧ\tbase\tn\n";
++        let build = |v: Option<f64>| {
++            let c = CappedLexicon::new(Arc::new(Lexicon::parse("ㄧ 甲 -1.0\nㄧ 乙 -3.0\n").unwrap()), "", &lm, Some(&Demote::parse("").unwrap())).unwrap();
++            match v {
++                Some(v) => {
++                    let c = c.with_word_boost(&WordBoost::new(WordBoost::parse_rows(text).unwrap(), text));
++                    c.set_word_boost(true, v);
++                    c
++                }
++                None => c,
++            }
++        };
++        let reading = vec!["ㄧ".to_string()];
++        let (before, today) = ("我們", 20_000);
++        let mut learner = Learner::from_records(Vec::new());
++        assert!(!learner.teach(&context_key(before), &reading, "乙", "甲", today).is_empty(), "premise: a context record for 乙");
++        let learn = Learn { learner: &learner, before, after: None, today, eps_global: LEARN_EPS_GLOBAL, sinit: Sinit::Off };
++        let (plain, on) = (build(None), build(Some(1.0)));
++        let run = |c: &CappedLexicon| {
++            let nb = decode_segment_learned(c, &reading, &lm, 0.5, "<s>", End::Eos, 64, Some(&learn), true).unwrap();
++            nb.iter().find(|(_, ws)| ws[0].0 == "乙").map(|(s, ws)| (*s, ws[0].1, ws[0].2)).unwrap()
++        };
++        let ((s0, lp0, d0), (s1, lp1, d1)) = (run(&plain), run(&on));
++        assert!(lp0 > -1.0, "premise: 乙 is lifted above its reading's best ({lp0})");
++        assert_eq!((lp0.to_bits(), d0), (lp1.to_bits(), 0.0), "the learned lp is the same with the table");
++        assert!((d1 + 1.0).abs() < 1e-12 && (s1 - s0 - 1.0).abs() < 1e-9, "and the boost is added to it: {s0} {s1} {d1}");
++    }
++
++    /// `WordBoost::parse_rows`: comments and blank lines are skipped; each kind of bad row is an error naming its line.
++    #[test]
++    fn word_boost_rows_are_checked_and_errors_name_the_line() {
++        let ok = WordBoost::parse_rows("# c\n\n甲乙\tㄧ ㄨ\tbase\tnote\n甲乙\tㄨ ㄧ\tschool-list\t\n").unwrap();
++        assert_eq!(ok.iter().map(|r| (r.line, r.word.as_str(), r.syls.join("-"), r.school)).collect::<Vec<_>>(), [(3, "甲乙", "ㄧ-ㄨ".to_string(), false), (4, "甲乙", "ㄨ-ㄧ".to_string(), true)]);
++        for (text, line, what) in [
++            ("甲乙\tㄧ ㄨ\tbase\n", 1, "three fields"),
++            ("# c\n甲乙\tㄧ ㄨ\tbase\tn\textra\n", 2, "five fields"),
++            ("甲a\tㄧ ㄨ\tbase\tn\n", 1, "not all Han"),
++            ("\tㄧ\tbase\tn\n", 1, "empty word"),
++            ("甲乙\tㄧ\tbase\tn\n", 1, "length differs from the syllables"),
++            ("甲乙\tㄧ  ㄨ\tbase\tn\n", 1, "two spaces"),
++            ("甲乙\tㄧ-ㄨ\tbase\tn\n", 1, "hyphen-joined reading"),
++            ("甲乙\t ㄧ ㄨ\tbase\tn\n", 1, "leading space"),
++            ("甲乙\tㄧ ㄨ\tnames\tn\n", 1, "layer names"),
++            ("甲乙\tㄧ ㄨ\tstore\tn\n", 1, "layer store"),
++            ("甲乙\tㄧ ㄨ\t\tn\n", 1, "empty layer"),
++            ("甲乙\tㄧ ㄨ\tbase\tn\n\n甲乙\tㄧ ㄨ\tbase\tn\n", 3, "duplicate key"),
++            ("甲乙\tㄧ ㄨ\tbase\tn\n甲乙\tㄧ ㄨ\tschool-list\tn\n", 2, "duplicate key in another layer"),
++        ] {
++            let err = WordBoost::parse_rows(text).err().unwrap_or_else(|| panic!("{what}: accepted"));
++            assert!(err.starts_with(&format!("line {line}:")), "{what}: {err}");
++        }
++    }
++
+     /// 4.3: classes.sjc must be this model's (SHA-256), with the right magic and exact length; the parse never panics.
+     #[test]
+     fn class_file_must_match_the_model() {
+diff --git a/core/tests/word_boost.rs b/core/tests/word_boost.rs
+new file mode 100644
+index 0000000..aa9b533
+--- /dev/null
++++ b/core/tests/word_boost.rs
+@@ -0,0 +1,398 @@
++//! The word-boost table (docs/spec/decoder.md §4.8, docs/spec/lexicon-and-packs.md §2.13): `engine::load_word_boost` and its checks against the
++//! layers, the engine built on a data directory with and without `word-boost.tsv`, and what the boost reaches (the decoder's path score,
++//! `total_score`, the rerank job's n-gram scores) and what it does not (the candidate window, the prediction row). Real lexicon and models
++//! (data/lm/, fail loudly without them). The shipped value `WORD_BOOST` may be anything: every test that needs the boost to act sets `V`.
++use core::engine::*;
++use core::lm::{decode_from_fuzzy_scored, CappedLexicon, Lm, Profile, MIXED_BONUS, WORD_BOOST};
++use core::BEAM_S1;
++use std::path::{Path, PathBuf};
++use std::sync::Arc;
++
++/// The value the tests set: the top of the selection grid.
++const V: f64 = 2.0;
++/// A `base` row of the shipped table and the homophone string the n-gram shows for its reading without the boost.
++const WORD: &str = "屏大";
++const READING: &str = "ㄆㄧㄥˊ ㄉㄚˋ";
++
++fn root() -> PathBuf {
++    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
++}
++fn lexicon_dir() -> PathBuf {
++    root().join("data/lexicon")
++}
++fn lm_file(f: &str) -> PathBuf {
++    let p = root().join("data/lm").join(f);
++    assert!(p.exists(), "data/lm/{f} is needed: see data/*.sha256 and docs/releases/README.md");
++    p
++}
++
++struct Dir(PathBuf);
++impl Drop for Dir {
++    fn drop(&mut self) {
++        let _ = std::fs::remove_dir_all(&self.0);
++    }
++}
++/// A new directory holding every file of data/lexicon (symlinked, or copied where there are no symlinks) except word-boost.tsv, which is written
++/// with `table` (left out when `None`).
++fn dir_with(tag: &str, table: Option<&str>) -> Dir {
++    let d = std::env::temp_dir().join(format!("shanjie-word-boost-{}-{tag}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&d);
++    std::fs::create_dir_all(&d).unwrap();
++    for f in std::fs::read_dir(lexicon_dir()).unwrap() {
++        let f = f.unwrap();
++        let name = f.file_name();
++        if name != WORD_BOOST_FILE {
++            #[cfg(unix)]
++            std::os::unix::fs::symlink(f.path(), d.join(&name)).unwrap();
++            #[cfg(not(unix))]
++            std::fs::copy(f.path(), d.join(&name)).unwrap();
++        }
++    }
++    if let Some(t) = table {
++        std::fs::write(d.join(WORD_BOOST_FILE), t).unwrap();
++    }
++    Dir(d)
++}
++
++fn keys_of(syl: &str) -> Vec<Key> {
++    let layout = Layout::Standard;
++    let (mut v, mut toned) = (Vec::new(), false);
++    for c in syl.chars() {
++        match layout.key_of_tone(c) {
++            Some(tk) => {
++                v.push(Key::ch(tk, 0));
++                toned = true;
++            }
++            None => v.push(Key::ch(layout.key_of_symbol(c).expect("symbol has a key"), 0)),
++        }
++    }
++    if !toned {
++        v.push(Key::new(KeyKind::Space));
++    }
++    v
++}
++/// Types the syllables (space separated) from an empty composition; every output.
++fn type_all(e: &mut Engine, reading: &str) -> Vec<Output> {
++    e.reset(ResetMode::Discard);
++    reading.split(' ').flat_map(keys_of).map(|k| e.key(k).unwrap()).collect()
++}
++fn typed(e: &mut Engine, reading: &str) -> String {
++    type_all(e, reading).pop().unwrap().preedit
++}
++
++/// The engine on `dir` with the n-gram model, chat, the prediction row off.
++fn engine(dir: &Path) -> Engine {
++    let mut e = Engine::new_with_packs(dir, Layout::Standard, None).unwrap();
++    e.load_lm(&lm_file("bigram.sjlm")).unwrap();
++    e.set_profile(Profile::Chat).unwrap();
++    e.set_prediction(false).unwrap();
++    e
++}
++
++/// The first row of `file` (an overlay-format file under the repository root) whose tag column is `tag`: (word, reading with spaces).
++fn first_row(file: &str, tag: &str) -> (String, String) {
++    let text = std::fs::read_to_string(root().join(file)).unwrap();
++    let row = text.lines().map(|l| l.split('\t').collect::<Vec<_>>()).find(|f| f.len() == 4 && f[3] == tag).unwrap_or_else(|| panic!("{file} has a {tag} row"));
++    (row[1].to_string(), row[0].replace('-', " "))
++}
++/// Whether (reading, word) is a row of the base or of overlay-add.tsv (the test's own scan).
++fn in_base_or_overlay(word: &str, reading: &str) -> bool {
++    let r = reading.replace(' ', "-");
++    let base = std::fs::read_to_string(lexicon_dir().join("mcbpmf-data.txt")).unwrap();
++    let overlay = std::fs::read_to_string(lexicon_dir().join("overlay-add.tsv")).unwrap();
++    base.lines().any(|l| l.split_whitespace().take(2).eq([r.as_str(), word])) || overlay.lines().any(|l| l.split('\t').take(2).eq([r.as_str(), word]))
++}
++
++/// The shipped table loads; with the names layer its `school-list` rows are in effect, without it (`--no-names`) they are left out and the
++/// `base` rows stay.
++#[test]
++fn the_shipped_table_loads_and_no_names_leaves_the_school_list_rows_out() {
++    let text = std::fs::read_to_string(lexicon_dir().join(WORD_BOOST_FILE)).unwrap();
++    let rows = core::lm::WordBoost::parse_rows(&text).unwrap();
++    let school = rows.iter().filter(|r| r.school).count();
++    assert!(school >= 1 && rows.len() > school, "premise: the shipped table has rows of both layers");
++    let with = load_word_boost(&lexicon_dir(), true, None).unwrap().expect("the file is there");
++    let without = load_word_boost(&lexicon_dir(), false, None).unwrap().expect("the file is there");
++    assert_eq!((with.len(), without.len()), (rows.len(), rows.len() - school));
++    assert_eq!(with.sha256(), core::eval::sha256_hex(text.as_bytes()));
++    // A table that was checked is handed back when the file still holds its bytes.
++    assert!(Arc::ptr_eq(&load_word_boost(&lexicon_dir(), true, Some(&with)).unwrap().unwrap(), &with));
++    let e = Engine::new_with_packs(&lexicon_dir(), Layout::Standard, None).unwrap();
++    assert!(e.word_boost_loaded());
++}
++
++/// Every kind of bad row fails the load naming its line, and the engine is not built (`LoadFailed`, the C ABI's code 3).
++#[test]
++fn bad_rows_fail_the_load_and_name_the_line() {
++    let (names, names_r) = first_row("data/lexicon/names-add.tsv", "names");
++    let (creator, creator_r) = first_row("data/lexicon/names-add.tsv", "creator");
++    let (store, store_r) = first_row("data/lexicon/names-add.tsv", "store");
++    let (school, school_r) = first_row("data/lexicon/names-add.tsv", "school-list");
++    let (pack, pack_r) = first_row("data/packs/acg-add.tsv", "acg");
++    let (sandhi, sandhi_r) = first_row("data/lexicon/sandhi-add.tsv", "sandhi");
++    for (w, r) in [(&names, &names_r), (&creator, &creator_r), (&store, &store_r), (&school, &school_r), (&pack, &pack_r), (&sandhi, &sandhi_r)] {
++        assert!(!in_base_or_overlay(w, r), "premise: this row is in neither the base nor overlay-add.tsv");
++    }
++    assert!(in_base_or_overlay(WORD, READING), "premise: a base word");
++    let good = format!("{WORD}\t{READING}\tbase\tn\n");
++    let cases: Vec<(String, usize, &str)> = vec![
++        (format!("{WORD}\t{READING}\tbase\n"), 1, "three fields"),
++        (format!("# c\n{good}{WORD}\tㄆㄧㄥˊ-ㄉㄚˋ\tbase\tn\n"), 3, "a reading joined with hyphens"),
++        (format!("{good}\n{good}"), 3, "the same key twice"),
++        (format!("{WORD}\t{READING}\tnames\tn\n"), 1, "a layer that is neither name"),
++        (format!("{good}屏屏\tㄆㄧㄥˊ ㄆㄧㄥˊ\tbase\tn\n"), 2, "base: in no layer"),
++        (format!("{good}{WORD}\tㄆㄧㄥˊ ㄉㄚ\tbase\tn\n"), 2, "base: not under this reading"),
++        (format!("{good}{names}\t{names_r}\tbase\tn\n"), 2, "base: a names-layer word"),
++        (format!("{good}{school}\t{school_r}\tbase\tn\n"), 2, "base: a school-list word"),
++        (format!("{good}{sandhi}\t{sandhi_r}\tbase\tn\n"), 2, "base: a sandhi row"),
++        (format!("{good}{pack}\t{pack_r}\tbase\tn\n"), 2, "base: a pack word"),
++        (format!("{good}{names}\t{names_r}\tschool-list\tn\n"), 2, "school-list: a names row"),
++        (format!("{good}{creator}\t{creator_r}\tschool-list\tn\n"), 2, "school-list: a creator row"),
++        (format!("{good}{store}\t{store_r}\tschool-list\tn\n"), 2, "school-list: a store row"),
++        (format!("{good}{pack}\t{pack_r}\tschool-list\tn\n"), 2, "school-list: a pack word"),
++        (format!("{school}\t{school_r}\tschool-list\tn\n{WORD}\t{READING}\tschool-list\tn\n"), 2, "school-list: a base word"),
++    ];
++    let pdir = root().join("data/packs");
++    for (i, (table, line, what)) in cases.iter().enumerate() {
++        let d = dir_with(&format!("bad{i}"), Some(table));
++        match load_word_boost(&d.0, true, None) {
++            Err(LoadError::Parse { path, detail }) => {
++                assert!(path.ends_with(WORD_BOOST_FILE) && detail.starts_with(&format!("line {line}:")), "{what}: {detail}");
++            }
++            _ => panic!("{what}: not a parse error"),
++        }
++        // The pack word is refused with its pack enabled too.
++        assert!(matches!(Engine::new_with_packs(&d.0, Layout::Standard, Some((&pdir, PACK_ACG))), Err(EngineError::LoadFailed)), "{what}: the engine was built");
++    }
++    // The rows above, each right in its layer, load.
++    let d = dir_with("good", Some(&format!("{good}{school}\t{school_r}\tschool-list\tn\n")));
++    assert_eq!(load_word_boost(&d.0, true, None).unwrap().unwrap().len(), 2);
++    // A file that is there and cannot be read as text is a read error, not a missing table.
++    let d = dir_with("notutf8", None);
++    std::fs::write(d.0.join(WORD_BOOST_FILE), [0xff, 0xfe]).unwrap();
++    assert!(matches!(load_word_boost(&d.0, true, None), Err(LoadError::Read { .. })));
++    assert!(Engine::new_with_packs(&d.0, Layout::Standard, None).is_err());
++}
++
++/// Without the names layer (`--no-names`): a `school-list` row is left out without being checked, right or wrong; a `base` row is checked as
++/// always, so a mistyped one still fails naming its line, and a right one is in effect.
++#[test]
++fn without_the_names_layer_school_list_rows_are_skipped_and_base_rows_are_still_checked() {
++    let (school, school_r) = first_row("data/lexicon/names-add.tsv", "school-list");
++    let (store, store_r) = first_row("data/lexicon/names-add.tsv", "store");
++    let good = format!("{WORD}\t{READING}\tbase\tn\n");
++    let d = dir_with("nn-ok", Some(&format!("{good}{school}\t{school_r}\tschool-list\tn\n{store}\t{store_r}\tschool-list\tn\n")));
++    assert_eq!(load_word_boost(&d.0, false, None).unwrap().unwrap().len(), 1, "the base row alone");
++    assert!(load_word_boost(&d.0, true, None).is_err(), "premise: with the names layer the store row fails");
++    let d = dir_with("nn-bad", Some(&format!("{school}\t{school_r}\tschool-list\tn\n屏屏\tㄆㄧㄥˊ ㄆㄧㄥˊ\tbase\tn\n")));
++    match load_word_boost(&d.0, false, None) {
++        Err(LoadError::Parse { detail, .. }) => assert!(detail.starts_with("line 2:"), "{detail}"),
++        _ => panic!("a base row in no layer was accepted without the names layer"),
++    }
++    // The format is checked before the layer: a malformed school-list row fails with or without the names layer.
++    let d = dir_with("nn-format", Some(&format!("{good}{school}\t{school_r}\tschool-list\n")));
++    assert!(load_word_boost(&d.0, false, None).is_err());
++}
++
++/// A data directory without the file is the engine before the feature; the engine with the file and the switch off is that engine output for
++/// output (every key's display, the candidate window, the total score bit for bit, no mark). With the boost at `V` the table's word is first.
++#[test]
++fn a_missing_file_and_the_switch_off_are_the_engine_without_the_feature() {
++    let none = dir_with("none", None);
++    let (mut a, mut b, mut c) = (engine(&none.0), engine(&lexicon_dir()), engine(&lexicon_dir()));
++    assert!(!a.word_boost_loaded() && b.word_boost_loaded());
++    b.set_word_boost(false, V);
++    c.set_word_boost(true, V);
++    assert_eq!((a.word_boost_tag(), b.word_boost_tag()), (String::new(), String::new()));
++    let sha8 = core::eval::sha256_hex(&std::fs::read(lexicon_dir().join(WORD_BOOST_FILE)).unwrap())[..8].to_string();
++    // The value suffix appears only off the shipped value (`V` may equal `WORD_BOOST`).
++    let want = if V == WORD_BOOST { format!("+wb:{sha8}") } else { format!("+wb:{sha8}:b{V}") };
++    assert_eq!(c.word_boost_tag(), want);
++    let down = Key::new(KeyKind::Down);
++    for reading in [READING, "ㄨㄛˇ ㄉㄨˊ ㄆㄧㄥˊ ㄉㄚˋ", "ㄕˋ ㄒㄧㄣ ㄉㄚˋ ㄒㄩㄝˊ", "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄏㄣˇ ㄏㄠˇ"] {
++        let (oa, ob) = (type_all(&mut a, reading), type_all(&mut b, reading));
++        assert!(oa == ob, "every key's output");
++        assert_eq!(a.total_score().unwrap().to_bits(), b.total_score().unwrap().to_bits());
++        assert!(a.key(down).unwrap() == b.key(down).unwrap(), "the candidate window");
++    }
++    assert_ne!(typed(&mut a, READING), WORD, "premise: without the boost the n-gram shows a homophone string");
++    assert_eq!(typed(&mut c, READING), WORD);
++    assert!(typed(&mut c, "ㄨㄛˇ ㄉㄨˊ ㄆㄧㄥˊ ㄉㄚˋ").ends_with(WORD), "inside a longer composition too");
++    // The default value: the mark has no `:b`, and the engine is the one that was never switched.
++    c.set_word_boost(true, WORD_BOOST);
++    let mut fresh = engine(&lexicon_dir());
++    assert_eq!((c.word_boost_tag(), fresh.word_boost_tag()), (format!("+wb:{sha8}"), format!("+wb:{sha8}")));
++    assert!(type_all(&mut c, READING) == type_all(&mut fresh, READING));
++}
++
++/// `total_score` equals the score of the decoder's first path with the boost in it (the gain rides in the word's delta), here against the same
++/// decode the evaluation CLI runs on a capped lexicon it gave the table to; the reading term is off on both sides (it is not in `total_score`).
++#[test]
++fn total_score_is_the_first_path_score_with_the_boost_in_it() {
++    let dir = lexicon_dir();
++    let lm = Lm::load(&lm_file("bigram.sjlm")).unwrap();
++    let (lex, pack_text) = load_lexicon_packs(&dir, None).unwrap();
++    let overlay = capping_overlay(&dir, &pack_text).unwrap();
++    let capped = |boost: bool| {
++        let c = CappedLexicon::new(lex.clone(), &overlay, &lm, None).unwrap();
++        if !boost {
++            return c;
++        }
++        let c = c.with_word_boost(&load_word_boost(&dir, true, None).unwrap().unwrap());
++        c.set_word_boost(true, V);
++        c
++    };
++    let (plain, boosted) = (capped(false), capped(true));
++    let syls: Vec<String> = READING.split(' ').map(String::from).collect();
++    let top = |c: &CappedLexicon| {
++        let nb = decode_from_fuzzy_scored(c, &syls, &lm, Profile::Chat, BEAM_S1, "<s>", true, 0, core::fuzzy::DELTA_SOUND, None, None).unwrap();
++        (nb[0].0, nb[0].1.iter().map(|w| w.0).collect::<String>(), nb[0].1.len())
++    };
++    let ((_, text0, _), (score1, text1, words1)) = (top(&plain), top(&boosted));
++    assert!(text0 != WORD && text1 == WORD && words1 == 1, "premise: the boost puts the table's entry first ({text0}, {text1})");
++    let mut e = engine(&dir);
++    e.set_reading_decode(false);
++    e.set_tone3(false).unwrap();
++    e.set_word_boost(true, V);
++    assert_eq!(typed(&mut e, READING), WORD);
++    let total = e.total_score().unwrap();
++    assert!((total - score1).abs() < 1e-9, "{total} {score1}");
++}
++
++/// The n-gram scores the rerank job hands the small model are the decoder's path scores: with the boost, every pool candidate that uses the table's
++/// word carries `V` more than the same candidate without it, the others the same score; without the boost the job is the engine's before the feature.
++#[test]
++fn the_rerank_job_gets_the_boosted_ngram_scores() {
++    let none = dir_with("job-none", None);
++    let job_of = |dir: &Path, boost: Option<f64>| {
++        let mut e = engine(dir);
++        e.load_tinylm(&lm_file("tinylm.sjtl")).unwrap();
++        e.set_rerank(true).unwrap();
++        if let Some(v) = boost {
++            e.set_word_boost(true, v);
++        }
++        type_all(&mut e, READING);
++        let job = e.take_rerank_job().expect("a rerank job for the two syllables");
++        let (c, ng) = (job.candidates(), job.ng_scores());
++        assert_eq!((c.len(), ng.len()), (1, 1), "one stretch");
++        c[0].iter().cloned().zip(ng[0].iter().copied()).collect::<Vec<(String, f64)>>()
++    };
++    let (before, off, on) = (job_of(&none.0, None), job_of(&lexicon_dir(), None).clone(), job_of(&lexicon_dir(), Some(V)));
++    if WORD_BOOST == 0.0 {
++        assert!(before.iter().map(|(t, s)| (t, s.to_bits())).eq(off.iter().map(|(t, s)| (t, s.to_bits()))), "at value 0 the table changes no score");
++    }
++    let score = |job: &[(String, f64)], t: &str| job.iter().find(|x| x.0 == t).map(|x| x.1);
++    assert_ne!(before[0].0, WORD, "premise: without the boost the pool's first candidate is another string");
++    assert_eq!(on[0].0, WORD, "with it the table's word leads the pool");
++    // A pool candidate is the best path of its text: without the boost that may be the two single characters, with it the one entry plus V, so
++    // the text's score rises by more than 0 and at most V.
++    let (s0, s1) = (score(&before, WORD).expect("the word is in the pool without the boost"), score(&on, WORD).unwrap());
++    assert!(s1 > s0 && s1 - s0 <= V + 1e-9, "the candidate gained up to V: {s0} {s1}");
++    let other = &before[0].0;
++    assert!((score(&on, other).expect("the old first is still in the pool") - before[0].1).abs() < 1e-9, "a candidate without a table word keeps its score");
++}
++
++/// The candidate window lists the lexicon's order and the prediction row is built without the boost: the window opened on the same display is
++/// the same with the boost on and off, and so is every output while the composition holds one syllable (no table row is one syllable long, so
++/// the display is the same and only the row could differ).
++#[test]
++fn the_candidate_window_and_the_prediction_row_do_not_see_the_boost() {
++    let (mut off, mut on) = (engine(&lexicon_dir()), engine(&lexicon_dir()));
++    off.set_word_boost(false, V);
++    on.set_word_boost(true, V);
++    for e in [&mut off, &mut on] {
++        e.set_prediction(true).unwrap();
++    }
++    let first = READING.split(' ').next().unwrap();
++    let (o_off, o_on) = (type_all(&mut off, first), type_all(&mut on, first));
++    assert!(o_off == o_on, "one syllable: the display and the prediction row");
++    assert!(!o_on.last().unwrap().candidates.is_empty(), "premise: there is a prediction row");
++    // The window of the single characters and of the two-syllable words: walk from the end of the composition.
++    for e in [&mut off, &mut on] {
++        e.set_prediction(false).unwrap();
++        type_all(e, READING);
++    }
++    let down = Key::new(KeyKind::Down);
++    let window = |e: &mut Engine| {
++        let o = e.key(down).unwrap();
++        let mut v = vec![o.candidates[o.selected.unwrap()].clone()];
++        for _ in 1..o.total {
++            let o = e.key(Key::new(KeyKind::Right)).unwrap();
++            v.push(o.candidates[o.selected.unwrap()].clone());
++        }
++        v
++    };
++    let (w_off, w_on) = (window(&mut off), window(&mut on));
++    assert!(w_off.contains(&WORD.to_string()), "premise: the window lists the table's word");
++    assert_eq!(w_off, w_on);
++}
++
++/// `new_shared` reads `word-boost.tsv` again (docs/spec/c-abi.md §5.4): the same bytes give the source engine's table, a row gone bad fails the
++/// new engine, a file gone leaves it without the feature. `load_lm` does not read it: the engine keeps the table it was built with.
++#[test]
++fn new_shared_reads_the_file_again_and_load_lm_does_not() {
++    let table = format!("{WORD}\t{READING}\tbase\tn\n");
++    let d = dir_with("shared", Some(&table));
++    let mut src = engine(&d.0);
++    src.set_word_boost(true, V);
++    assert_eq!(typed(&mut src, READING), WORD);
++    let shared = src.share().unwrap();
++    let mut same = Engine::new_shared(&shared, Layout::Standard, None).unwrap();
++    assert!(same.word_boost_loaded());
++    same.set_word_boost(true, V);
++    assert_eq!(typed(&mut same, READING), WORD);
++    // Another table (still right): read and checked again.
++    std::fs::write(d.0.join(WORD_BOOST_FILE), "世新\tㄕˋ ㄒㄧㄣ\tbase\tn\n").unwrap();
++    let mut other = Engine::new_shared(&shared, Layout::Standard, None).unwrap();
++    other.set_word_boost(true, V);
++    assert_ne!(typed(&mut other, READING), WORD, "the new table has no row for it");
++    assert_ne!(other.word_boost_tag(), same.word_boost_tag());
++    std::fs::write(d.0.join(WORD_BOOST_FILE), "屏屏\tㄆㄧㄥˊ ㄆㄧㄥˊ\tbase\tn\n").unwrap();
++    assert!(matches!(Engine::new_shared(&shared, Layout::Standard, None), Err(EngineError::LoadFailed)));
++    std::fs::remove_file(d.0.join(WORD_BOOST_FILE)).unwrap();
++    assert!(!Engine::new_shared(&shared, Layout::Standard, None).unwrap().word_boost_loaded());
++    // The source engine: the file is gone, `load_lm` gives the capped lexicon the table read at creation.
++    src.load_lm(&lm_file("bigram.sjlm")).unwrap();
++    src.set_profile(Profile::Chat).unwrap();
++    assert!(src.word_boost_loaded() && !src.word_boost_tag().is_empty());
++    assert_eq!(typed(&mut src, READING), WORD);
++}
++
++/// docs/spec/decoder.md §4.7 with a table row under the mixed word's reading: the edge's score is the best ordinary path over its syllables plus
++/// `MIXED_BONUS`, and that path carries its own boost once; the edge adds no second one. `cp` then ㄕˋ ㄒㄧㄣ with the test row CP世新: the
++/// composition's total is the ordinary decode's first score (世新, boosted) plus the bonus.
++#[test]
++fn a_mixed_word_edge_scores_the_boosted_ordinary_path_and_adds_nothing() {
++    const MIXED: &str = "ㄕˋ ㄒㄧㄣ";
++    let dir = lexicon_dir();
++    let lm = Arc::new(Lm::load(&lm_file("bigram.sjlm")).unwrap());
++    let (lex, pack_text) = load_lexicon_packs(&dir, None).unwrap();
++    let overlay = capping_overlay(&dir, &pack_text).unwrap();
++    let capped = CappedLexicon::new(lex.clone(), &overlay, &lm, None).unwrap().with_word_boost(&load_word_boost(&dir, true, None).unwrap().unwrap());
++    let capped = Arc::new(capped);
++    let syls: Vec<String> = MIXED.split(' ').map(String::from).collect();
++    let top = |on: bool| {
++        capped.set_word_boost(on, V);
++        let nb = decode_from_fuzzy_scored(&capped, &syls, &lm, Profile::Chat, BEAM_S1, "<s>", true, 0, core::fuzzy::DELTA_SOUND, None, None).unwrap();
++        (nb[0].0, nb[0].1.iter().map(|w| w.0).collect::<String>())
++    };
++    let ((_, text0), (score1, text1)) = (top(false), top(true));
++    assert!(text0 != "世新" && text1 == "世新", "premise: only the boost puts 世新 first over these syllables ({text0}, {text1})");
++    let mut e = Engine::with_lexicon(lex.clone(), Layout::Standard);
++    e.set_lm(lm.clone(), capped.clone());
++    e.set_prediction(false).unwrap();
++    e.set_english(true).unwrap();
++    e.set_tone3(false).unwrap();
++    assert!(e.set_mixed_words("cp\tㄕˋ ㄒㄧㄣ\tCP世新\t10\n"));
++    for c in ['c', 'p'] {
++        e.key(Key::ch(c, 0)).unwrap();
++    }
++    e.key(Key::new(KeyKind::Space)).unwrap();
++    let mut out = None;
++    for k in MIXED.split(' ').flat_map(keys_of) {
++        out = Some(e.key(k).unwrap());
++    }
++    assert_eq!(out.unwrap().preedit, "CP世新", "the edge is taken");
++    let total = e.total_score().unwrap();
++    assert!((total - (score1 + MIXED_BONUS)).abs() < 1e-9, "the boosted path plus the bonus, no second boost: {total} vs {score1} + {MIXED_BONUS}");
++}
+diff --git a/docs/spec/c-abi.md b/docs/spec/c-abi.md
+index fc27cda..75cf332 100644
+--- a/docs/spec/c-abi.md
++++ b/docs/spec/c-abi.md
+@@ -125,7 +125,7 @@
+ - 用途：切換詞包時建新引擎不再重讀模型檔。`shanjie_engine_share` 在引擎自己的執行緒取出可共用的部分（只複製參照，不讀檔，微秒級）；`shanjie_engine_new_shared` 在任何執行緒用它建新引擎；`shanjie_shared_free` 釋放。做法和重排工作相同：取出在引擎的執行緒、使用在任何執行緒、handle 不借用引擎。
+ - 內容（`engine::Shared`）：n-gram 模型（通語、辨類、承接，以及 mmap 的兩張連文表）、會意的小模型、常談的表、數字表、英文後接詞表（後四樣來源引擎有載入才有），讀音表，以及資料目錄的路徑。全部是建好後不變的資料，所以來源引擎釋放之後仍可使用；`Send + Sync` 來自欄位的型別，沒有新增 `unsafe impl`（連文表經既有的 `trigram::Mapped` 進到模型裡）。
+ - 讀音表只在來源引擎與新引擎的詞包列都沒有單音節讀音的列時沿用（讀音表只讀單音節讀音下的單字詞，鍵是音節編號，詞包的音節編號接在基底之後）；否則照 `load_lm` 從詞庫與檔案重建。出貨的五個詞包都沒有單音節的列（`core/tests/engine_share.rs` 斷言）。
+-- `new_shared` 等同 `new_packs`（資料目錄是來源引擎的）之後接 `load_lm`、`load_tinylm`、`load_colloquial`：詞庫（含詞包列）、封頂詞庫、預測索引、數字的合法表與詞、常談的詞集、中英混合詞表、降權表與重排保護詞照從檔案建的做法重建；`demote.tsv`、`variant-order.tsv`、`rerank-protect.tsv`、`mixed-words.tsv` 與 `std-exempt.tsv`（讀音表沿用時也讀一次並解析）照讀。不重讀的只有上面列的模型與表。
++- `new_shared` 等同 `new_packs`（資料目錄是來源引擎的）之後接 `load_lm`、`load_tinylm`、`load_colloquial`：詞庫（含詞包列）、封頂詞庫、預測索引、數字的合法表與詞、常談的詞集、中英混合詞表、降權表與重排保護詞照從檔案建的做法重建；`demote.tsv`、`variant-order.tsv`、`rerank-protect.tsv`、`mixed-words.tsv`、`word-boost.tsv`（選用；每次重讀，位元組相同時沿用來源引擎檢查過的表，不同時重新檢查格式與來源列）與 `std-exempt.tsv`（讀音表沿用時也讀一次並解析）照讀。不重讀的只有上面列的模型與表。
+ - 全有或全無：每一步都成功才回 0；任何一步失敗回非 0、`*out` 是 NULL，已建好的部分全部丟掉，不會交出「有詞庫、沒有模型」的引擎。這一點和從檔案建不同（那條路的 `load_lm`、`load_tinylm`、`load_colloquial` 各自失敗時引擎仍留著）。所以回 0 時，handle 裡有的每一樣在新引擎上都算載入成功。
+ - 新引擎的狀態和 `new_packs` ＋ 三個 `load_*` 都成功之後相同：設定都是核心預設值，選字記憶沒有開檔；殼照現在把每一個設定重送一遍。輸出（解碼、候選、預測）和同一個遮罩從檔案建的引擎逐鍵相同（`core/tests/engine_share.rs`）。
+ - 所有權：`share` 交出的每個 handle 由呼叫端恰好 `shanjie_shared_free` 一次。同一個 handle 可以給好幾次 `new_shared` 用，一次一個呼叫。`shared_free` 只能在用它的每一個 `new_shared` 都返回之後呼叫。
+diff --git a/docs/spec/decoder.md b/docs/spec/decoder.md
+index 35e7197..b67072f 100644
+--- a/docs/spec/decoder.md
++++ b/docs/spec/decoder.md
+@@ -12,7 +12,7 @@
+ 
+ | 輸入 | 檔案 | 作用 |
+ |---|---|---|
+-| 詞庫 | `mcbpmf-data.txt`（基底）、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`、選用詞包、`variant-order.tsv`、`demote.tsv`、`std-exempt.tsv`、`rerank-protect.tsv`（只進重排遮罩，不加詞） | 每個讀音下有哪些詞、各自的分數（log10） |
++| 詞庫 | `mcbpmf-data.txt`（基底）、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`、選用詞包、`variant-order.tsv`、`demote.tsv`、`std-exempt.tsv`、`rerank-protect.tsv`（只進重排遮罩，不加詞）、選用的 `word-boost.tsv`（指定詞加分表，§4.8，不加詞、不改詞庫分數） | 每個讀音下有哪些詞、各自的分數（log10） |
+ | 語言模型 | `bigram.sjlm` 加旁邊的 `classes.sjc`、`kn.sjkn`、`trigram.sjt3`（書面）、`trigram-chat.sjt3`（聊天） | 詞與詞的接續機率 |
+ | 設定 | 設定（聊天或書面）、降權開關、模糊輸入位元 | 選 λ、表與扣分 |
+ 
+@@ -154,6 +154,7 @@
+ - `δ` = 降權表的 δ（降權開時，§2.4）＋模糊輸入的容錯扣分（§6）＋三聲變調與輕聲來源的扣分（§6.6）。δ 和學習加分都只動分數，不改「試哪些詞條」。
+ - 讀音項見 §5，只加在「單字詞、來自詞庫條目、沒被學習加分」的詞上。
+ - 前文重現項見 §4.6，放在這個詞的 δ 裡（負的 δ），每個詞都可能有，包含被學習加分的詞與新詞。
++- 指定詞加分見 §4.8，同樣放在這個詞的 δ 裡（負的 δ，`WORD_BOOST`）：路徑每用到一次表裡的（詞庫讀音, 詞）加一次，被學習加分的詞兩者相加；不進 `lp`、`P` 與封頂。
+ 
+ ### 4.3 段落、前文與收尾
+ 
+@@ -172,7 +173,7 @@
+ 
+ ### 4.5 `Engine::total_score`
+ 
+-組字區目前最佳路徑的總分，逐詞算 `word(λ, 前詞, 詞, lp) − δ`（δ 含前文重現項的加分，§4.6）（trigram 表開時帶兩個歷史詞，起點與收尾照 §4.3，學習加分的詞走 `word_learned`），最後加句尾項；標點把它切成句子，標點本身不計分。沒有模型或沒有詞時回 `None`。不含讀音項：在 `set_reading_decode(false)` 或詞庫沒有讀音表時它等於單段第一名的分數，讀音項開著時差在讀音項。前文重現項在每個詞的 δ 裡，所以算在 `total_score` 裡，不是例外：有前文時它仍等於解碼第一名的分數（同樣不含讀音項）。路徑上帶混合詞標記的詞（§4.7）不逐詞算：它記著的 lp 就是那條邊的整個分數（含它所依據的一般路徑的讀音項），直接加進總分，下一個詞的兩個歷史詞是（起點歷史詞, 漢字部分）。
++組字區目前最佳路徑的總分，逐詞算 `word(λ, 前詞, 詞, lp) − δ`（δ 含前文重現項的加分，§4.6）（trigram 表開時帶兩個歷史詞，起點與收尾照 §4.3，學習加分的詞走 `word_learned`），最後加句尾項；標點把它切成句子，標點本身不計分。沒有模型或沒有詞時回 `None`。不含讀音項：在 `set_reading_decode(false)` 或詞庫沒有讀音表時它等於單段第一名的分數，讀音項開著時差在讀音項。前文重現項在每個詞的 δ 裡，所以算在 `total_score` 裡，不是例外：有前文時它仍等於解碼第一名的分數（同樣不含讀音項）。指定詞加分（§4.8）也在每個詞的 δ 裡，同樣算在 `total_score` 裡，第一名用到表裡的詞時它仍等於解碼第一名的分數。路徑上帶混合詞標記的詞（§4.7）不逐詞算：它記著的 lp 就是那條邊的整個分數（含它所依據的一般路徑的讀音項），直接加進總分，下一個詞的兩個歷史詞是（起點歷史詞, 漢字部分）。
+ 
+ ### 4.6 前文重現項
+ 
+@@ -193,12 +194,39 @@
+ 
+ - **存在條件**（唯一的規則，`Engine::mixed_edges`）：中英混打開著，一個自由段緊接在英文後面，而且段落開頭的 k 個音節（k = 1 到 4）等於表裡那段英文某一列的讀音，就在這 k 個音節上有這條邊；同一段英文有好幾列符合（讀音一長一短）時各有一條。「英文」是段落左邊緊鄰的英文 token，或組字區開頭時核心留著的前文結尾的英文（條件見 `docs/spec/english-mixed.md` §5.7「前文結尾是英文」）。每次解碼都重新判斷，不用標記記住：不看游標在哪裡、後面有沒有音節、是哪個鍵補完的；刪掉音節或 token 就沒有了。只比對打的讀音，模糊輸入與三聲變調的替代讀音不比。同樣的讀音不緊接在英文後面時沒有這條邊。使用者從寫法清單替 token 選過寫法（選回原本那個寫法也算）、或選回被切開的英文字之後，這個 token 後面不再有邊。開著的英文段（還不是 token）後面也沒有。
+ - **哪些列有邊**：漢字部分是那幾個音節底下的詞庫詞，或每個字都是它那個音節的單字條目（「不到」「海力士」）。兩種都不是的列沒有邊（出貨的表每一列都有，由測試鎖住）；這樣改選凍結路徑時不會留下詞庫算不出分數的固定詞。
+-- **分數**：同一次解碼裡，從同樣的起點歷史、只走這 k 個音節的一般路徑（不經任何混合詞的邊）當中分數最高的那一條的分數 S（它自己的讀音項、降權、學習加分照算），加上 `MIXED_BONUS`（`lm.rs` 的具名常數，2，log10、和詞庫分數同單位）。前文重現項、學習加分、降權 δ、讀音項都不另外加在這條邊上。`MIXED_BONUS` 大於 0，所以這條邊不會和 S 那條路徑同分；和其他路徑同分時照一般規則（先放進去的留下）。
++- **分數**：同一次解碼裡，從同樣的起點歷史、只走這 k 個音節的一般路徑（不經任何混合詞的邊）當中分數最高的那一條的分數 S（它自己的讀音項、降權、學習加分、指定詞加分（§4.8）照算），加上 `MIXED_BONUS`（`lm.rs` 的具名常數，2，log10、和詞庫分數同單位）。前文重現項、學習加分、降權 δ、讀音項、指定詞加分都不另外加在這條邊上（漢字部分的讀音剛好是加分表的一列時，S 那條路徑用到那個詞條就已經含一次加分，邊不再加第二次）。`MIXED_BONUS` 大於 0，所以這條邊不會和 S 那條路徑同分；和其他路徑同分時照一般規則（先放進去的留下）。
+ - **狀態**：邊從段落起點的狀態接出（起點歷史詞照 §4.3）。走過之後，下一個詞看到的前一個詞是漢字部分在模型裡的 id（整個漢字部分是一個模型詞時，例如「值」「書」；不是時當成模型不認得的詞），trigram 的狀態是（起點歷史詞, 漢字部分）。合併鍵是（漢字部分, 起點歷史詞, 漢字部分）：和一般路徑解出同一個詞的那條同鍵，邊的分數較高，留下的是邊。
+ - **輸出**：經由這條邊的詞帶混合詞標記；它記的 lp 是邊的分數、δ 是 0。引擎用這個標記做三件事：英文 token 顯示表的寫法（`docs/spec/english-mixed.md` §4.4）、這一次重排工作保護這個詞（§7）、學習守門不把它當成學來的詞。
+ - **`MIXED_BONUS` 的值**：在格點 {0.5, 1, 2, 3, 4, 6} 上用兩支掃描選的，數字與代價見 `docs/spec/english-mixed.md` §14。`Engine::set_mixed_bonus`（只有 Rust API，不在 `shanjie.h`）給量測與測試換值。
+ - 沒有語言模型的引擎（只有詞庫的測試引擎）沒有這條邊。評測 CLI（`shanjie-eval`）逐列解碼、不建 `Engine`，也沒有；重播工具（`shanjie-replay`）建 `Engine`，有。
+ 
++### 4.8 指定詞加分表（`word-boost.tsv`）
++
++- 作用：詞庫裡已經有、模型也看過，卻輸給同讀音字串的詞（學校縮寫：屏大→坪大、世新→是新），在詞庫裡加分沒有用（模型看過的詞照模型封頂，§2.2）。這張表指定（讀音, 詞），解碼器在路徑用到它時直接在路徑分數上加一個固定的值。
++- **檔案**：`data/lexicon/word-boost.tsv`，選用。四欄以 Tab 分隔：`詞<TAB>讀音<TAB>層<TAB>備註`；讀音的音節以一個空白分隔；層是 `base`（基底或 `overlay-add.tsv` 的詞）或 `school-list`（名單層標籤 `school-list` 的列）；`#` 開頭與空行略過。只收學校縮寫；不收詞包的詞，名單層只收 `school-list` 列。CC0，隨 App 與 Windows 安裝檔內附。
++- **缺檔**：這一項關閉，解碼與所有輸出和沒有這個功能逐位元組相同，不回錯誤。
++- **檢查**（`engine::load_word_boost`，引擎建立、評測 CLI 都走這個函式）：檔案在時，下列任何一種都是載入失敗（建立引擎回 `LoadFailed`，C ABI 回傳 3），錯誤訊息指出列號：
++  - 不是四欄、詞不是純漢字、讀音有空的音節（連續空白、開頭或結尾的空白）或用 `-` 相接、字數不等於音節數；
++  - 層欄不是 `base` 或 `school-list`；
++  - 同一個（讀音, 詞）出現兩次（不論層）；
++  - 層是 `base`，而（讀音, 詞）不是 `mcbpmf-data.txt` 或 `overlay-add.tsv` 的列（`colloq` 標籤的列不算；變調層、名單層、詞包的詞都不算）；
++  - 層是 `school-list`，而（讀音, 詞）不是 `names-add.tsv` 裡標籤 `school-list` 的列（`names`、`creator`、`store` 列、基底詞與詞包詞都不算）。
++  - 檔案在但讀不了（不是 UTF-8、權限）也是載入失敗。
++  - 層的檢查逐行讀那三個檔（只讀用得到的），不靠合併後的詞庫：合併後分不出一個詞條來自哪一層。
++- **名單層沒載入時**（只有評測 CLI 的 `--no-names`；App 與 Windows 輸入法一律載入名單層）：層是 `school-list` 的列略過、不檢查也不算錯；層是 `base` 的列照常檢查與生效，所以一列層標 `base`、不在基底或疊加層的打錯列照樣是載入失敗。
++- **加在哪裡**：§4.2 的詞項增量 δ，和前文重現項同一條管道。光束裡一條路徑每用到一次表裡的（詞庫讀音, 詞），那一步的詞項加 `WORD_BOOST`（log10，所有列共用一個值；實作是 δ 減去它），所以它在路徑分數裡，影響剪枝與 n-best 的順序。逐項：
++  - 比的是這一步詞條的詞庫讀音（§7 遮罩用的 `path_readings_with_fuzzy` 同一個定義）：經由模糊音、鄰鍵、三聲變調、輕聲的替代讀音走到這個詞條的路徑也加；同一個詞在別的讀音下的詞條不加；`colloq` 列與新詞不加。
++  - 不進 `lp`、`capped_score`、`pb`、Kneser-Ney 與 trigram 的機率；不改「試哪些詞條」（每個讀音照舊取前 `PER_KEY` 個）。
++  - 學習加分的詞（§3.3 的例外）：學習抬高 `lp`，這一項另外加在 δ 上，兩者相加、互不取代。
++  - `Engine::total_score`：含（§4.5）。
++  - 傳給語意校正的 n-gram 分數 `ng` 與 τ 閘門：含（`ng` 就是解碼器的路徑分數，`docs/spec/semantic-rerank.md` §1）。
++  - 中英混合詞的邊（§4.7）：S 是同一次解碼裡一般路徑的分數，含那條路徑自己用到的加分；邊上不另外加。
++  - 不含：使用者固定的詞（改選後的詞不經光束，它的 δ 只有降權）、預測列、數字層（`CappedLexicon::readings()` 不變）、英文與注音的比較、候選窗（只照詞庫順序，和降權、前文重現項相同）、沒有語言模型的引擎（`decode_beam`）。
++- **讀檔時機**：建立引擎時讀一次（`Engine::new*`）；`new_shared` 再讀一次（`docs/spec/c-abi.md` §5.4：檔案的位元組和來源引擎讀到的相同時沿用它檢查過的表，不同就重新檢查）；`load_lm` 不再讀，把建立時讀到的表交給封頂後的詞庫。
++- **常數**：`WORD_BOOST` 是 `core/src/lm.rs` 的具名常數，一個值，聊天與書面、三檔語意校正強度、語意校正開或關都一樣，沒有使用者開關，不在 `shanjie.h`。選法：格點 {0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0}，在學校檢查集（`eval/dev/names/schools.txt`）這張表與重排保護詞處理的列上、出貨的聊天設定，取第一名打出最多的值（同數取最小）：2.0（22 列中 10 列；不加分 4 列；同一個值只開 n-gram 17 列，其餘被語意校正與常談換成常用詞）。
++- **評測開關**：評測 CLI 與重播的 `--no-word-boost` 關掉這一項（輸出等於缺檔）；`--word-boost V`（V > 0）換掉 `WORD_BOOST`，選值的格點用它跑、不重編；引擎端是 `Engine::set_word_boost(on, value)`（只有 Rust API，不在 `shanjie.h`，換世代號）。摘要行標記見 §9。
++- Python 參考實作不實作這一項（§9）；和 Python 逐位元組比較的 golden 帶 `--no-word-boost`。
++
+ ## 5. 讀音項
+ 
+ - 作用：解碼器對每個「單字詞」的路徑加一項 `LAMBDA · max(t(讀音, 字), −CAP)`，`LAMBDA` = 2.0、`CAP` = 4.0，讓 n-gram 看得到讀音（「變快」不會被選成「便會」）。每一鍵同步算、進光束的分數，聊天與書面、三檔語意校正強度、語意校正開或關、有沒有小模型都一樣；沒有使用者開關。
+diff --git a/docs/spec/evaluation.md b/docs/spec/evaluation.md
+index e211850..7b43d7b 100644
+--- a/docs/spec/evaluation.md
++++ b/docs/spec/evaluation.md
+@@ -53,8 +53,9 @@
+ - `top1`：判準下（預設 v1，寬鬆對照；`--judge v2` 見 3.5），選出的那一句等於正解的列數。開了語意校正時，選出的那一句不一定是 n-gram 的第一名。
+ - `oracle@64`：前 64 名裡有正解（同一個判準）的列數。
+ - `top1_sha256`：每列選出的那一句（原字串，不經寬鬆對照）以 `\n` 串接後的 SHA-256。
+-- 設定標記依實際開的功能串起來（`--judge v2` 時最後加 `+jv2:<A>:<B>:<C>`，見 3.5；例如 `+ctx`、`+recur`（有語意校正的候選池加重時 `+recur+pr`）、`+kn:<8 碼>:θ1:β1`、`+tl:<8 碼>`、`+acg+it`、`+tri:<8 碼>`、`+colloq:<8 碼>`（聊天載入了常談表卻沒有作用時是 `-colloq:<8 碼>`，見 semantic-rerank.md §4.6）、`+rd+rx:<8 碼>+rm+rn`、`+t3`），讓結果對得回模型與旗標；基準測試用它守住「旗標漏帶」（見 7.3）。
++- 設定標記依實際開的功能串起來（`--judge v2` 時最後加 `+jv2:<A>:<B>:<C>`，見 3.5；例如 `+ctx`、`+recur`（有語意校正的候選池加重時 `+recur+pr`）、`+kn:<8 碼>:θ1:β1`、`+tl:<8 碼>`、`+acg+it`、`+tri:<8 碼>`、`+colloq:<8 碼>`（聊天載入了常談表卻沒有作用時是 `-colloq:<8 碼>`，見 semantic-rerank.md §4.6）、`+rd+rx:<8 碼>+rm+rn`、`+wb:<8 碼>`、`+t3`），讓結果對得回模型與旗標；基準測試用它守住「旗標漏帶」（見 7.3）。
+ - `--no-tone3`（評測專用）：三聲變調與口語變調（`docs/spec/decoder.md` §6.6）預設開，摘要行在讀音項標記之後多一段 `+t3c`（只有三聲變調的那一代是 `+t3`）；加 `--no-tone3` 就把開關傳給位置表函式（解碼與 `path_readings` 用的那一份）、不讀 `colloq` 列，等於沒有這兩個功能，也沒有這個標記，輸出和三聲變調加進來之前逐位元組相同（dev302、打字測驗、錯字回報，聊天與書面）。`--tone3-delta D`（評測專用，D ≥ 0，格點用）換掉 `DELTA_TONE3`，不等於預設時標記是 `+t3c:dD`；`--neutral-delta D`（評測專用，D ≥ 0，格點用）換掉 `DELTA_NEUTRAL`（輕聲來源、輕聲音節的單字替代讀音，`colloq` 列的分數在載入時跟著移），不等於預設時標記再接 `:nD`；兩個都不能和 `--no-tone3` 一起給（用法錯誤）。含未收音節的列在 `--no-tone3` 下沒有路徑：沒給 `--fuzzy` 時整趟中止（照舊），給了 `--fuzzy`（含 `--fuzzy 0`）時那一列算錯、繼續跑。
++- `--no-word-boost`（評測專用）：資料夾裡有指定詞加分表 `data/lexicon/word-boost.tsv`（`docs/spec/decoder.md` §4.8）時，解碼器預設照 App 讀這張表，摘要行在讀音項標記之後多一段 `+wb:<那個檔 SHA-256 的前 8 碼>`；加 `--no-word-boost` 就不讀，也沒有這個標記，輸出等於沒有這個檔（逐位元組等於這一項加進來之前的輸出）；和 Python 參考實作逐位元組比較的 golden 都帶它（Python 不實作這一項）。`--word-boost V`（評測專用，V > 0，選值的格點用）換掉 `WORD_BOOST`，不等於預設時標記是 `+wb:<8 碼>:bV`（`V` 為 Rust `f64` `Display` 寫法，例如 `:b0.25`、`:b2`），等於預設時輸出和不帶選項相同；不能和 `--no-word-boost` 一起給、也不能在沒有那個檔時給（用法錯誤）。表有一列不成立時整趟中止並指出列號。`--no-names` 時 `word-boost.tsv` 層為 `school-list` 的列略過（層為 `base` 的列照常檢查與生效）。重播（`shanjie-replay`）有同樣的兩個旗標與標記（第 4 節）。
+ - `--no-recur`（評測專用）：有 `--context` 時，解碼器預設會拿到每列前文欄的漢字對集合（前文重現項，`docs/spec/decoder.md` §4.6），摘要行標記在 `+ctx` 之後多一個 `+recur`；加 `--no-recur` 就不拿、也沒有這個標記，等於沒有這一項（逐位元組等於這一項加進來之前的輸出）。沒有 `--context` 時沒有前文，這一項不存在，也沒有 `+recur`。
+ - `--no-pool-recur`（評測專用）：有 `--context` 與 `--tinylm` 時，語意校正的候選池預設照同一個集合再加重、重排（`docs/spec/semantic-rerank.md` §3.1.1），標記是 `+recur+pr`；加 `--no-pool-recur` 只關這一項、標記回到 `+recur`，選字等於這一項加進來之前的預設。`--no-recur` 兩者都關。沒有 `--tinylm` 時沒有候選池，這一項不存在，也沒有 `+pr`（輸出和 `--no-pool-recur` 逐位元組相同）。`--pool-mask-diff FILE`（評測專用，需要 `--context` 與 `--tinylm`、不能和 `--no-recur`／`--no-pool-recur` 或 `--set holdout` 並用，否則用法錯誤）把「遮罩不同的列」的列號寫進檔（只有數字），摘要行的字典最後多 `'pool_mask_diff': <列數>`；定義見 `docs/spec/semantic-rerank.md` §9。
+ - `--threads N`（預設 1，只有 `--lm` 模式）：以每 32 列一塊分給 N 個執行緒、共用同一份模型；輸出檔與摘要行和 N = 1 逐位元組相同，stderr 的語意校正延遲行會註明是在競爭下量的。
+@@ -268,6 +269,7 @@ shanjie-replay (--rows FILE | --dev N) [--profile chat|formal] [--no-tinylm] [--
+ - **和 App 的已知差異**（寫進設定標記）：預測列關（`set_prediction(false)`）、英文混打關（`set_english(false)`）、縮寫關。App 預設前兩者都開；開著時 Space 開的候選窗會把預測列的項目排在前面、有的項目不是以游標為結尾的範圍，英文也可能搶走 Space，改選的鍵數就無法照 4.5 定義。兩者都不影響 n-gram 與語意校正的選字。候選窗為橫式，一頁 9 項（`PAGE_SIZE`）。
+ - 口語表：小模型開著且 `data/lm/colloquial.sjlm` 存在時預設載入（`--no-tinylm` 時不載）；`--colloquial FILE` 改載另一份，`--no-colloquial` 不載（對照用；兩者併用是錯誤）。載入後 `models:` 行多一欄 `colloquial.sjlm:<8 碼>`、設定標記多 `+colloq:<8 碼>`。口語項是否真的用到由核心照條件判斷（聊天、配對的小模型、表已載入）。
+ - 讀音項：引擎的 n-gram 解碼器帶讀音項（`Engine::load_lm` 建表），所有設定都生效；`--no-reading-decode`（研究用，`Engine::set_reading_decode(false)`）把它關掉。設定標記每次都以 `+rd+rx:<std-exempt.tsv 的 SHA-256 前 8 碼>+rm+rn` 結尾（`+rm`：讀音質量規則，`+rn`：音節歸零，decoder.md §5）（取自引擎真的載入的那張表，`Engine::reading_tag`），加 `--no-reading-decode` 就沒有這四個標記。
++- 指定詞加分：引擎建立時讀 `data/lexicon/word-boost.tsv`（`docs/spec/decoder.md` §4.8），解碼器預設帶這一項，所有設定都生效；`--no-word-boost`（評測專用，`Engine::set_word_boost(false, …)`）把它關掉，`--word-boost V`（評測專用，V > 0）換掉 `WORD_BOOST`。設定標記在讀音項標記之後、`+t3c` 之前有 `+wb:<那個檔 SHA-256 的前 8 碼>`（取自引擎真的載入的表，`Engine::word_boost_tag`），值不等於預設時再接 `:bV`，加 `--no-word-boost` 就沒有。含標點的列（`shanjie-eval` 不收）在這裡量。
+ - 前文重現項：引擎照 `set_left_context`（列的第一欄）建漢字對集合，解碼器預設帶這一項（`docs/spec/decoder.md` §4.6），所有設定都生效；`--no-recur`（研究用，`Engine::set_recur(false)`）把它關掉，集合照舊保存與清除。設定標記在 `+level:…` 之後、`+rd+rx:<8 碼>+rm+rn` 之前有 `+recur`，加 `--no-recur` 就沒有。語意校正的候選池加重（`docs/spec/semantic-rerank.md` §3.1.1）在小模型開著時預設生效，標記是 `+recur+pr`；`--no-pool-recur`（研究用，`Engine::set_pool_recur(false)`）只關這一項，標記是 `+recur`；`--no-tinylm` 時沒有 `+pr`。
+ - 學習：`--learn off|on`（預設 off）。on 時在第一個鍵之前呼叫一次 `set_learning(true)`；單獨使用時不開學習檔（只在記憶體），新詞 B 照預設開。學習狀態只在這一個引擎、這一次執行內累積。
+ - `--profile chat|formal`（預設 chat）。`--no-tinylm` 關掉語意校正（對照用）。
+@@ -459,7 +461,7 @@ shanjie-replay (--rows FILE | --dev N) [--profile chat|formal] [--no-tinylm] [--
+ - 指令：`tools/bench.py run --suite v2 <ref>... [--as VERSION] [--override-packs off] [--private-root DIR]`，結果寫 `eval/bench/results/v2-<label>.json`（標籤預設是各版名稱以 `+` 相連）。`--lm` 與 `--base` 不用於 v2。
+ - **設定表 `VERSIONS2`**（工具裡寫死；鍵是版本標籤，`--as` 把一個還沒打 tag 的 commit 對到表上的版本；不在表裡的標籤報錯並指向表）。每一列：
+   - `release`、`flags`（CLI 旗標，照 App 的預設：`--context`、`--packs acg`、`--packs acg,it`、`--packs acg,it,beauty` 或 `--packs acg,it,meme,beauty`）、`tinylm`（是否出貨小模型）、`tag`（CLI 摘要行設定標記應有的字串，`{tl8}` 等佔位符換成該版模型的 SHA-256 前 8 碼）；
+-  - 選用鍵：`kn`（出貨 Kneser-Ney 側檔 `kn.sjkn`）、`tri`（出貨 `trigram.sjt3`，CLI 只在書面設定載入，需另寫 `formal_tag`）、`tri_chat`（另出貨聊天的 `trigram-chat.sjt3`，兩種設定都開 KN）、`colloquial`（出貨口語表：聊天的格帶 `--colloquial-core`，標記多 `+colloq:<8 碼>`）、`reading`（解碼器帶讀音項：每個設定標記最後都是 `+rd+rx:<該版 data/lexicon/std-exempt.tsv 的 SHA-256 前 8 碼>+rm`，聊天的口語標記後面沒有 `+rc`）、`reading_norm`（和 `reading` 一起，讀音項另帶音節歸零，`docs/spec/decoder.md` §5：標記尾端是 `+rm+rn`；沒有這個鍵的 `reading` 版本（v0.7.0、v0.8.0）尾端是 `+rm`，兩邊都不收另一種）、`recur`（解碼器帶前文重現項，`docs/spec/decoder.md` §4.6：`--context` 的格的標記在 `+ctx` 之後多 `+recur`，重播的標記在讀音項標記之前多 `+recur`；沒有 `--context` 的重播設定格沒有）、`pool_recur`（和 `recur` 一起，另帶語意校正的候選池加重，`docs/spec/semantic-rerank.md` §3.1.1：有小模型的格標記是 `+recur+pr`，重播在小模型開著時也是；沒有小模型的格只有 `+recur`）、`tone3`（出貨三聲變調，`docs/spec/decoder.md` §6.6：每個格（含重播設定格）與重播的標記在讀音項標記之後多 `+t3`；沒有這個鍵的版本不收 `+t3`，有的版本不收沒有它的標記）、`colloq_sandhi`（和 `tone3` 一起，另出貨口語變調，`docs/spec/decoder.md` §6.6、§8.7：標記是 `+t3c`；只有 `tone3` 的版本不收 `+t3c`，有這個鍵的版本不收 `+t3`）。`flags` 和 `tag` 是對同一件事的兩個獨立陳述，故意不由其中一個推另一個。新版發版時在表裡加一列。
++  - 選用鍵：`kn`（出貨 Kneser-Ney 側檔 `kn.sjkn`）、`tri`（出貨 `trigram.sjt3`，CLI 只在書面設定載入，需另寫 `formal_tag`）、`tri_chat`（另出貨聊天的 `trigram-chat.sjt3`，兩種設定都開 KN）、`colloquial`（出貨口語表：聊天的格帶 `--colloquial-core`，標記多 `+colloq:<8 碼>`）、`reading`（解碼器帶讀音項：每個設定標記最後都是 `+rd+rx:<該版 data/lexicon/std-exempt.tsv 的 SHA-256 前 8 碼>+rm`，聊天的口語標記後面沒有 `+rc`）、`reading_norm`（和 `reading` 一起，讀音項另帶音節歸零，`docs/spec/decoder.md` §5：標記尾端是 `+rm+rn`；沒有這個鍵的 `reading` 版本（v0.7.0、v0.8.0）尾端是 `+rm`，兩邊都不收另一種）、`recur`（解碼器帶前文重現項，`docs/spec/decoder.md` §4.6：`--context` 的格的標記在 `+ctx` 之後多 `+recur`，重播的標記在讀音項標記之前多 `+recur`；沒有 `--context` 的重播設定格沒有）、`pool_recur`（和 `recur` 一起，另帶語意校正的候選池加重，`docs/spec/semantic-rerank.md` §3.1.1：有小模型的格標記是 `+recur+pr`，重播在小模型開著時也是；沒有小模型的格只有 `+recur`）、`tone3`（出貨三聲變調，`docs/spec/decoder.md` §6.6：每個格（含重播設定格）與重播的標記在讀音項標記之後多 `+t3`；沒有這個鍵的版本不收 `+t3`，有的版本不收沒有它的標記）、`colloq_sandhi`（和 `tone3` 一起，另出貨口語變調，`docs/spec/decoder.md` §6.6、§8.7：標記是 `+t3c`；只有 `tone3` 的版本不收 `+t3c`，有這個鍵的版本不收 `+t3`）、`word_boost`（出貨指定詞加分表，`docs/spec/decoder.md` §4.8：每個格（含重播設定格）與重播的標記在讀音項標記之後、變調標記之前多 `+wb:<該版 data/lexicon/word-boost.tsv 的 SHA-256 前 8 碼>`；沒有這個鍵的版本不收 `+wb:`，有的版本不收沒有它的標記，帶 `:b<V>` 的標記兩邊都不收）。`flags` 和 `tag` 是對同一件事的兩個獨立陳述，故意不由其中一個推另一個。新版發版時在表裡加一列。
+ - **旗標守門**：每一格 CLI 摘要行的設定標記要等於這張表推出的字串（`lm-<profile>` ＋ tag），而且沒有表裡沒寫的標記（例如多出的 `+kn:`、非 standard 的 `+rl:<檔位>`）；不符就那一格失敗。這同時守住「旗標漏帶」與「模型資料夾裡多了側檔被自動載入」。
+ - **模型檔**：工具讀匯出版本的 `data/*.sha256`（`bigram.sjlm`、`classes.sjc`，以及該列要求的 `kn.sjkn`、`trigram.sjt3`、`trigram-chat.sjt3`、`tinylm.sjtl`、`colloquial.sjlm`），到快取資料夾的 `bench/models/<sha256>/<檔名>` 找；沒有時，若 checkout 自己的 `data/lm/<檔名>` 雜湊相符就複製過去（經暫存名，中斷不留下半個檔），否則失敗退出並指向 `docs/spec/models.md` §11（下載）。雜湊不符也失敗。工具從不下載。
+ - **模型資料夾**：為每一版組一個暫時的資料夾，只放 `bigram.sjlm`、`classes.sjc` 與該版出貨的側檔／表（符號連結），`--lm` 指向它。因為 CLI 會自動載入同資料夾的 `kn.sjkn`、`trigram*.sjt3`，沒出貨的版本不放，多出來會讓設定標記不符。
+diff --git a/docs/spec/lexicon-and-packs.md b/docs/spec/lexicon-and-packs.md
+index 427e036..e685298 100644
+--- a/docs/spec/lexicon-and-packs.md
++++ b/docs/spec/lexicon-and-packs.md
+@@ -13,7 +13,7 @@
+ | 基底 | `mcbpmf-data.txt`（小麥注音詞庫，MIT） | 無（三欄） | 無，原封不動 | 載入失敗 |
+ | 疊加層 | `overlay-add.tsv` | `wikt`、`zhwiki`、`萌典補詞`、`manual`、`slang` | `tools/build_overlay.py` | 載入失敗 |
+ | 變調層 | `sandhi-add.tsv` | `sandhi`、`fusion`、`neutral`、`colloq` | `tools/build_sandhi.py` | 載入失敗 |
+-| 名單層 | `names-add.tsv` | `names`、`creator`、`store` | `tools/build_names.py` | 載入失敗（評測 CLI 的 `--no-names` 例外） |
++| 名單層 | `names-add.tsv` | `names`、`creator`、`store`、`school-list` | `tools/build_names.py` | 載入失敗（評測 CLI 的 `--no-names` 例外） |
+ | 動漫與遊戲詞包 | `acg-add.tsv` | `acg`、`acg-oov` | `tools/build_acg_pack.py` | 當作沒有這個詞包 |
+ | 經典台詞詞包 | `quotes-add.tsv` | `quotes` | `tools/build_quote_pack.py` | 當作沒有這個詞包 |
+ | 資訊與 AI 詞包 | `it-add.tsv` | `it` | `tools/build_it_pack.py` | 當作沒有這個詞包 |
+@@ -23,6 +23,7 @@
+ - `lexicon-core.sjlx`（預編譯主詞庫）存在時先驗證再唯讀映射，詞包仍照既有順序疊加。映像不存在時用原本的文字流程。五份出貨來源、格式與持有者見 [主詞庫預編譯檔](lexicon-binary.md)。
+ - `variant-order.tsv`（異體排序表）也在載入時讀，缺檔或有一行不成立都是載入失敗；它的格式與規則在 `docs/spec/decoder.md`，這份不重複。
+ - `rerank-protect.tsv`（重排保護詞，§2.12）不是詞庫的一層，不加詞、不改分數：上表各層合併之後才讀，缺檔或有一列不成立都是載入失敗。
++- `word-boost.tsv`（指定詞加分表，§2.13）不是詞庫層，不加詞、不改詞庫分數；缺檔時關閉，檔案存在但列不合法時載入失敗。
+ - `names-english.txt`（名單層的英文寫法，§3.1）屬於名單層，但不是解碼的一層：一行一個英文寫法、沒有讀音與標籤欄，編進核心而不是載入的檔，所以沒有缺檔的情況，評測 CLI 的 `--no-names` 也不影響它；只在英文段結束時換大小寫（`docs/spec/english-mixed.md` §4.4）。
+ - `mixed-words.tsv`（中英混合詞，`docs/spec/english-mixed.md` §5.7）也不是詞庫的一層：候選清單多一項，解碼器在英文 token 後面把它的列當成一個可以選的詞（`docs/spec/decoder.md` §4.7），Shift＋字母的英文段照它切分、列預測；選用，缺檔或有一列不合規就整張不載入、不回錯誤。
+ - 載入順序（`engine::load_lexicon_split`）：基底（`mcbpmf-data.txt`）；接著依序 `overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`（評測 CLI 的 `--no-names` 略過名單層）、詞包列（動漫詞包先讀，其餘詞包依 `PACK_FILES` 的順序：動漫、經典台詞、資訊、迷因、美妝）、評測專用的 `--extra-overlay` 檔。每一層依序串流餵給 `Builder`（`feed_base_line`／`feed_overlay_line`，層別 `OverlayLayer`），不再把各層接成一個 21 MB 的大字串；效果等同依這個順序把各層文字串接成一份，每一段之間補一個換行。基底與前三層（`mcbpmf-data.txt`、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`）單趟用 64 KiB 的 `BufReader`（`engine::stream_lines`）逐行讀進 `Builder`，沒有任何一個檔案的整份文字留在記憶體裡；詞包列與 `--extra-overlay` 檔在它們之後讀（`feed_overlay`）。讀檔失敗回報的是依這個順序最先壞的檔；壞列與壞基底分數的停止規則照舊：壞基底分數最先回報，壞疊加層列使後面所有層的列都不再餵入（檔案照樣讀完），`OverlayDuplicate` 先於 `BadOverlayRow`。同一個讀音下的所有列最後一起穩定排序（見 §1.3）。
+@@ -186,6 +187,16 @@
+ - 效果：只在重排遮罩上。重排的某一段，n-gram 第一名若在對應位置以這個讀音含有這個詞，沒有同位置保有它的候選就不能被選；第一名沒用這個詞時什麼都不保護。解碼器、候選窗與所有分數，和這份檔只有註解時逐位元組相同。
+ - 驗證：`core/tests/rerank_protect.rs`（基底詞被遮罩、加入保護不改分數與詞條、只有註解的檔不保護任何東西、壞列各自報錯並指出列號、出貨檔載得進來、缺檔是載入失敗、出貨設定下的真引擎逐鍵重現）。
+ 
++### 2.13 指定詞加分表（`data/lexicon/word-boost.tsv`）
++
++- 用途：詞庫裡已有、卻輸給同讀音字串的學校縮寫（屏大、嘉大、世新、高醫、藝大…），解碼器在路徑用到它時加一個固定的分數。規則、加在哪裡、常數 `WORD_BOOST` 與評測開關都在 `docs/spec/decoder.md` §4.8，這裡只寫檔案。
++- 格式：四欄以 Tab 分隔，`詞<TAB>讀音<TAB>層<TAB>備註`；讀音的音節以一個空白分隔；層是 `base`（（讀音, 詞）是 `mcbpmf-data.txt` 或 `overlay-add.tsv` 的列）或 `school-list`（是 `names-add.tsv` 標籤 `school-list` 的列）；`#` 開頭與空行略過；CC0，隨 App 內附（`Resources/word-boost.tsv`）與 Windows 安裝檔內附（`data\lexicon\word-boost.tsv`）。
++- 收錄：只收學校縮寫，而且是出貨設定下第一名打不出來的；不收詞包的詞，名單層只收 `school-list` 列（其他標籤的名單詞不收）。只開 n-gram 就排第一、被語意校正或常談換掉的詞不進這張表，進重排保護詞（§2.12）。
++- 選用：缺檔時這一項關閉、不回錯誤。檔案在時，欄位數不對、讀音格式錯、同一個（讀音, 詞）重複、層欄不合法、層是 `base` 而不在基底或 `overlay-add.tsv`、層是 `school-list` 而不是 `school-list` 列，都是載入失敗（C ABI 回 3），錯誤指出列號。
++- 名單層沒載入時（只有評測 CLI 的 `--no-names`）：層是 `school-list` 的列略過、不算錯；層是 `base` 的列照常檢查與生效。
++- 拿掉名單層的某個 `school-list` 詞時，同一個改動也要拿掉這張表裡它的那一列，否則載入失敗。
++- 驗證：`core/tests/word_boost.rs`、`cli/tests/word_boost.rs`、`core/src/lm.rs` 的單元測試（清單見 `docs/spec/decoder.md` §10）；`scripts/check-app.sh` 核對 App 內附的檔和 `data/lexicon` 的逐位元組相同。
++
+ ## 3. 名單層 `names-add.tsv`
+ 
+ 常開的專有名詞層（公司、品牌、學校、店家、餐廳、飯店、創作者與節目名）。載入規則見 §1.1；標籤 `names`（主流程）、`creator`、`store`（檔尾追加）。`tools/build_names.py` 產生；`names-add.tsv`、`names-sources.tsv`、`names.json` 以 CC BY-SA 4.0 散布，`names-manual.tsv`、`names-readings.tsv`、`names-creators.tsv`、`names-stores.tsv` 是 CC0 的建置輸入，不隨 App 內附。名單層另有一份英文寫法 `names-english.txt`（CC0，本專案自寫，編進核心；規則見 `docs/spec/english-mixed.md` §4.4）。
+diff --git a/docs/spec/privacy.md b/docs/spec/privacy.md
+index 06927f1..b3a5448 100644
+--- a/docs/spec/privacy.md
++++ b/docs/spec/privacy.md
+@@ -111,7 +111,7 @@
+ - 日誌：`macos/Tests/ShanjieKitTests/LogTests.swift` 的 `testShellLogsNothingButStaticTextAndCodes`。另起 `/usr/bin/log stream --level debug --style ndjson`，只依行程過濾，同時擷取該行程的 stdout／stderr；先確認起始標記看得到，再重播帶標記的字串、bundle ID、路徑與左文，走過打字、滑鼠選字、非 0 回傳碼、重排、清除、備份、App 設定切換、設定視窗與缺檔的錯誤路徑，最後確認擷取內容與 stdout／stderr 都找不到任何標記，也沒有 `<private>`；並確認外殼自己的錯誤日誌（固定字串加回傳碼）確實進了擷取（正向對照）。verifier 在套用路徑加一行 `.public` 或 `NSLog` 時這個測試必須失敗。zsh 的 `log` 是內建指令，要寫 `/usr/bin/log`。
+ - 前文的清除與不外流：`core/tests/engine_recur.rs`（集合只含兩個都是漢字的字元對且至多 63 個、每次設前文覆寫而非累加、NULL／空字串／不是 UTF-8 歸零、每一個清除點同時清空 `left_full` 與集合、換會意模型只清 `left_full`、Backspace 刪到空與 Esc 之後不留舊前文、組字中不清、兩個共用模型的引擎各有自己的集合），`core/src/ffi.rs` 的 C ABI 測試；候選池的加重在每個清除點、NULL／空字串／不是 UTF-8 與回傳碼 4 之後不生效（`core/tests/engine_pool_recur.rs`、`core/src/ffi.rs` 的 `null_empty_and_non_utf8_left_texts_turn_the_pool_weight_off`、`pool_weight_after_code_4`）；`LogTests` 另帶 64 字前文（含 ASCII 標記與漢字對標記）跑一輪，標記不出現在 log。
+ - 核心的靜音 hook：`core/src/ffi.rs` 內的測試，含用預設 hook 時看得到訊息的正向對照。
+-- 引擎間共用部分的 handle（`ShanjieShared`，`docs/spec/c-abi.md` §5.4）不含使用者輸入：只有模型、表與資料目錄的路徑，沒有前文、組字、候選或選字記憶；`core/src/engine.rs` 的 `shared_holds_only_models_tables_and_the_data_folder` 逐一列出欄位與型別，新增欄位就編譯不過、要重看這一條。路徑不寫進任何紀錄（`ffi.rs` 的子行程測試斷言輸出不含暫存資料夾的路徑）。
++- 引擎間共用部分的 handle（`ShanjieShared`，`docs/spec/c-abi.md` §5.4）不含使用者輸入：只有模型、表（含指定詞加分表的公開資料列與檔案雜湊）與資料目錄的路徑，沒有前文、組字、候選或選字記憶；`core/src/engine.rs` 的 `shared_holds_only_models_tables_and_the_data_folder` 逐一列出欄位與型別，新增欄位就編譯不過、要重看這一條。路徑不寫進任何紀錄（`ffi.rs` 的子行程測試斷言輸出不含暫存資料夾的路徑）。
+ - 學習檔：`core/tests/engine_newword.rs` 的 `r2_marker_characters_on_disk`、`r2_marker_characters_on_disk_with_subspans`、`r2_marker_characters_on_disk_with_a_recurring_left_text`（逐字改選一個標記字串後，標記字元只出現在含改選字的 ≤ 4 字段與前面 ≤ 2 字；沒有改選的送出不新增含標記的列；游標前的英文標記詞不出現在檔案裡；最後一個測試用會翻轉選字的 64 字前文，前文裡沒送出的漢字不在檔案裡）；`core/tests/learn_store.rs`（讀寫、損壞檔、權限；斷言失敗時不印紀錄內容）；`core/tests/engine_learn.rs` 的 `learning_panic_keeps_the_commit`。
+ - 閘門與清除：`macos/Tests/ShanjieKitTests/LearningTests.swift` 的 `testGatePausesOnSecureInputDenylistAndUnknownApps`、`testResetPathsWithSecureInputStoreNothing`、`testClearAsksInAWindowFirst`、`testClearRemovesFilesKeepsDirectoryAndFlag`、`testCoreClearFailureIsShown`、`testBackupIsOnByDefaultAndTheExclusionSurvivesAClear`。
+ - 更新：`macos/Tests/ShanjieKitTests/UpdatesTests.swift` 的 `testShouldCheckDecision`；`macos/Tests/UpdateHostTests/UpdateHostTests.swift` 的 `testFeedURLFromInfoPlist`、`testWhichChecksMayRun`。
+diff --git a/docs/spec/semantic-rerank.md b/docs/spec/semantic-rerank.md
+index f209323..406dd6f 100644
+--- a/docs/spec/semantic-rerank.md
++++ b/docs/spec/semantic-rerank.md
+@@ -13,7 +13,7 @@
+ 3. 殼用 `take` 取走工作，在背景執行緒 `run`（算會意的對數似然，聊天設定再加常談項，用 `pick` 選一個），回主執行緒 `apply`；若期間組字有重新解碼，結果作廢，否則把選中的路徑換進組字區，字可能換一次。
+ 4. 評測用的命令列工具（`shanjie-eval`）與重播工具（`shanjie-replay`）呼叫同一組函式（`TinyLm::rerank`、`TinyLm::rerank_colloquial`、`colloquial::applies`、`rerank_pool`、`manual_mask`、`lm::pool_order`），所以引擎與評測的選字相同。例外是評測 CLI 的 `--tinylm-paired`（4.6）：它把 `colloquial::applies` 的模型雜湊條件當成成立，只用在量測換會意模型時常談項照出貨方式作用的情形。
+ 
+-層次：n-gram 分數（`ng`）由 Rust 核心的解碼器算好再傳進來，重排不重算；會意的對數似然 `ll` 在重排時算；常談項、學習項與手動詞遮罩是同一次 `pick` 裡的修正，不在解碼器裡；前文重現的加重（3.1.1）在建工作時算好（每條的加分與重排索引），重排時照它排列候選與 `ng`。
++層次：n-gram 分數（`ng`）由 Rust 核心的解碼器算好再傳進來，重排不重算（它就是解碼器的路徑分數，所以含解碼器加在路徑上的每一項：讀音項、前文重現項，以及路徑用到指定詞加分表的詞時的 `WORD_BOOST`，`docs/spec/decoder.md` §4.8；把握閘門 τ 比的是含這些項的分差）；會意的對數似然 `ll` 在重排時算；常談項、學習項與手動詞遮罩是同一次 `pick` 裡的修正，不在解碼器裡；前文重現的加重（3.1.1）在建工作時算好（每條的加分與重排索引），重排時照它排列候選與 `ng`。
+ 
+ ### 1.2 預設值與開關
+ 
+diff --git a/eval/golden/reading-decode-shipping.txt b/eval/golden/reading-decode-shipping.txt
+index 5a6a7dc..b59af8e 100644
+--- a/eval/golden/reading-decode-shipping.txt
++++ b/eval/golden/reading-decode-shipping.txt
+@@ -1,12 +1,12 @@
+-## dev302  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 249, 'oracle@64': 300, 'top1_sha256': '3f8a405ff0de1a327f6bfa1935b10bf24cd54b15305c1cf79b09d406da9de17c'}
+-## dev302-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 287, 'oracle@64': 300, 'top1_sha256': '92bfd0b29fb64f00b056011e9886efd92f2a968a0b84ec5594ceea1a2cc1cd6f'}
+-## typing76  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 70, 'oracle@64': 76, 'top1_sha256': '0b9e970b7ed1c0897711257c45ceb0e6dc7c9d8458fc3747a46d96ee752deed9'}
+-## typing76-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': '18cc1a1c71f6096a1383168226abdd8539043a3b30739adb679e749c455defd2'}
+-## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'e411d5ec572b3865a3192bfe1992b1bfffe6e5bb0454a5687810e90208ce27e2'}
+-## user-reported-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 162, 'oracle@64': 196, 'top1_sha256': '611f729cbbf4b19d13a4a57f7a68bf81b4f89a2b2cda3100d4ffd8f56d89a383'}
+-## dev302  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 260, 'oracle@64': 300, 'top1_sha256': '3c6f177cdd786ae2b28c852a065e99318bc22693c1a87bbc8b7f6f1386dee66c'}
+-## dev302-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 302, 'top1': 289, 'oracle@64': 300, 'top1_sha256': 'f509beecb4fde32865ecdd65e18e24f9c5dc8a0e9b010d56c1a55caa0c1497a4'}
+-## typing76  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 69, 'oracle@64': 76, 'top1_sha256': '0d5dbcbb7f2913a8f8a98c6cb30a7ad0d75791f9ac6966fa63c58d7828c306a9'}
+-## typing76-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': 'c6f729c37ffc6096151ab4acdbfd8f55457b6045cb5ea9e8186da7ba57dc8e9d'}
+-## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '81c4aa0f2e6cdd75cdcda89437818313b688bac9a34735f19b4f755a8a8b13f1'}
+-## user-reported-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+t3c  {'n': 201, 'top1': 164, 'oracle@64': 196, 'top1_sha256': '88c31449c29a1e559214dd33019d9b3f81d3188df1982d76314bbe0252105cbe'}
++## dev302  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 249, 'oracle@64': 300, 'top1_sha256': '3f8a405ff0de1a327f6bfa1935b10bf24cd54b15305c1cf79b09d406da9de17c'}
++## dev302-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 287, 'oracle@64': 300, 'top1_sha256': '92bfd0b29fb64f00b056011e9886efd92f2a968a0b84ec5594ceea1a2cc1cd6f'}
++## typing76  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 70, 'oracle@64': 76, 'top1_sha256': '0b9e970b7ed1c0897711257c45ceb0e6dc7c9d8458fc3747a46d96ee752deed9'}
++## typing76-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': '18cc1a1c71f6096a1383168226abdd8539043a3b30739adb679e749c455defd2'}
++## user-reported  lm-chat+ctx+recur+kn:880ee87c:θ1:β1+tri:24ee8645+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 111, 'oracle@64': 196, 'top1_sha256': 'e411d5ec572b3865a3192bfe1992b1bfffe6e5bb0454a5687810e90208ce27e2'}
++## user-reported-ship  lm-chat+ctx+recur+pr+kn:880ee87c:θ1:β1+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:24ee8645+colloq:81c2470d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 162, 'oracle@64': 196, 'top1_sha256': '611f729cbbf4b19d13a4a57f7a68bf81b4f89a2b2cda3100d4ffd8f56d89a383'}
++## dev302  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 260, 'oracle@64': 300, 'top1_sha256': '3c6f177cdd786ae2b28c852a065e99318bc22693c1a87bbc8b7f6f1386dee66c'}
++## dev302-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 302, 'top1': 289, 'oracle@64': 300, 'top1_sha256': 'f509beecb4fde32865ecdd65e18e24f9c5dc8a0e9b010d56c1a55caa0c1497a4'}
++## typing76  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 69, 'oracle@64': 76, 'top1_sha256': '0d5dbcbb7f2913a8f8a98c6cb30a7ad0d75791f9ac6966fa63c58d7828c306a9'}
++## typing76-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 76, 'top1': 74, 'oracle@64': 76, 'top1_sha256': 'c6f729c37ffc6096151ab4acdbfd8f55457b6045cb5ea9e8186da7ba57dc8e9d'}
++## user-reported  lm-formal+ctx+recur+kn:880ee87c:θ1:β0.75+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 122, 'oracle@64': 196, 'top1_sha256': '81c4aa0f2e6cdd75cdcda89437818313b688bac9a34735f19b4f755a8a8b13f1'}
++## user-reported-ship  lm-formal+ctx+recur+pr+kn:880ee87c:θ1:β0.75+tl:ee109fb2+sep:4+acg+it+meme+beauty+tri:34305a2d+rd+rx:d96f1e8f+rm+rn+wb:eaee7468+t3c  {'n': 201, 'top1': 164, 'oracle@64': 196, 'top1_sha256': '88c31449c29a1e559214dd33019d9b3f81d3188df1982d76314bbe0252105cbe'}
+diff --git a/tools/bench.py b/tools/bench.py
+index 9e050fd..a826688 100644
+--- a/tools/bench.py
++++ b/tools/bench.py
+@@ -933,6 +933,10 @@ PROFILES2 = ["chat", "formal"]
+ # cell's included, with `+t3` after the reading marks. A version without the key has no mark, and each refuses the other form.
+ # A version that also ships colloquial sandhi on the same switch (docs/spec/decoder.md §6.6, §8.7) has `"colloq_sandhi": True` besides `"tone3": True`: the mark
+ # is then `+t3c`. `+t3` (a version with `"tone3"` alone) and `+t3c` refuse each other like the rest.
++# A version that ships the word-boost table (docs/spec/decoder.md §4.8; its data/lexicon/word-boost.tsv is in the export) has `"word_boost": True`: the CLI
++# and the replay then mark every tag (the replay-setting cell's included) `+wb:{wb8}` (the first 8 hex of that file) right after the reading marks, before the
++# sandhi mark. A version without the key has no mark, and each refuses the other form; a mark with a value (`+wb:{wb8}:b<V>`, the evaluation-only
++# `--word-boost V`) is no shipping setting and is refused by both.
+ # The App also learns locally, re-ranks asynchronously after every key, takes the context from the text field: the CLI does none of that.
+ VERSIONS2 = {
+     "v0.4.0": {"release": "v0.4.0", "flags": ["--context", "--packs", "acg"], "tinylm": False, "tag": "+ctx+acg"},
+@@ -1050,6 +1054,12 @@ def setup_models(ver, spec, td):
+         if not os.path.isfile(f):
+             die(f"{ver.label}: the export has no data/lexicon/std-exempt.tsv (the version has \"reading\": True)")
+         ver.rx8 = sha_file(f)[:8]
++    ver.wb8 = ""
++    if spec.get("word_boost"):
++        f = os.path.join(ver.dir, "data", "lexicon", "word-boost.tsv")
++        if not os.path.isfile(f):
++            die(f"{ver.label}: the export has no data/lexicon/word-boost.tsv (the version has \"word_boost\": True)")
++        ver.wb8 = sha_file(f)[:8]
+ 
+ 
+ def ship_flags(ver, anchor):
+@@ -1079,9 +1089,11 @@ def colloq_tag(ver, prof):
+ 
+ def reading_tag(ver):
+     """`+rd+rx:<sha8 of std-exempt.tsv>+rm`, the last marks of every setting's tag of a `"reading"` version (docs/spec/decoder.md §5; `+rm` is the reading-mass rule),
+-    then `+rn` for a `"reading_norm"` version (the syllable normalisation), else ""; then the sandhi mark (`tone3_tag`)."""
++    then `+rn` for a `"reading_norm"` version (the syllable normalisation), else ""; then `+wb:<sha8 of word-boost.tsv>` for a `"word_boost"` version
++    (the word-boost table, docs/spec/decoder.md §4.8); then the sandhi mark (`tone3_tag`)."""
+     rd = f"+rd+rx:{ver.rx8}+rm" + ("+rn" if ver.spec.get("reading_norm") else "") if getattr(ver, "rx8", "") else ""
+-    return rd + tone3_tag(ver.spec)
++    wb = f"+wb:{ver.wb8}" if getattr(ver, "wb8", "") else ""
++    return rd + wb + tone3_tag(ver.spec)
+ 
+ 
+ def tone3_tag(spec):
+diff --git a/tools/kpi.py b/tools/kpi.py
+index f79e293..8d1000f 100644
+--- a/tools/kpi.py
++++ b/tools/kpi.py
+@@ -196,7 +196,7 @@ def pack_tag(spec):
+     return "".join("+" + p for p in f[f.index("--packs") + 1].split(",")) if "--packs" in f else ""
+ 
+ 
+-def replay_cell(binary, root, rows, models, learn, rowstats, packs, reading=False, recur=False, pool_recur=False, reading_norm=False, tone3=False):
++def replay_cell(binary, root, rows, models, learn, rowstats, packs, reading=False, recur=False, pool_recur=False, reading_norm=False, tone3=False, word_boost=False):
+     """One shanjie-replay run (chat, --correct); checks its models line, setting tag and row count. -> the summary dict.
+     The replay loads data/lm/colloquial.sjlm by default, as the App does: a version that ships the table (it is in `models`) runs as is and its tag
+     ends in +colloq:<sha8>+rc (the reading-channel term rides on the colloquial term, chat); one that does not ships no data/lm/colloquial.sjlm, and `--no-colloquial` keeps the replay from loading another.
+@@ -205,7 +205,9 @@ def replay_cell(binary, root, rows, models, learn, rowstats, packs, reading=Fals
+     A version with `"recur": True` (the context recurrence term, docs/spec/decoder.md §4.6) has `+recur` before the reading marks, `+recur+pr` when it also has
+     `"pool_recur": True` (the weight on the semantic correction's pool, docs/spec/semantic-rerank.md §3.1.1) and the replay runs the small model.
+     A version with `"tone3": True` (third-tone sandhi, docs/spec/decoder.md §6.6) ends its tag in `+t3` after the reading marks, `+t3c` when it also has
+-    `"colloq_sandhi": True` (`tone3` is then the mark itself, `bench.tone3_tag`; `True` is `+t3`); each refuses the other forms."""
++    `"colloq_sandhi": True` (`tone3` is then the mark itself, `bench.tone3_tag`; `True` is `+t3`); each refuses the other forms.
++    A version with `"word_boost": True` (the word-boost table, docs/spec/decoder.md §4.8) has `+wb:<sha8 of its data/lexicon/word-boost.tsv>` right after the
++    reading marks, before the sandhi mark; a version without the key refuses the mark, one with it refuses the tag without it or with a value (`:b<V>`)."""
+     cmd = [binary, "--rows", rows, "--profile", "chat", "--correct", "--learn", "on" if learn else "off", "--rowstats", rowstats]
+     if "tinylm.sjtl" not in models:
+         cmd.append("--no-tinylm")
+@@ -228,6 +230,8 @@ def replay_cell(binary, root, rows, models, learn, rowstats, packs, reading=Fals
+         want += "+recur" + ("+pr" if pool_recur and tl8 else "")
+     if reading:
+         want += f"+rd+rx:{bench.sha_file(os.path.join(root, 'data', 'lexicon', 'std-exempt.tsv'))[:8]}+rm" + ("+rn" if reading_norm else "")
++    if word_boost:
++        want += f"+wb:{bench.sha_file(os.path.join(root, 'data', 'lexicon', 'word-boost.tsv'))[:8]}"
+     if tone3:
+         want += tone3 if isinstance(tone3, str) else "+t3"
+     if tag != want:
+@@ -263,7 +267,7 @@ def cmd_replay(a, root=ROOT, kpi_dir=KPI_DIR, build=build_replay):
+         def cell(name, learn):
+             rs = os.path.join(td, f"{name}.{'on' if learn else 'off'}.rs")
+             try:
+-                return replay_cell(binary, root, REPLAY_ROWS[name][0], models, learn, rs, pack_tag(bench.VERSIONS2[label]), bool(bench.VERSIONS2[label].get("reading")), bool(bench.VERSIONS2[label].get("recur")), bool(bench.VERSIONS2[label].get("pool_recur")), bool(bench.VERSIONS2[label].get("reading_norm")), bench.tone3_tag(bench.VERSIONS2[label])), rs
++                return replay_cell(binary, root, REPLAY_ROWS[name][0], models, learn, rs, pack_tag(bench.VERSIONS2[label]), bool(bench.VERSIONS2[label].get("reading")), bool(bench.VERSIONS2[label].get("recur")), bool(bench.VERSIONS2[label].get("pool_recur")), bool(bench.VERSIONS2[label].get("reading_norm")), bench.tone3_tag(bench.VERSIONS2[label]), bool(bench.VERSIONS2[label].get("word_boost"))), rs
+             except RuntimeError as e:
+                 die(f"{name}: {e}")
+         for name in ("user-reported", "dev302"):
+diff --git a/tools/test_bench.py b/tools/test_bench.py
+index 0bebbe2..179c3e1 100644
+--- a/tools/test_bench.py
++++ b/tools/test_bench.py
+@@ -834,6 +834,51 @@ class SuiteV2(Tmp):
+             self.assertEqual("tone3" in bench.VERSIONS2[label], label in ("v0.9.0", "v0.9.1"))
+             self.assertEqual("colloq_sandhi" in bench.VERSIONS2[label], label == "v0.9.1")
+ 
++    def test_word_boost_version_marks_every_tag_after_the_reading_marks_and_the_others_do_not(self):
++        """docs/spec/decoder.md §4.8: a version with `"word_boost": True` ships the word-boost table and marks every tag (the replay-setting cell's too)
++        `+wb:<sha8 of its data/lexicon/word-boost.tsv>` after the reading marks, before the sandhi mark; one without the key has no mark. A cell is scored
++        against its own form only: each refuses the other, and a mark with a value (`:b<V>`, the evaluation-only option) is refused by both."""
++        base = {"release": "vN", "flags": ["--context", "--packs", "acg"], "tinylm": True, "reading": True, "reading_norm": True, "tone3": True, "colloq_sandhi": True,
++                "tag": "+ctx+tl:{tl8}+acg"}
++        table = "屏大\tㄆㄧㄥˊ ㄉㄚˋ\tbase\tn\n"
++        wb8 = hashlib.sha256(table.encode("utf-8")).hexdigest()[:8]
++        for spec, own, others in ((dict(base, word_boost=True), f"+rm+rn+wb:{wb8}+t3c", ("+rm+rn+t3c", f"+rm+rn+wb:{wb8}:b1.5+t3c", f"+rm+rn+t3c+wb:{wb8}", "+rm+rn+wb:00000000+t3c")),
++                                  (base, "+rm+rn+t3c", (f"+rm+rn+wb:{wb8}+t3c", f"+rm+rn+wb:{wb8}:b1.5+t3c"))):
++            label = "vW" + str(int("word_boost" in spec))
++            with self.subTest(own=own), mock.patch.dict(bench.VERSIONS2, {label: spec}):
++                v = self.stage_models(label, HEX)
++                for n in HEX:
++                    self.put_model(n)
++                os.makedirs(os.path.join(v.dir, "data", "lexicon"), exist_ok=True)
++                with open(os.path.join(v.dir, "data", "lexicon", "std-exempt.tsv"), "w", encoding="utf-8") as f:
++                    f.write("ㄅㄛ\t波\n")
++                with open(os.path.join(v.dir, "data", "lexicon", "word-boost.tsv"), "w", encoding="utf-8") as f:
++                    f.write(table)   # in both exports: only the key decides
++                with mock_hash():
++                    bench.setup_models(v, spec, os.path.join(self.td, "mfw" + label))
++                self.assertEqual(v.wb8, wb8 if "word_boost" in spec else "")
++                for prof in ("chat", "formal"):
++                    self.assertEqual(bench.expected_tag(v, prof, False), f"lm-{prof}+ctx+tl:7e73ef67+acg+rd+rx:{v.rx8}{own}")
++                self.assertEqual(bench.expected_tag(v, "chat", True), f"lm-chat+ctx+tl:7e73ef67+rd+rx:{v.rx8}{own}")
++                self.assertEqual(bench.replay_tag(v, "chat"), f"lm-chat+rd+rx:{v.rx8}{own}")
++                self.fake_cli(f"lm-chat+ctx+tl:7e73ef67+acg+rd+rx:{v.rx8}{own}", [True, True], ("你好", "世界"))
++                self.assertTrue(bench.run_cell2(self.ctx, v, "pub", "chat", False)[0]["tag"].endswith(own))
++                for other in others:
++                    self.fake_cli(f"lm-chat+ctx+tl:7e73ef67+acg+rd+rx:{v.rx8}{other}", [True, True], ("你好", "世界"))
++                    with self.assertRaises(RuntimeError, msg=other):
++                        bench.run_cell2(self.ctx, v, "pub", "chat", False)
++        # A version with the key whose export lacks the file stops before anything is measured.
++        spec = dict(base, word_boost=True)
++        with mock.patch.dict(bench.VERSIONS2, {"vW2": spec}):
++            v = self.stage_models("vW2", HEX)
++            os.makedirs(os.path.join(v.dir, "data", "lexicon"), exist_ok=True)
++            with open(os.path.join(v.dir, "data", "lexicon", "std-exempt.tsv"), "w", encoding="utf-8") as f:
++                f.write("ㄅㄛ\t波\n")
++            with mock_hash(), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
++                bench.setup_models(v, spec, os.path.join(self.td, "mfw2"))
++        for label in bench.VERSIONS2:   # no released version ships the table yet: the row of the first one gets the key at its release
++            self.assertNotIn("word_boost", bench.VERSIONS2[label])
++
+     def test_recur_version_marks_every_context_tag_after_ctx(self):
+         """docs/spec/decoder.md §4.6: a version with `"recur": True` ships the context recurrence term. The CLI prints `+recur` right after `+ctx` in every
+         cell run with `--context` (chat, formal, the anchor run); the replay-setting cell has no `--context`, so no mark; a version without the key has none."""
+diff --git a/tools/test_kpi.py b/tools/test_kpi.py
+index a9e9e67..09f167c 100644
+--- a/tools/test_kpi.py
++++ b/tools/test_kpi.py
+@@ -801,6 +801,40 @@ class ReplayRunWithColloqSandhi(ReplayRunWithTone3):
+             self.replay()                               # the same binary under a version with `"tone3"` alone: refused
+ 
+ 
++class ReplayRunWithTheWordBoost(ReplayRunWithColloqSandhi):
++    """A version with `"word_boost": True` (the word-boost table, docs/spec/decoder.md §4.8): its replay tag has `+wb:<sha8 of its word-boost.tsv>` right
++    after the reading marks, before the sandhi mark; the tag without it, with it elsewhere, with another hash or with a value is refused, and a version
++    without the key refuses the mark."""
++    SPEC = dict(ReplayRunWithColloqSandhi.SPEC, word_boost=True)
++
++    def extra_root_files(self):
++        super().extra_root_files()
++        with open(os.path.join(self.root, "data", "lexicon", "word-boost.tsv"), "w", encoding="utf-8") as f:
++            f.write("屏大\tㄆㄧㄥˊ ㄉㄚˋ\tbase\tn\n")
++
++    def wb8(self):
++        return bench.sha_file(os.path.join(self.root, "data", "lexicon", "word-boost.tsv"))[:8]
++
++    def tag_parts(self):
++        return {**super().tag_parts(), "rd": f"+rd+rx:{self.rx8()}+rm+rn+wb:{self.wb8()}+t3c"}
++
++    def test_each_form_passes_the_tag_check_of_its_own_version_only(self):
++        lm8, tl8, co8, rows = self.models["bigram.sjlm"][:8], self.models["tinylm.sjtl"][:8], self.models["colloquial.sjlm"][:8], self.rows["user-reported"][0]
++        own = f"+rm+rn+wb:{self.wb8()}+t3c"
++        for wb in (True, False):
++            for tail in (own, "+rm+rn+t3c", f"+rm+rn+wb:{self.wb8()}:b1.5+t3c", f"+rm+rn+t3c+wb:{self.wb8()}", "+rm+rn+wb:00000000+t3c"):
++                out = f"## r  replay-chat+ctx+acg+nopred+noen+lm:{lm8}+tl:{tl8}+correct+colloq:{co8}+recur+pr+rd+rx:{self.rx8()}{tail}  {{'n': 0}}"
++                with mock.patch.object(kpi.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stderr=kpi.models_line(self.models), stdout=out)):
++                    with self.assertRaises(RuntimeError) as e:
++                        kpi.replay_cell("b", self.root, rows, self.models, False, os.path.join(self.td, "rs"), "+acg", True, True, True, True, "+t3c", wb)
++                self.assertIn("replay scored" if tail == (own if wb else "+rm+rn+t3c") else "setting tag", str(e.exception), (wb, tail))
++
++    def test_the_run_passes_the_versions_key_on(self):
++        self.replay()                                   # the fake binary prints `+wb:`: accepted with the key
++        with mock.patch.object(self, "SPEC", ReplayRunWithColloqSandhi.SPEC), self.assertRaises(SystemExit):
++            self.replay()                               # the same binary under a version without the key: refused
++
++
+ # ---------- run ----------
+ CLI = """#!{py}
+ import os, sys

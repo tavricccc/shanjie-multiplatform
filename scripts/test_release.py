@@ -1951,7 +1951,9 @@ class PartitionedReleaseTests(unittest.TestCase):
 
     def test_full_fallback_partitions_exact_coverage_and_keeps_local_fixture_and_latency_order(self):
         self.assertEqual(len(self.plan['core']),6)
-        self.assertEqual(sum(len(p['tests']) for p in self.plan['core']),40)
+        planned = [n for p in self.plan['core'] for n in p['tests']]
+        self.assertEqual(len(planned),41)
+        self.assertEqual(planned.count('word_boost'),1)
         holders=[p for p in self.plan['core'] if set(ci.LATENCY_ORDER)&set(p['tests'])]
         self.assertEqual([p['tests'] for p in holders],[list(ci.LATENCY_ORDER)])
         part=next(p for p in self.plan['native'] if 'full.native.x64' in p['tests'])
@@ -1959,11 +1961,19 @@ class PartitionedReleaseTests(unittest.TestCase):
         self.assertEqual(len([p for p in self.plan['matrix'] if p['phase']=='Verify']),6)
         report=self.write_evidence()
         native,core=self.verify(report)
-        self.assertEqual(len(core),40)
+        self.assertEqual(len(core),41)
+        self.assertTrue(core['word_boost']['executed'])
         self.assertEqual(len(report['subcases']),1)
         self.assertIn('windows-x64::fast.infrastructure',native)
         self.assertNotIn('windows-x64::release.ui.verify',native)
         self.assertEqual(report['evidence_mode'],'executed')
+
+    def test_core_plan_requires_word_boost_even_if_the_count_is_complete(self):
+        bundle=copy.deepcopy(self.bundle)
+        word_boost=next(b for b in bundle['binaries'] if b['name']=='word_boost')
+        word_boost['name']='unexpected_suite'
+        with self.assertRaisesRegex(ValueError,'including word_boost'):
+            ci.make_plan(self.inventories,self.identity,bundle)
 
     def test_aggregate_refuses_missing_duplicate_wrong_snapshot_attempt_and_changed_log(self):
         report=self.write_evidence()
@@ -1983,7 +1993,7 @@ class PartitionedReleaseTests(unittest.TestCase):
     def test_reuse_keeps_binary_partition_nonempty_and_never_schedules_an_empty_job(self):
         names={b['name'] for b in self.bundle['binaries']}
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names-ci.TIMING_CORE})
-        self.assertEqual(len(names-ci.TIMING_CORE),32)
+        self.assertEqual(len(names-ci.TIMING_CORE),33)
         self.assertCountEqual([n for p in plans['core'] for n in p['tests']],ci.TIMING_CORE)
         self.assertLess(len(plans['core']),6)
         plans=ci.make_plan(self.inventories,self.identity,self.bundle,{n:{'evidence_mode':'reused'} for n in names})
@@ -2047,7 +2057,8 @@ class PartitionedReleaseTests(unittest.TestCase):
             for path,data in files.items():archive.writestr(path,data)
             archive.writestr('attestation.json',json.dumps(att))
         restored=ev.validate_archive(buffer.getvalue())
-        self.assertEqual(len(restored[2]),40)
+        self.assertEqual(len(restored[2]),41)
+        self.assertTrue(restored[2]['word_boost'][0]['executed'])
         self.assertIn('Windows Release / CTest x86 3',restored[0]['required_jobs'])
 
 if __name__ == '__main__':

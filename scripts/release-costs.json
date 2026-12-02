@@ -45,7 +45,8 @@
     "reading_mass": 0.6461,
     "rerank_protect": 7.2284,
     "tinylm_tiny": 0.0671,
-    "tri_tiny": 0.0409
+    "tri_tiny": 0.0409,
+    "word_boost": 32.23
   },
   "ctest_seconds": {
     "windows-x64::fast.infrastructure": 78.3498,

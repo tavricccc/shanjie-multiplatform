@@ -14,7 +14,7 @@ $licenseDir = Join-Path $root $Licenses
 $attribution = Join-Path $root "$Output/models/builtin/colloquial-attribution.tsv"
 if (!(Test-Path -LiteralPath $attribution)) { throw 'Run prepare-models.ps1 before prepare-data.ps1.' }
 
-$lexiconNames = @(Get-ChildItem -LiteralPath "$upstream/data/lexicon" -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv')
+$lexiconNames = @(Get-ChildItem -LiteralPath "$upstream/data/lexicon" -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv','word-boost.tsv')
 $compiledLexiconName = 'lexicon-core.sjlx'
 $compiledLexicon = Join-Path $data $compiledLexiconName
 $expectedRootNames=@($lexiconNames)+@('pinyin-map.tsv',$compiledLexiconName)
