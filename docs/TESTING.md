@@ -92,11 +92,11 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | --- | --- | --- |
 | `ui/` | Rust＋settings UI／native host | 16 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
 | 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 29 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
-| submission harness | Rust＋提交 | 36 項 |
-| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 63 項與全部混打案例。IPC 延遲另行量測 |
+| submission harness | Rust＋提交 | 38 項 |
+| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 65 項與全部混打案例。IPC 延遲另行量測 |
 | 加詞／浮層 | Rust＋add-word＋popup lifecycle | 22 項，不把全部 TSF／WinUI 加進來 |
 | 原生候選 | Rust＋native candidate-host＋TSF compatibility | 51 項 |
-| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項善解 TSF／interaction |
+| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 128 項與全部混打案例。shared input 另含兩項善解 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
 | CI workflow／交易選測規則 | 對應 Rust／交易或規則自檢 | 固定 FAST 基線 5 項；相較原本只跑 Python／選測的情境會多基線檢查，不聲稱每條路徑都更少 |
 
@@ -105,6 +105,8 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 每次 JSON 都列出 CTest 選中／未選項目的理由，以及各架構英文鍵 37 組與提交流程的實際子案例。原鍵混打的 Shift 英文與 Caps Lock 後接注音各驗證正式拼寫關閉與開啟。WinUI 啟動三情境、停用控制項三種鍵盤各 initial／reopen，另有 9 個具參數的子案例。`results[].attempts` 和子案例的 `attempts` 保留每次執行，重試後通過會標示 `flaky`，首次失敗 JUnit／日誌不被覆寫。CTest fixture 會明列在計畫中；選中卻未執行的項目不能讓整輪通過。CI-safe 略過的互動項目有獨立原因，不列為 PASS。
 
 `ctest --preset windows-x64 -R 'english[.]mixed-words' --output-on-failure` 用同一個英文鍵 harness 驗證 Windows／善解操作及左右錨點。x86 使用 `windows-x86` preset。案例用私人桌面和獨立學習檔，走 TSF、Named Pipe 與出貨資料，涵蓋空白／聲調切分、數字選字、英文補全與 `^en:` 提交。候選窗的 Tab 標籤與英文提示由 native candidate-host harness 驗證。
+
+`submission.candidate-options-local` 與 `submission.candidate-options-pipe` 在私人桌面驗證標準／倚天、兩種排列與「無／下一頁／展開」。案例核對十項分頁、Tab 和方向鍵、Page Up／Page Down、空白翻頁以及主鍵盤與數字鍵盤的 0 選字。原生候選測試另核對跨頁編號、滑鼠命中與詞後 Tab 提示。
 
 計時事件含 stage ID、parent ID、原始包含子階段耗時及 `exclusive_duration_ms`。後者扣除子階段區間聯集，避免巢狀重複加總；平行工作的合計仍可能大於 wall-clock。探測程序使用有期限的等待並只清理自己啟動的程序；CTest 另設每項 timeout。
 

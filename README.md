@@ -8,6 +8,8 @@
 
 版本歷程見 [Changelog](Changelog.md)，各版說明在 [docs/releases/](docs/releases/)。
 
+在「設定 → 選字 → 候選排列」可選由上往下或由左到右。直向每欄十項，橫向每列五項。每頁最多十項，數字鍵 `1`～`9` 選當頁對應項目，`0` 選第十項。候選編號跨頁接續，Tab 提示放在第一個預測詞後。
+
 ## Windows 安裝
 
 1. 從 [Release](https://github.com/tavricccc/shanjie-multiplatform/releases/latest) 下載 `Shanjie-Windows-Setup.exe` 並執行。

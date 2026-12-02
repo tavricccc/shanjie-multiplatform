@@ -1,5 +1,9 @@
 # Changelog
 
+## 未發布
+
+- 候選每頁最多十項，`0` 選當頁第十項，編號跨頁接續。直向每欄十項，橫向每列五項，Tab 提示顯示在第一個預測詞後。
+
 各版詳細說明見 [docs/releases/](docs/releases/)。
 
 ## 0.16.1-beta.4（Windows pre-release）
