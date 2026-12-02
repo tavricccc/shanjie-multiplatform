@@ -812,8 +812,13 @@ fn mixed_sentences_recover_reordered_syllables() {
 
 #[test]
 #[ignore = "Reads the built data and model in dist/data; scripts/verify.ps1 runs it after the build"]
-fn selected_maple_story_is_remembered_across_partial_enters() {
+fn selected_unlisted_phrase_is_remembered_across_partial_enters() {
     let data = test_data_root();
+    // The supplemental dictionary contains 楓之谷, so learn its unlisted homophone.
+    let word = "豐之谷";
+    let reading = ["ㄈㄥ".into(), "ㄓ".into(), "ㄍㄨˇ".into()];
+    let lexicon = shanjie_core::engine::windows_base_lexicon(&data).unwrap();
+    assert!(lexicon.entries(&reading).iter().all(|(entry, _)| *entry != word), "learning fixture {word} must be absent from the shipped lexicon");
     for profile in [shanjie_core::lm::Profile::Chat, shanjie_core::lm::Profile::Formal] {
         let mut e = Engine::new_with_personal(&data, Layout::Standard, None, shanjie_core::engine::PACK_ALL).unwrap();
         e.load_lm(&data.join("models/builtin/bigram.winmap")).unwrap();
@@ -833,19 +838,18 @@ fn selected_maple_story_is_remembered_across_partial_enters() {
         e.key(Key::new(KeyKind::Home)).unwrap();
         let mut out = e.key(Key::new(KeyKind::Down)).unwrap();
         loop {
-            if let Some(index) = out.candidates.iter().position(|w| w == "楓") {
+            if let Some(index) = out.candidates.iter().position(|w| w == "豐") {
                 e.pick(index).unwrap().unwrap();
                 break;
             }
-            assert!(out.first as usize + out.candidates.len() < out.total as usize, "楓 must be selectable");
+            assert!(out.first as usize + out.candidates.len() < out.total as usize, "豐 must be selectable");
             out = e.key(Key::new(KeyKind::Space)).unwrap();
         }
-        let reading = ["ㄈㄥ".into(), "ㄓ".into(), "ㄍㄨˇ".into()];
-        assert!(e.learner().new_word_day(&reading, "楓之谷").is_some());
-        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "楓");
+        assert!(e.learner().new_word_day(&reading, word).is_some());
+        assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "豐");
         e.key(Key::new(KeyKind::End)).unwrap();
         assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, "之谷");
-        assert_eq!(type_word(&mut e), "楓之谷");
+        assert_eq!(type_word(&mut e), word);
     }
 }
 
