@@ -30,6 +30,10 @@ int wmain(int argc,wchar_t**argv) {
         if(scenario==L"privacy-private")store->inputScope=IS_PRIVATE;
         if(scenario==L"privacy-password")store->inputScope=IS_PASSWORD;
         if(scenario==L"privacy-pin")store->inputScope=IS_NUMERIC_PIN;
+        if (scenario.starts_with(L"privacy-pin-set-")) store->inputScope = IS_ALPHANUMERIC_PIN_SET;
+        if (scenario == L"privacy-no-scope") store->scopeAttribute = ScopeAttribute::Empty;
+        if (scenario == L"privacy-property-unavailable") store->scopeAttribute = ScopeAttribute::Missing;
+        if (scenario.starts_with(L"privacy-query-failed-")) store->scopeProbe = std::make_shared<ScopeProbe>();
     }
     store->readOnly=scenario==L"word-readonly"||scenario.starts_with(L"status-readonly");
     if(scenario.ends_with(L"-disjoint")) {
@@ -236,34 +240,78 @@ int wmain(int argc,wchar_t**argv) {
         keyboard(0);down(VK_ESCAPE);
         std::puts("EVIDENCE synthetic SetKeyboardState + TSF callbacks; no hardware or foreground App acceptance");
     } else if(scenario.starts_with(L"privacy-")) {
-        keyboard(0);for(int key:{'S','U','3'})down(key);
-        auto original=store->text.substr(store->privacyBoundary); down(VK_DOWN);
         ComPtr<ITfUIElementMgr> ui;ComPtr<IEnumTfUIElements> elements;
-        require(SUCCEEDED(thread.As(&ui))&&SUCCEEDED(ui->EnumUIElements(&elements)),1114);
-        ComPtr<ITfUIElement> element;ULONG count=0;
-        require(elements->Next(1,&element,&count)==S_OK&&count==1,1115);
-        ComPtr<ITfCandidateListUIElementBehavior> list;UINT length=0;
-        require(SUCCEEDED(element.As(&list))&&SUCCEEDED(list->GetCount(&length)),1116);
-        UINT choice=length;
-        for(UINT i=0;i<length;++i){BSTR word=nullptr;require(SUCCEEDED(list->GetString(i,&word)),1117);if(word&&std::wstring(word)!=original&&SysStringLen(word)==1)choice=i;SysFreeString(word);if(choice<length)break;}
-        require(choice<length,1118);
-        require(SUCCEEDED(list->SetSelection(choice))&&SUCCEEDED(list->Finalize()),1119);pump();
+        require(SUCCEEDED(thread.As(&ui)),1114);
+        auto composeAndPick = [&] {
+            keyboard(0);
+            for (int key : {'S', 'U', '3'}) down(key);
+            require(compositions() == 1, 1190);
+            const auto original = store->text.substr(store->privacyBoundary);
+            down(VK_DOWN);
+            elements.Reset();
+            require(SUCCEEDED(ui->EnumUIElements(&elements)), 1114);
+            ComPtr<ITfUIElement> element; ULONG count = 0;
+            require(elements->Next(1, &element, &count) == S_OK && count == 1, 1115);
+            ComPtr<ITfCandidateListUIElementBehavior> list; UINT length = 0;
+            require(SUCCEEDED(element.As(&list)) && SUCCEEDED(list->GetCount(&length)), 1116);
+            UINT choice = length;
+            for (UINT i = 0; i < length; ++i) {
+                BSTR word = nullptr;
+                require(SUCCEEDED(list->GetString(i, &word)), 1117);
+                if (word && SysStringLen(word) == 1 && std::wstring(word) != original) choice = i;
+                SysFreeString(word);
+                if (choice < length) break;
+            }
+            require(choice < length, 1118);
+            require(SUCCEEDED(list->SetSelection(choice)) && SUCCEEDED(list->Finalize()), 1119);
+            pump();
+            require(store->text.substr(store->privacyBoundary) != original, 1191);
+            return store->text;
+        };
+        wchar_t profile[MAX_PATH]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",profile,MAX_PATH)>0,1112);
+        auto file=std::wstring(profile)+L"\\Shanjie\\learning.tsv";
+        auto learningWritten = [&] { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; };
+        const auto picked = composeAndPick();
         if(scenario==L"privacy-transition"){
             store->scopeChanged(IS_PRIVATE);store->externalCaret(store->selection.acpEnd);pump();
             require(SUCCEEDED(focus->OnSetFocus(nullptr,doc.Get()))&&SUCCEEDED(thread->SetFocus(nullptr)),1136);Sleep(180);pump();
-        }else{down(VK_RETURN);}
+        } else if (store->scopeProbe) {
+            require(store->prefixReadsBeforeWrite > 0 && !learningWritten(), 1192);
+            store->scopeProbe->unavailable = true;
+            down(VK_RETURN);
+            require(store->scopeProbe->failedQueries > 0, 1193);
+            require(compositions() == 0 && store->text == picked, 1194);
+            require(!learningWritten(), 1195);
+
+            // Start a new composition while the provider is unavailable, then
+            // repeat after it recovers to confirm context and learning resume.
+            for (bool unavailable : {true, false}) {
+                store->scopeProbe->unavailable = unavailable;
+                store->privacyBoundary = LONG(store->text.size());
+                store->textWrites = 0;
+                store->prefixReadsBeforeWrite = 0;
+                const auto selected = composeAndPick();
+                down(VK_RETURN);
+                require(compositions() == 0 && store->text == selected, 1196);
+                if (unavailable) require(store->prefixReadsBeforeWrite == 0, 1197);
+                require(learningWritten() == !unavailable, 1198);
+            }
+            std::printf("privacy failed_scope_queries=%u (mid-composition, next start, and recovery checked)\n",
+                store->scopeProbe->failedQueries);
+        } else {
+            down(VK_RETURN);
+            require(store->text == picked, 1199);
+        }
         require(store->text.starts_with(L"隔離測試前文") && compositions()==0,1110);
-        bool paused=store->inputScope!=IS_DEFAULT||scenario==L"privacy-native-password";
-        wchar_t profile[MAX_PATH]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",profile,MAX_PATH)>0,1112);
-        auto file=std::wstring(profile)+L"\\Shanjie\\learning.tsv";
-        std::printf("privacy chosen=%u candidates=%u original_units=%zu final_units=%zu prefix_reads=%u file=%d\n",choice,length,original.size(),store->text.size(),store->prefixReads,GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES);
-        if(scenario!=L"privacy-control")require((GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES)!=paused,1113);
+        bool paused=store->inputScope!=IS_DEFAULT||scenario==L"privacy-native-password"||
+            scenario==L"privacy-property-unavailable";
+        if(scenario!=L"privacy-control")require(learningWritten()!=paused,1113);
         // The context lookup precedes the first composition write. TSF itself
         // reads the text store while applying edits, and those reads can vary.
         std::printf("privacy prefix_reads=%u prewrite_prefix_reads=%u (dummy text, isolated profile)\n",
             store->prefixReads, store->prefixReadsBeforeWrite);
-        if (scenario == L"privacy-normal") require(store->prefixReadsBeforeWrite > 0, 1123);
-        else if (scenario != L"privacy-transition") require(store->prefixReadsBeforeWrite == 0, 1124);
+        if (scenario == L"privacy-normal" || scenario == L"privacy-no-scope") require(store->prefixReadsBeforeWrite > 0, 1123);
+        else if (!store->scopeProbe && scenario != L"privacy-transition") require(store->prefixReadsBeforeWrite == 0, 1124);
     } else if(scenario==L"range-refresh") {
         keyboard(0);for(int key:{'S','U','3'})down(key);auto text=store->text;
         auto before=store->unchangedWrites;down(VK_DOWN);down(VK_ESCAPE);

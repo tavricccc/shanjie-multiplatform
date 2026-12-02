@@ -33,7 +33,7 @@ Windows 的過期 Engine、已完成預載與重建結果沿用既有背景釋�
 
 一般右錨點漢字候選沿用上游預測列的 reading／start／key、變體排序及模糊讀音索引，數字鍵解成漢字音節後也保留原數字候選。選取、忘記與原有 mixed／數字 token／倚天分支仍各按既有跨度處理。Windows 操作範本繼續採自己的 caller 政策，沒有切換到上游 scheme1；被動預測首格補上 Tab 提示。
 
-上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。學習暫停在 TSF 讀前文之前判斷 Windows scope、原生密碼欄位與宿主名稱，並在 local／resident 核心清除舊前文及過期語意工作；不改使用者設定或學習檔格式。這是對應 Windows 邊界的移植，並非直接複製 macOS API 或 bundle ID。
+上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。讀取前文前，TSF 依 Windows scope、原生密碼欄位與宿主名稱判斷是否暫停，並透過 Local／Named Pipe 核心清除舊前文及過期語意工作。比照上游 #186、#190 保護 `IS_ALPHANUMERIC_PIN_SET`，也在 InputScope 查詢失敗時暫停前文與學習，保留進行中的基本組字與提交。宿主明確回傳空 scope 或不支援屬性時採一般欄位處理。與上游的 RichEdit 例外相比，本專案對 `GetValue` 的 `E_FAIL` 一律採未知欄位處理。恢復時使用原有學習設定及檔案格式。
 
 自有 `shanjie-core.exe` 啟動先套用 HKCU 的 WER 排除，失敗則沿用上游拒絕啟動政策；不對載入 TIP 的第三方 App 設定 WER。排除不隨程序退出而刪除，以供同名舊版本繼續使用。完全移除安裝目錄時移除排除；仍有在用舊版或待清理檔案時保留，後續檔案清理不以 SYSTEM 的 HKCU 代替原使用者刪除。測試身分使用隔離 backend，不修改實際 WER 政策。
 

@@ -145,7 +145,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
     if(!$paths.Count){return}
     # These are advisories, never execution results or another CTest inventory.
     # Only the upstream platform rule and known key/request modules require latency.
-    $keyPaths=@($paths|Where-Object{$_ -match '^(platform/|scripts/prepare-core\.ps1$|windows/src/(engine|input|broker|prediction_worker)(\.rs$|/)|windows/src/tsf/(keys|resident|recovery|rerank|prediction)\.rs$|shared/src/(input|spacing|protocol)\.rs$)'})
+    $keyPaths=@($paths|Where-Object{$_ -match '^(platform/|scripts/prepare-core\.ps1$|windows/src/(engine|input|broker|prediction_worker)(\.rs$|/)|windows/src/tsf/(keys|resident|recovery|rerank|prediction|privacy)\.rs$|shared/src/(input|spacing|protocol)\.rs$)'})
     if($keyPaths.Count){
         [pscustomobject]@{id='engine-latency';kind='required-extra';status='not-run';command='pwsh -File scripts/measure-engine.ps1';paths=$keyPaths;reason='AGENTS.md requires latency measurement for key paths/core requests; functional CTest cases do not measure equivalent IPC/key latency. Requires matching x64 release library, dist data/core and MSVC; report the actual measurements.'}
     }

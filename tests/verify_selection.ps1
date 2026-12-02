@@ -64,9 +64,9 @@ Check-Rule (@(Get-AdditionalVerificationPlan -Paths @('scripts/test-plan.psm1') 
 $latency=@(Get-AdditionalVerificationPlan -Paths @('platform/input_windows.rs','windows/src/tsf/keys.rs','windows/src/broker/client.rs') -Labels @('full'))
 Check-Rule (@($latency|Where-Object id -eq 'engine-latency').Count -eq 1) 'Key/core changes require one independent latency measurement'
 Check-Rule (($latency|Where-Object id -eq 'engine-latency').kind -eq 'required-extra') 'Functional FULL does not substitute for key latency'
-foreach($path in 'windows/src/prediction_worker.rs','windows/src/tsf/prediction.rs'){
-    $predictionLatency=@(Get-AdditionalVerificationPlan -Paths @($path) -Labels @('full')|Where-Object id -eq 'engine-latency')
-    Check-Rule ($predictionLatency.Count -eq 1 -and $predictionLatency[0].kind -eq 'required-extra') "$path retains the independent IPC/key latency requirement"
+foreach($path in 'windows/src/prediction_worker.rs','windows/src/tsf/prediction.rs','windows/src/tsf/privacy.rs'){
+    $requiredLatency=@(Get-AdditionalVerificationPlan -Paths @($path) -Labels @('full')|Where-Object id -eq 'engine-latency')
+    Check-Rule ($requiredLatency.Count -eq 1 -and $requiredLatency[0].kind -eq 'required-extra') "$path requires the independent IPC/key measurement"
 }
 $ui=@(Get-AdditionalVerificationPlan -Paths @('ui/View.xaml.cs') -Labels @('fast','ui'))
 Check-Rule (($ui|Where-Object id -eq 'ui-acceptance').kind -eq 'ctest-planned' -and !($ui|Where-Object id -eq 'ui-acceptance').command) 'Selected UI rows do not request a duplicate legacy UI command'
