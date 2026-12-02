@@ -1146,8 +1146,10 @@ class ReleaseTests(unittest.TestCase):
             'scripts/test.ps1',
             'scripts/test-plan.psm1',
             'scripts/test-support.psm1',
+            'scripts/test-mixed.ps1',
             'scripts/ctest-case.ps1',
             'scripts/release.py',
+            'tests/mixed_regression_cases.txt',
         }
         self.assertTrue(required_contract_files.issubset(set(r.CI_TEST_CONTRACT_PATHS)))
         self.assertEqual(list(r.CI_TEST_CONTRACT_PATHS), sorted(set(r.CI_TEST_CONTRACT_PATHS)))
@@ -1829,16 +1831,16 @@ class PartitionedReleaseTests(unittest.TestCase):
                            files={f'test/{n}.exe': ev.sha256(n.encode()) for n in ci.COSTS['core_seconds']},
                            skip_arguments=['--skip','platform_exception'],commit=self.identity['commit'])
         x64 = [self.row(n, 'ci;fast;full') for n in ci.FAST]
-        x64 += [self.row('full.mixed-regression.x64','full;rust'),
-                self.row('full.dist-data','full;data', case='dist-data'),
+        x64 += self.mixed_rows('full', 'x64')
+        x64 += [self.row('full.dist-data','full;data', case='dist-data'),
                 self.row('full.payload','full;fixture',FIXTURES_SETUP='RuntimePayload'),
                 self.row('full.native.x64','full;tsf',FIXTURES_REQUIRED='RuntimePayload',RESOURCE_LOCK='model-runtime-0',
                          PROCESSORS=2, subcases=[dict(name='full.native.x64/keyboard1',parameters={'keyboard':1})]),
                 self.row('full.cleanup','full;fixture',FIXTURES_CLEANUP='RuntimePayload'),
                 self.row('full.core-suite','full;core'), self.row('release.package','release;package'),
                 self.row('release.ui.verify','release;ui')]
-        x86 = [self.row('release.windows-unit.x86','release;rust'),
-               self.row('release.mixed-regression.x86','release;rust'),
+        x86 = self.mixed_rows('release', 'x86')
+        x86 += [self.row('release.windows-unit.x86','release;rust'),
                self.row('release.native.x86','release;tsf'), self.row('release.other.x86','release;tsf')]
         self.inventories = {'windows-x64':{'tests':x64},'windows-x86':{'tests':x86}}
         self.plan = ci.make_plan(self.inventories,self.identity,self.bundle)
@@ -1859,6 +1861,31 @@ class PartitionedReleaseTests(unittest.TestCase):
         return dict(name=name,command=['pwsh.exe','-File','ctest-case.ps1','-CaseId',case,'-TestName',name],
                     properties=[dict(name=k,value=v) for k,v in dict(properties,LABELS=labels).items()],
                     subcases=subcases or [])
+
+    def mixed_rows(self, level, arch):
+        setup, *cases = ci.mixed_regressions(level, arch)
+        return [self.row(setup, f'{level};rust', case='mixed-regression',
+                         FIXTURES_SETUP='MixedRegressionBinary', TIMEOUT=900),
+                *(self.row(n, f'{level};rust', case='mixed-regression',
+                           FIXTURES_REQUIRED='MixedRegressionBinary', TIMEOUT=300) for n in cases)]
+
+    def test_partition_keeps_mixed_regression_cases_and_their_deadlines(self):
+        for level, arch in (('full', 'x64'), ('release', 'x86')):
+            expected=set(ci.mixed_regressions(level, arch))
+            owner=next(p for p in self.plan['native'] if expected.intersection(p['tests']))
+            self.assertEqual(arch, owner['architecture'])
+            self.assertTrue(expected.issubset(owner['tests']))
+            self.assertTrue(expected.issubset(ci.fixture_closure(self.plan, owner)))
+            preset=f'windows-{arch}'
+            changed=copy.deepcopy(self.inventories[preset])
+            row=next(r for r in changed['tests'] if r['name'] in expected and '.compile.' not in r['name'])
+            next(p for p in row['properties'] if p['name']=='TIMEOUT')['value']=301
+            with self.assertRaisesRegex(ValueError, 'timeout'):
+                ci.actual_inventory_matches(self.plan, preset, changed)
+            missing=copy.deepcopy(self.inventories)
+            missing[preset]['tests']=[r for r in missing[preset]['tests'] if r['name']!=row['name']]
+            with self.assertRaisesRegex(ValueError, 'mandatory'):
+                ci.make_plan(missing,self.identity,self.bundle)
 
     @staticmethod
     def put(path,value):

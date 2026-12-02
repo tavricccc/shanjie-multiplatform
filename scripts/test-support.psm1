@@ -341,4 +341,27 @@ function Get-WindowsCargoReleaseArgs([string]$Architecture) {
     }
 }
 
-Export-ModuleMember -Function Get-CoreTestRunKey,Copy-TestTools,Get-RelativeFileEntries,Get-ContentFingerprint,Test-ContentCache,Save-ContentCache,Initialize-TestTimings,Start-TestStage,Complete-TestStage,Wait-TestCoreReady,Invoke-Timed,Export-TestTimingSummary,Read-CtestResults,Get-ExclusiveTestTimings,Get-WindowsCargoReleaseArgs
+function Build-WindowsTestLibrary([string]$Architecture, [switch]$Release) {
+    $target = if ($Architecture -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+    $profile = if ($Release) { 'release' } else { 'test' }
+    $cargoProfile = @(if ($Release) { Get-WindowsCargoReleaseArgs $Architecture })
+    $project = Split-Path $PSScriptRoot -Parent
+    $compile = @{target=$target;profile=$profile;compiled_units=0;fresh_units=0}
+    $executables = @(Invoke-Timed -Name "Compile Windows Rust unit tests ($Architecture)" -Category 'rust.unit.windows.compile' -Details $compile -Action {
+        cargo test @cargoProfile --manifest-path "$project/windows/Cargo.toml" --lib --target $target --no-run --message-format=json-render-diagnostics |
+            ForEach-Object {
+                $message = ConvertFrom-Json -InputObject $_
+                if ($message.reason -eq 'compiler-artifact') {
+                    if ($message.fresh) { $compile.fresh_units++ } else { $compile.compiled_units++ }
+                    if ($message.profile.test -and $message.executable) { $message.executable }
+                } elseif ($message.reason -eq 'compiler-message' -and $message.message.rendered) {
+                    Write-Host $message.message.rendered
+                }
+            }
+        if ($LASTEXITCODE) { throw "Windows Rust unit test compilation failed for $Architecture." }
+    })
+    if ($executables.Count -ne 1) { throw "Expected one Windows Rust library test executable for $Architecture." }
+    return $executables[0]
+}
+
+Export-ModuleMember -Function Get-CoreTestRunKey,Copy-TestTools,Get-RelativeFileEntries,Get-ContentFingerprint,Test-ContentCache,Save-ContentCache,Initialize-TestTimings,Start-TestStage,Complete-TestStage,Wait-TestCoreReady,Invoke-Timed,Export-TestTimingSummary,Read-CtestResults,Get-ExclusiveTestTimings,Get-WindowsCargoReleaseArgs,Build-WindowsTestLibrary

@@ -58,26 +58,11 @@ try {
             'windows-unit' {
                 $target = if ($Architecture -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
                 $profile = if ($env:SHANJIE_TEST_LEVEL -eq 'RELEASE') { 'release' } else { 'test' }
-                $cargoProfile = @(if ($profile -eq 'release') { Get-WindowsCargoReleaseArgs $Architecture })
                 Invoke-Timed -Name "Windows Rust unit tests ($Architecture)" -Category 'rust.unit.windows' -Details @{target=$target;profile=$profile;test_threads=1} -Action {
-                    $compile = @{target=$target;profile=$profile;compiled_units=0;fresh_units=0}
-                    $executables = @(Invoke-Timed -Name "Compile Windows Rust unit tests ($Architecture)" -Category 'rust.unit.windows.compile' -Details $compile -Action {
-                        cargo test @cargoProfile --manifest-path windows/Cargo.toml --lib --target $target --no-run --message-format=json-render-diagnostics |
-                            ForEach-Object {
-                                $message = ConvertFrom-Json -InputObject $_
-                                if ($message.reason -eq 'compiler-artifact') {
-                                    if ($message.fresh) { $compile.fresh_units++ } else { $compile.compiled_units++ }
-                                    if ($message.profile.test -and $message.executable) { $message.executable }
-                                } elseif ($message.reason -eq 'compiler-message' -and $message.message.rendered) {
-                                    Write-Host $message.message.rendered
-                                }
-                            }
-                        if ($LASTEXITCODE) { throw "Windows Rust unit test compilation failed for $Architecture." }
-                    })
-                    if ($executables.Count -ne 1) { throw "Expected one Windows Rust library test executable for $Architecture." }
+                    $executable = Build-WindowsTestLibrary -Architecture $Architecture -Release:($profile -eq 'release')
                     # Installer journal and progress tests share a process-wide sink.
                     Invoke-Timed -Name "Run Windows Rust unit tests ($Architecture)" -Category 'rust.unit.windows.run' -Details @{ target=$target;test_threads=1 } -Action {
-                        & $executables[0] --test-threads=1
+                        & $executable --test-threads=1
                         if ($LASTEXITCODE) { throw "Windows Rust unit tests failed for $Architecture." }
                     }
                 }
@@ -97,7 +82,11 @@ try {
                     & "$PSScriptRoot/test-core.ps1" -UseExistingCore -UseExistingModels -RuntimeRoot $runtimeRoot -Rerun:($env:SHANJIE_TEST_LEVEL -ne 'AFFECTED' -and !$reuseHeavy) -ReuseHeavyResults:$reuseHeavy -StopOnFailure:$stopOnFailure
                 }
             }
-            'mixed-regression' { & "$PSScriptRoot/test-mixed.ps1" -Architecture $Architecture -DataRoot "$runtimeRoot/data" -Release:($env:SHANJIE_TEST_LEVEL -eq 'RELEASE') }
+            'mixed-regression' {
+                if (!$Scenario -or !$PayloadRoot) { throw 'Mixed-input CTest rows require a case and a binary fixture.' }
+                & "$PSScriptRoot/test-mixed.ps1" -Architecture $Architecture -DataRoot "$runtimeRoot/data" `
+                    -Release:($env:SHANJIE_TEST_LEVEL -eq 'RELEASE') -Scenario $Scenario -FixtureRoot $PayloadRoot
+            }
             'core-rowstats' { & "$PSScriptRoot/verify-rowstats.ps1" -ResultRoot (Join-Path $resultRoot 'fixture') }
             'dist-data' { & "$PSScriptRoot/verify-upstream-data.ps1" -Dist -RuntimeRoot $runtimeRoot }
             'runtime-payload' {
