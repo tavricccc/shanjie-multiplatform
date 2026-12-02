@@ -31,7 +31,7 @@
 - PR 與 issue 的標題、內文、留言盡量用繁體中文；程式碼、檔名與專有名詞可保留原文，commit 訊息仍用英文。
 - PR 標題格式 `type: 說明`（`type` 保留英文），內文用 [PR 模板](.github/pull_request_template.md)，關聯 issue 寫 `Closes #N`。一個 PR 只做一件事；功能與修正的 PR 不改版本號，發布另開升版 PR（見下方「版本號」）。
 - PR 要先跟上最新 `main`（rebase 或 merge 都可以），並依下方「驗證」表跑過該跑的項目後再開；沒跑的在 PR 裡寫明。
-- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及低成本測試框架自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發。完整 CTest 由本機 Windows 執行。既有 Release workflow 的版本發布條件與預設僅驗證模式保留；`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
+- PR 的 `ci.yml` 與手動 `workflow_dispatch` 固定執行 `CI` 集合：上游資料、core overlay、shared／windows Rust 單元測試及低成本測試框架自檢，不依變更擴大、不建置完整產品或下載／轉換模型。維持 `ci`／`unit-tests` 名稱；一般分支 push 不觸發；只改根目錄 `*.md`、`docs/**` 或 Issue／PR 模板的 PR 也不觸發。完整 CTest 由本機 Windows 執行。Release workflow 只在版本號改變時建置、驗收與發布，一般合入不在 Actions 重跑；手動預設僅驗證模式保留。`RELEASE -CiSafe` 略過的互動項目須在本機補驗，不能宣稱通過。CI artifact 附 JUnit、日誌與 JSON 報告。合入時，已是每個邏輯變更各自一個 commit 的用 merge，其餘用 squash。
 - Bug 與功能建議用 [issue 模板](.github/ISSUE_TEMPLATE/)；問題要附版本、Windows 版本與重現步驟。
 
 ## Commit、push 與發布
