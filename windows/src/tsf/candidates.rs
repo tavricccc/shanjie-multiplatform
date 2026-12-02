@@ -16,7 +16,7 @@ const TF_INVALID_UIELEMENTID: u32 = u32::MAX;
 #[derive(Clone, Copy)]
 pub(super) enum CandidateAction {
     Pick(u32),
-    Scroll { forward: bool, vertical: bool },
+    Scroll { forward: bool, by_item: bool },
 }
 
 pub struct Candidates {
@@ -273,7 +273,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
                         Some(CandidateAction::Pick(wp.0 as u32))
                     }
                     SCROLL_MESSAGE if wp.0 <= 1 && h.can_scroll() => {
-                        Some(CandidateAction::Scroll { forward: wp.0 == 1, vertical: h.vertical_order() })
+                        Some(CandidateAction::Scroll { forward: wp.0 == 1, by_item: h.scroll_by_item() })
                     }
                     _ => None,
                 })

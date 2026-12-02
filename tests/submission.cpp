@@ -312,7 +312,8 @@ int wmain(int argc,wchar_t** argv) {
        clear();
        require(WritePrivateProfileStringW(L"candidates",L"layout",layout,profile.c_str())
          && WritePrivateProfileStringW(L"candidates",L"right_action",L"expand",profile.c_str())
-         && WritePrivateProfileStringW(L"candidates",L"wrap_pages",L"0",profile.c_str()),1343);
+         && WritePrivateProfileStringW(L"candidates",L"wrap_pages",L"0",profile.c_str())
+         && WritePrivateProfileStringW(L"engine",L"prediction",L"0",profile.c_str()),1343);
        localNotify(L"Shanjie.ProfileChanged.v2");
        pump();
        open();
@@ -385,6 +386,29 @@ int wmain(int argc,wchar_t** argv) {
          wait([&]{return !first->composing;},"commit the mouse-picked candidate");
        }
        std::printf("CANDIDATE_MOUSE PASS layout=%s\n",utf8(layout).c_str());
+
+       clear();
+       const auto prefix=first->text;
+       require(WritePrivateProfileStringW(L"engine",L"prediction",L"1",profile.c_str()),1352);
+       localNotify(L"Shanjie.ProfileChanged.v2");
+       pump();
+       for(wchar_t key:{L'S',L'U',L'3'})require(press(key),1353);
+       wait([&]{return count()>5&&first->text==prefix+L"你";},"show predictions for 你 without Tab");
+       wheel(-WHEEL_DELTA);
+       pump();
+       require(count()>5&&selection()==0&&first->text==prefix+L"你",1354);
+       for(UINT index=1;index<=5;++index) {
+         wheel(-WHEEL_DELTA);
+         wait([&]{return count()>5&&selection()==index;},"wheel advances one prediction, including into the next row");
+       }
+       wheel(WHEEL_DELTA);
+       wait([&]{return count()>5&&selection()==4;},"wheel returns to the preceding prediction");
+       const auto prediction=word(selection());
+       require(first->text==prefix+L"你"&&press(VK_RETURN),1355);
+       wait([&]{return first->text==prefix+prediction;},"Enter chooses the prediction reached by wheel");
+       if(first->composing)require(press(VK_RETURN),1356);
+       wait([&]{return !first->composing&&first->text==prefix+prediction;},"commit the wheel-selected prediction");
+       std::printf("CANDIDATE_MOUSE PREDICTION PASS layout=%s word=%s\n",utf8(layout).c_str(),utf8(prediction).c_str());
      }
      clear();
    } else for(const wchar_t* layout:{L"vertical",L"horizontal"})for(const wchar_t* action:{L"none",L"page",L"expand"}) {

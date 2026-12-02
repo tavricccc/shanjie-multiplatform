@@ -116,6 +116,12 @@ int wmain(int argc,wchar_t** argv) {
         presenter.publish(englishRow,preferences,caret,96,true);
         RECT runRow{}; GetClientRect(presenter.window(),&runRow);
         assert(presenter.shown() && runRow.bottom == plainRow.bottom && runRow.right > plainRow.right);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 4 && scrollForward && scrollSequence == presenter.sequence());
+        englishRow.predictionPending = true;
+        presenter.publish(englishRow,preferences,caret,96,true);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 4 && "A pending prediction cannot be scrolled");
         frame.candidates.resize(9); frame.columns = 0; frame.total = 9; frame.selected = 1;
         {
             auto width=[&](const shanjie::Snapshot& s) { presenter.hide();presenter.publish(s,preferences,caret,96,true);RECT r{};GetClientRect(presenter.window(),&r);return r.right; };

@@ -137,8 +137,8 @@ impl Data {
         } else if let Some((action, _)) = key.candidate.as_ref() {
             match *action {
                 CandidateAction::Pick(index) => self.pick_at(&key.context, cookie, index),
-                CandidateAction::Scroll { forward, vertical: true } => self.step_candidate_at(&key.context, cookie, forward),
-                CandidateAction::Scroll { forward, vertical: false } => self.page_at(&key.context, cookie, forward),
+                CandidateAction::Scroll { forward, by_item: true } => self.step_candidate_at(&key.context, cookie, forward),
+                CandidateAction::Scroll { forward, by_item: false } => self.page_at(&key.context, cookie, forward),
             }
             .map(|_| true)
         } else {

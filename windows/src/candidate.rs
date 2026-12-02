@@ -409,10 +409,13 @@ impl Host {
         unsafe { IsWindowVisible(self.window).as_bool() }
     }
     pub(crate) fn can_scroll(&self) -> bool {
-        let minimum = if self.vertical_order() { 1 } else { crate::input::CANDIDATE_PAGE_SIZE };
+        let minimum = if self.scroll_by_item() { 1 } else { crate::input::CANDIDATE_PAGE_SIZE };
         !self.state.reading_hint && !self.state.prediction_pending
-            && self.state.total as usize > minimum
-            && crate::input::pages_candidates(&self.state, 0)
+            && !self.state.candidates.is_empty()
+            && (self.state.prediction || self.state.total as usize > minimum)
+    }
+    pub(crate) fn scroll_by_item(&self) -> bool {
+        self.state.prediction || self.vertical_order()
     }
     fn measure(&mut self, work_width: f32) -> Result<f32> {
         unsafe {
@@ -638,7 +641,7 @@ impl Host {
         index >= self.start && index < self.end && (self.state.columns == 0 || !self.vertical_order()
             || (self.start % COLUMN_ROWS..self.start % COLUMN_ROWS + self.visible_rows).contains(&(index % COLUMN_ROWS)))
     }
-    pub(crate) fn vertical_order(&self) -> bool {
+    fn vertical_order(&self) -> bool {
         if self.state.columns == 0 { self.vertical } else { self.state.columns == 1 }
     }
     fn horizontal_columns(&self) -> usize {

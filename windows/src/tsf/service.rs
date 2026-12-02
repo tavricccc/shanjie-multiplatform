@@ -537,17 +537,23 @@ impl Data {
     ) -> Result<()> {
         let out = {
             let mut s = self.state.borrow_mut();
-            let Some(selected) = s.snapshot.selected else { return Ok(()); };
-            let position = s.snapshot.first as usize + selected;
-            // Up at the start of an expanded list would collapse it.
-            if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
-                return Ok(());
-            }
-            // In a collapsed list, Right advances one item while Down expands the list.
-            let kind = match (forward, s.snapshot.columns) {
-                (false, _) => KeyKind::Up,
-                (true, 0) => KeyKind::Right,
-                (true, _) => KeyKind::Down,
+            let kind = match s.snapshot.selected {
+                None if s.snapshot.prediction => KeyKind::Tab,
+                Some(selected) => {
+                    let position = s.snapshot.first as usize + selected;
+                    // Up at the start of an expanded list would collapse it.
+                    if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
+                        return Ok(());
+                    }
+                    // Prediction uses Left/Right. In a collapsed list, Down would expand it.
+                    match (s.snapshot.prediction, forward, s.snapshot.columns) {
+                        (true, false, _) => KeyKind::Left,
+                        (true, true, _) | (false, true, 0) => KeyKind::Right,
+                        (false, false, _) => KeyKind::Up,
+                        (false, true, _) => KeyKind::Down,
+                    }
+                }
+                None => return Ok(()),
             };
             let key = ShanjieKey { kind: kind as u32, ch: 0, modifiers: 0 };
             let State { special, associated, engine, prefs, .. } = &mut *s;
