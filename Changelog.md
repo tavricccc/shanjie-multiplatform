@@ -2,6 +2,14 @@
 
 各版詳細說明見 [docs/releases/](docs/releases/)。
 
+## 0.16.1-beta.4（Windows pre-release）
+
+詳見 [0.16.1-beta.4 版本說明](docs/releases/RELEASE-NOTES-0.16.1-beta.4.md)。
+
+- 回補原作者 BopoMola 主線：預編譯主詞庫（唯讀映射載入）、使用者投稿詞彙與新版補充詞庫。
+- 學校簡稱加分：讀音相符時優先排出 19 筆學校簡稱，一般語句結果不變。
+- 更新時仍在使用舊版詞庫的程式，舊版本目錄保留到重新登入後再清除。
+
 ## 0.16.1-beta.3（Windows pre-release）
 
 詳見 [0.16.1-beta.3 版本說明](docs/releases/RELEASE-NOTES-0.16.1-beta.3.md)。
