@@ -9,6 +9,8 @@ std::string utf8(const std::wstring& value);
 #include <windows.h>
 #include <msctf.h>
 #include <textstor.h>
+#include <initguid.h>
+#include <inputscope.h>
 #include <psapi.h>
 #include <wrl/client.h>
 #include <wrl/implements.h>
@@ -30,6 +32,7 @@ public:
 class Store final : public ITextStoreACP, public ITfContextOwnerCompositionSink {
     long refs_ = 1;
     ComPtr<ITextStoreACPSink> sink_;
+    bool scopeRequested_ = false;
 public:
     bool composing=false; unsigned earlyWrites=0,starts=0,ends=0; std::wstring endedText;
     HRESULT STDMETHODCALLTYPE OnStartComposition(ITfCompositionView* view,BOOL* accepted) override { composing=true; ++starts; *accepted=TRUE; GUID owner{}; view->GetOwnerClsid(&owner); std::printf("EVENT composition_start owner=%08lx\n",owner.Data1); return S_OK; }
@@ -101,11 +104,27 @@ public:
         if (end) *end = change->acpNewEnd; return hr;
     }
     HRESULT STDMETHODCALLTYPE InsertEmbeddedAtSelection(DWORD,IDataObject*,LONG*,LONG*,TS_TEXTCHANGE*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE RequestSupportedAttrs(DWORD,ULONG,const TS_ATTRID*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE RequestAttrsAtPosition(LONG,ULONG,const TS_ATTRID*,DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE RequestSupportedAttrs(DWORD, ULONG count, const TS_ATTRID* ids) override {
+        scopeRequested_ = count && std::find(ids, ids + count, GUID_PROP_INPUTSCOPE) != ids + count;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE RequestAttrsAtPosition(LONG, ULONG count, const TS_ATTRID* ids, DWORD flags) override {
+        return RequestSupportedAttrs(flags, count, ids);
+    }
     HRESULT STDMETHODCALLTYPE RequestAttrsTransitioningAtPosition(LONG,ULONG,const TS_ATTRID*,DWORD) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE FindNextAttrTransition(LONG,LONG halt,ULONG,const TS_ATTRID*,DWORD,LONG* next,BOOL* found,LONG* offset) override { *next = halt; *found = FALSE; *offset = 0; return S_OK; }
-    HRESULT STDMETHODCALLTYPE RetrieveRequestedAttrs(ULONG,TS_ATTRVAL*,ULONG* fetched) override { *fetched = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE RetrieveRequestedAttrs(ULONG capacity, TS_ATTRVAL* out, ULONG* fetched) override {
+        *fetched = 0;
+        if (capacity && scopeRequested_) {
+            // Report an ordinary field explicitly so learning scenarios reach the learning lock.
+            out[0] = {};
+            out[0].idAttr = GUID_PROP_INPUTSCOPE;
+            out[0].varValue.vt = VT_EMPTY;
+            *fetched = 1;
+            scopeRequested_ = false;
+        }
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetEndACP(LONG* out) override { *out = (LONG)text.size(); return S_OK; }
     HRESULT STDMETHODCALLTYPE GetActiveView(TsViewCookie* out) override { *out = 1; return S_OK; }
     HRESULT STDMETHODCALLTYPE GetACPFromPoint(TsViewCookie,const POINT*,DWORD,LONG*) override { return TS_E_NOLAYOUT; }
