@@ -49,12 +49,20 @@ impl Lexicon {
         WeakCore(Arc::downgrade(&self.core))
     }
 
+    pub(crate) fn windows_keep_shipped_core(&mut self, shipped: Lexicon) -> bool {
+        // A freshly built personal core keeps its original text and scoring.
+        // Its engines and background jobs also keep the validated image alive.
+        let Some(core) = Arc::get_mut(&mut self.core) else { return false };
+        core.windows_shipped_core = Some(shipped.core);
+        true
+    }
+
     pub(crate) fn windows_associated_words(&self, prefix: &str) -> Vec<String> {
         let core = &self.core;
-        let first = core.by_word.partition_point(|&index| core.word(index as usize) < prefix);
+        let first = partition(core.n_words(), |i| core.word_bytes(core.by_word_at(i) as usize) < prefix.as_bytes());
         let mut words = Vec::new();
-        for index in first..core.by_word.len() {
-            let pos = core.by_word[index] as usize;
+        for index in first..core.n_words() {
+            let pos = core.by_word_at(index) as usize;
             let word = core.word(pos);
             if !word.starts_with(prefix) {
                 break;
@@ -67,7 +75,7 @@ impl Lexicon {
                 }
             }
             if word.len() > prefix.len() {
-                words.push((word[prefix.len()..].to_owned(), core.ents[pos].score));
+                words.push((word[prefix.len()..].to_owned(), core.ent(pos).score));
             }
         }
         if let Some(layer) = &self.layer {
@@ -100,14 +108,14 @@ impl Lexicon {
         if input.is_empty() {
             return Ok(self.core_view());
         }
-        let (n, cw) = (core.ents.len(), core.words.len() as u32);
+        let (n, cw) = (core.n_ents(), core.pool_len() as u32);
         let mut l = Layer {
             syl_ids: HashMap::new(),
             syl_names: Vec::new(),
             key_pool: Vec::new(),
             readings: Vec::new(),
             over: Vec::new(),
-            over_bits: vec![0; core.readings.len().div_ceil(64)],
+            over_bits: vec![0; core.n_readings().div_ceil(64)],
             ents: Vec::new(),
             src: Vec::new(),
             words: String::new(),
@@ -116,7 +124,7 @@ impl Lexicon {
             hit: HashMap::new(),
             flags: Vec::new(),
             single: false,
-            over_words: vec![0; core.by_word.len().div_ceil(64)],
+            over_words: vec![0; core.n_words().div_ceil(64)],
             filter: vec![0; FILTER_BITS / 64],
         };
         let (mut rows, mut keys): (Vec<(u32, u32, Ent)>, Vec<u32>) = (Vec::new(), Vec::new());
@@ -178,7 +186,7 @@ impl Lexicon {
         let lwords = std::mem::take(&mut l.words);
         let str_at = |e: &Ent| -> &str {
             if e.off < cw || e.len == 0 {
-                &core.words[e.off as usize..(e.off + e.len) as usize]
+                core.pool_str(e.off, e.len)
             } else {
                 &lwords[(e.off - cw) as usize..(e.off - cw + e.len) as usize]
             }
@@ -194,8 +202,8 @@ impl Lexicon {
                 e += 1;
             }
             let k = key(order[s]);
-            rp = gallop(rp, core.readings.len(), |i| core.key_of(&core.readings[i]) < k);
-            if rp < core.readings.len() && core.key_of(&core.readings[rp]) == k {
+            rp = gallop(rp, core.n_readings(), |i| core.key_of(&core.reading(i)) < k);
+            if rp < core.n_readings() && core.key_of(&core.reading(rp)) == k {
                 over.insert(rp, order[s..e].to_vec());
             } else {
                 fresh.push(&order[s..e]);
@@ -219,18 +227,18 @@ impl Lexicon {
         let mut wp = 0;
         for &(s, _) in &runs {
             let w = word(by_w[s]);
-            wp = gallop(wp, core.by_word.len(), |i| core.word(core.by_word[i] as usize) < w);
-            if wp < core.by_word.len() && core.word(core.by_word[wp] as usize) == w {
+            wp = gallop(wp, core.n_words(), |i| core.word_bytes(core.by_word_at(i) as usize) < w.as_bytes());
+            if wp < core.n_words() && core.word_bytes(core.by_word_at(wp) as usize) == w.as_bytes() {
                 hit.insert(w);
             }
         }
         for w in replaced_words.keys() {
-            if core.by_word.binary_search_by(|&p| core.word(p as usize).cmp(w.as_str())).is_ok() {
+            if core.word_index(w).is_ok() {
                 hit.insert(w.as_str());
             }
         }
         if !hit.is_empty() {
-            for r in 0..core.readings.len() {
+            for r in 0..core.n_readings() {
                 if core.range(r).any(|p| hit.contains(core.word(p))) {
                     over.entry(r).or_default();
                 }
@@ -257,7 +265,7 @@ impl Lexicon {
             }
         };
         for (&r, packed) in &over {
-            let mut list: Vec<(Ent, u32, u32)> = core.range(r).map(|p| (core.ents[p], p as u32, u32::MAX)).collect();
+            let mut list: Vec<(Ent, u32, u32)> = core.range(r).map(|p| (core.ent(p), p as u32, u32::MAX)).collect();
             list.sort_by_key(|x| x.0.off);
             list.extend(packed.iter().map(|&i| (rows[i as usize].2, u32::MAX, i)));
             let start = l.ents.len() as u32;
@@ -307,23 +315,24 @@ impl Lexicon {
         let mut over_words = std::mem::take(&mut l.over_words);
         for (i, &src) in l.src.iter().enumerate().filter(|(_, &s)| s != u32::MAX) {
             let w = core.word(src as usize);
-            let at = core.by_word.binary_search_by(|&p| core.word(p as usize).cmp(w)).expect("a core entry's word");
+            let at = core.word_index(w).expect("a core entry's word");
             over_words[at / 64] |= 1 << (at % 64);
-            if core.by_word[at] == src && !redo.contains(w) {
+            if core.by_word_at(at) == src && !redo.contains(w) {
                 others.push((n + i) as u32);
             }
         }
         for w in &redo {
-            let at = core.by_word.binary_search_by(|&p| core.word(p as usize).cmp(w)).expect("a word of both parts");
+            let at = core.word_index(w).expect("a word of both parts");
             over_words[at / 64] |= 1 << (at % 64);
         }
         l.over_words = over_words;
         if !redo.is_empty() {
             let mut all: HashMap<&str, Vec<(u32, f64, u32)>> = HashMap::new();
-            for r in (0..core.readings.len()).filter(|&r| !bit(&l.over_bits, r)) {
+            for r in (0..core.n_readings()).filter(|&r| !bit(&l.over_bits, r)) {
                 for p in core.range(r) {
                     if let Some(&w) = redo.get(core.word(p)) {
-                        all.entry(w).or_default().push((core.ents[p].off, core.ents[p].score, p as u32));
+                        let ent = core.ent(p);
+                        all.entry(w).or_default().push((ent.off, ent.score, p as u32));
                     }
                 }
             }

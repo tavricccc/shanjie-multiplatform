@@ -203,12 +203,16 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
         . ([scriptblock]::Create($function.Extent.Text))
     }
     $Level='AFFECTED';$CiSafe=$false;$skipTests=$false;$pathReasons=[ordered]@{}
+    $mixedCases=@(Get-Content -LiteralPath "$project/tests/mixed_regression_cases.txt")
+    $expectedMixedRows=@('full.mixed-regression.compile.x64') + @($mixedCases | ForEach-Object {"full.mixed-regression.$_.x64"})
+    # The previous single aggregate row becomes the compile setup plus each test.
+    $extraMixedRows=$expectedMixedRows.Count-1
     $scenarios=@(
         @('ui','ui/View.xaml.cs',16),@('add-word','windows/src/word_helper.rs',22),
-        @('candidate','windows/src/candidate.rs',51),@('english','tests/english_keys.cpp',29),
-        @('submission','tests/submission.cpp',36),@('platform','platform/input_windows.rs',63),
-        @('shared','shared/src/lib.rs',126),@('shared-input','shared/src/input.rs',128),
-        @('docs','README.md',0),@('unknown','tools/unknown.txt',126),@('ci-workflow','.github/workflows/ci.yml',5)
+        @('candidate','windows/src/candidate.rs',51),@('english','tests/english_keys.cpp',(29+$extraMixedRows)),
+        @('submission','tests/submission.cpp',36),@('platform','platform/input_windows.rs',(63+$extraMixedRows)),
+        @('shared','shared/src/lib.rs',(126+$extraMixedRows)),@('shared-input','shared/src/input.rs',(128+$extraMixedRows)),
+        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows)),@('ci-workflow','.github/workflows/ci.yml',5)
     )
     foreach($scenario in $scenarios){
         $policy=Select-VerificationPlan @($scenario[1])
@@ -230,7 +234,21 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $fixed=Get-SelectedTests $inventory @('ci') 'windows-x64'
     Assert-FixedCiSelection $fixed.Selected
     $full=Get-SelectedTests $inventory @('full') 'windows-x64'
-    Check ($full.Selected.Count -eq 126 -and $inventory.tests.Count -eq 142 -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
+    Check ($full.Selected.Count -eq (126+$extraMixedRows) -and $inventory.tests.Count -eq (142+$extraMixedRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
+    $mixedRows=@($inventory.tests | Where-Object name -like 'full.mixed-regression.*')
+    Check (@(Compare-Object $expectedMixedRows $mixedRows.name -CaseSensitive).Count -eq 0) 'Register every mixed-input case exactly once'
+    $mixedSetup=$mixedRows | Where-Object name -eq 'full.mixed-regression.compile.x64'
+    Check ('MixedRegressionBinary' -in (Get-TestFixtureProperty $mixedSetup 'FIXTURES_SETUP') -and
+        'CoreOverlay' -in (Get-TestFixtureProperty $mixedSetup 'FIXTURES_REQUIRED')) 'Compile mixed-input binaries once after the prepared core'
+    foreach($row in $mixedRows | Where-Object name -ne 'full.mixed-regression.compile.x64'){
+        $timeout=$row.properties | Where-Object name -eq 'TIMEOUT'
+        $requirements=@(Get-TestFixtureProperty $row 'FIXTURES_REQUIRED')
+        $locks=@(Get-TestFixtureProperty $row 'RESOURCE_LOCK')
+        Check ($row.name -in $full.Selected.name -and $timeout.value -eq 300 -and
+            'MixedRegressionBinary' -in $requirements -and 'CoreOverlay' -in $requirements -and
+            @(Compare-Object @('core-build','model-runtime-0','model-runtime-1','cargo-windows-x64') $locks).Count -eq 0) `
+            "$($row.name) retains the 300-second deadline, fixture and resource locks"
+    }
     foreach($transport in 'local','pipe'){
         Check ("full.submission.abbreviation-$transport.x64" -in $full.Selected.name) "FULL retains R3 abbreviation through $transport"
     }
@@ -279,5 +297,5 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     }
     Check ($costByName['full.core.rowstats'] -gt $costByName['full.core-suite']) 'The new CLI matrix has its measured heavy-suite scheduling seed'
     Check ($costByName['full.core-suite'] -gt $costByName['fast.rust.windows'] -and $costByName['fast.rust.windows'] -gt $costByName['release.ui.verify'] -and $costByName['release.ui.verify'] -gt $costByName['full.submission.async-keys.x64'] -and $costByName['full.submission.async-keys.x64'] -gt $costByName['full.private.tsf-compat.shift-right.x64']) 'Configured CTest inventory preserves descending cold-start COST priorities for heavy suites'
-    Write-Host 'PASS configured selection inventory: FULL 126, x64 inventory 142 including manual G05, fixed CI 5; no native execution'
+    Write-Host "PASS configured selection inventory: FULL $($full.Selected.Count), x64 inventory $($inventory.tests.Count) including manual G05, fixed CI 5; no native execution"
 }else{Write-Host 'Not run: configured CTest selection inventory (no configured x64 preset); pure policy checks remain available.'}

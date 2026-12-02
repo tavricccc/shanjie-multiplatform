@@ -15,13 +15,18 @@ $attribution = Join-Path $root "$Output/models/builtin/colloquial-attribution.ts
 if (!(Test-Path -LiteralPath $attribution)) { throw 'Run prepare-models.ps1 before prepare-data.ps1.' }
 
 $lexiconNames = @(Get-ChildItem -LiteralPath "$upstream/data/lexicon" -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv','word-boost.tsv')
-$expectedRootNames=@($lexiconNames)+@('pinyin-map.tsv')
+$compiledLexiconName = 'lexicon-core.sjlx'
+$compiledLexicon = Join-Path $data $compiledLexiconName
+$expectedRootNames=@($lexiconNames)+@('pinyin-map.tsv',$compiledLexiconName)
 $existingRootNames=if(Test-Path -LiteralPath $data){@(Get-ChildItem -LiteralPath $data -File | ForEach-Object Name)}else{@()}
 $outputPaths = @("$Output/packs",$Licenses) + @($expectedRootNames | ForEach-Object { "$Output/$_" }) + @($existingRootNames | ForEach-Object { "$Output/$_" })
 $inputPaths = @(
     'UPSTREAM.json','MODEL-SOURCES.json','scripts/prepare-data.ps1','scripts/export-upstream.ps1',
     'data/pinyin-map.tsv','data/README.md','LICENSES',
-    'upstream/shanjie/scripts/build-app.sh','upstream/shanjie/tools/build_english_words.py'
+    'upstream/shanjie/scripts/build-app.sh','upstream/shanjie/tools/build_english_words.py',
+    'build/core/src/lexbin.rs','build/core/src/lib.rs','build/core/src/engine.rs',
+    'build/core/src/eval.rs','build/core/src/tone3.rs','build/core/src/map_lexicon.rs',
+    'build/core/src/sjlx_mmap.rs','build/core/Cargo.toml'
 ) + $upstreamLexiconBackports
 $attributionHash = (Get-FileHash -LiteralPath $attribution -Algorithm SHA256).Hash.ToLowerInvariant()
 $inputKey = Get-ContentFingerprint -Root $root -Paths $inputPaths -Values @($pin,$Output,$Licenses,$attributionHash)
@@ -52,7 +57,16 @@ try {
         Preserve-Output $licenseDir
         New-Item -ItemType Directory -Path "$data/packs",$licenseDir -Force | Out-Null
         foreach($stale in $existingRootNames | Where-Object { $_ -notin $expectedRootNames }) { Preserve-Output (Join-Path $data $stale) }
-        Copy-Item "$exportRoot/data/lexicon/*" $data -Force
+        # Existing mapped Engines also hold the five source files open for
+        # reading. A cache miss must not rewrite an unchanged source.
+        foreach ($source in Get-ChildItem -LiteralPath "$exportRoot/data/lexicon" -File) {
+            $destination = Join-Path $data $source.Name
+            $current = Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+            if (!$current -or $current.Length -ne $source.Length -or
+                (Get-FileHash -LiteralPath $current.FullName).Hash -ne (Get-FileHash -LiteralPath $source.FullName).Hash) {
+                Copy-Item -LiteralPath $source.FullName -Destination $destination -Force
+            }
+        }
         Copy-Item "$root/data/pinyin-map.tsv" $data -Force
         foreach ($pack in @('acg','it','meme','beauty')) {
             Copy-Item "$exportRoot/data/packs/$pack-add.tsv","$exportRoot/data/packs/$pack-sources.tsv","$exportRoot/data/packs/$pack.json" "$data/packs" -Force
@@ -72,6 +86,31 @@ try {
         }
         # The per-source attribution of 常談 ships beside the licenses, as upstream's app does.
         Copy-Item -LiteralPath $attribution -Destination $licenseDir -Force
+    }
+
+    # Compile the staged text and publish on the same volume without writing
+    # through an existing read-only runtime mapping.
+    $temporary = Join-Path $data ".$compiledLexiconName-$([guid]::NewGuid().ToString('N')).stage"
+    Invoke-Timed -Name 'Compile and publish the always-on lexicon' -Category 'data.lexicon-binary' -Details @{upstream_commit=$pin} -Action {
+        try {
+            $cargoTarget = Join-Path $root 'build/core/target'
+            & cargo run --release --quiet --manifest-path "$root/build/core/Cargo.toml" --target-dir $cargoTarget --bin map-lexicon -- $data $temporary
+            if ($LASTEXITCODE) { throw 'SJLX lexicon compilation failed.' }
+            $item = Get-Item -LiteralPath $compiledLexicon -Force -ErrorAction SilentlyContinue
+            if (!$item) {
+                [IO.File]::Move($temporary, $compiledLexicon)
+            } elseif ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Refusing to replace a linked or non-file SJLX output: $compiledLexicon"
+            } elseif ((Get-FileHash -LiteralPath $compiledLexicon).Hash -ne (Get-FileHash -LiteralPath $temporary).Hash) {
+                # Windows denies replacement while any Engine or worker owns a mapping.
+                $archive = Join-Path $data '.deleted_files'
+                $null = New-Item -ItemType Directory -Path $archive -Force
+                $backup = Join-Path $archive "$compiledLexiconName-$([guid]::NewGuid().ToString('N')).previous"
+                [IO.File]::Replace($temporary, $compiledLexicon, $backup)
+            }
+        } finally {
+            Preserve-Output $temporary
+        }
     }
     Save-ContentCache -Root $root -ManifestPath $outputManifest -Key $inputKey -Paths $outputPaths
     Complete-TestStage -Stage $stage -Status 'passed' -Details @{ cache='miss'; upstream_commit=$pin; files=$outputPaths.Count }

@@ -49,31 +49,72 @@ foreach ($id in $upstreamPacks | Where-Object { $packs.ContainsKey($_) }) {
 }
 
 # --- Lexicon: prepare-data.ps1 copies the whole upstream lexicon folder, not a picked list. ---
-if ($prepareData -notmatch 'data/lexicon/\*') { Fail 'prepare-data.ps1 must copy every file of upstream data/lexicon (the folder, not a list).' }
+if ($prepareData -notmatch 'Get-ChildItem -LiteralPath "\$exportRoot/data/lexicon" -File') {
+    Fail 'prepare-data.ps1 must enumerate every file of upstream data/lexicon.'
+}
+
+function Test-CompiledLexicon([string]$Data) {
+    # SJLX0001 has a fixed 544-byte header. The producer and the Windows
+    # loader also validate section layout and lexicon invariants in Core.
+    $imagePath = Join-Path $Data 'lexicon-core.sjlx'
+    if (!(Test-Path -LiteralPath $imagePath -PathType Leaf)) {
+        Fail 'dist/data is missing lexicon-core.sjlx.'
+        return
+    }
+    $file = Get-Item -LiteralPath $imagePath -Force
+    if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 544 -or $file.Length -gt 64MB) {
+        Fail 'dist/data/lexicon-core.sjlx is linked or has an invalid size.'
+        return
+    }
+    $image = [IO.File]::ReadAllBytes($imagePath)
+    if ([Text.Encoding]::ASCII.GetString($image, 0, 8) -cne 'SJLX0001' -or
+        [BitConverter]::ToUInt32($image, 8) -ne 1) {
+        Fail 'dist/data/lexicon-core.sjlx has an invalid format or version.'
+        return
+    }
+    $recordedHash = [Convert]::ToHexString($image, 512, 32)
+    [Array]::Clear($image, 512, 32)
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image)) -cne $recordedHash) {
+        Fail 'dist/data/lexicon-core.sjlx has an invalid content SHA-256.'
+    }
+    $sourceAt = 80
+    foreach ($name in 'mcbpmf-data.txt','overlay-add.tsv','sandhi-add.tsv','names-add.tsv','variant-order.tsv') {
+        $source = Join-Path $Data $name
+        if (!(Test-Path -LiteralPath $source -PathType Leaf) -or
+            (Get-Item -LiteralPath $source).Length -ne [BitConverter]::ToUInt64($image, $sourceAt) -or
+            (Get-FileHash -LiteralPath $source).Hash -cne [Convert]::ToHexString($image, $sourceAt + 8, 32)) {
+            Fail "dist/data/lexicon-core.sjlx does not match $name."
+        }
+        $sourceAt += 40
+    }
+}
 
 # --- Built output (after a build): compare every upstream file with its source. ---
 if ($Dist) {
     # Compare with the pinned Git blobs: the shipped data comes from them, and the checkout may have other line endings.
     function Same-AsUpstream([string]$built, [string]$path) { (git -C (Join-Path $root 'upstream/shanjie') rev-parse "HEAD:data/$path") -eq (git hash-object --no-filters $built) }
-    # Selected lexicon updates match their recorded BopoMola blobs, including #177.
+    # Selected lexicon updates match their recorded BopoMola blobs. The drop
+    # list composes the pinned metadata with the five submitted reading fixes.
     $backportedLexicon = @{
-        'overlay-add.tsv' = '38bedca92a979ac89af5729283bde8b9fe08f4fe'
-        'overlay-manual.tsv' = '5adb99519d8c911031f12a63a977a535880e4c33'
-        'slang-add.tsv' = '09714cb422bd12ccac7b4bcdae4a8634d2e69799'
-        'names-add.tsv' = 'beb8ac1d4937c6d7bc949a27f92759c1ee3b434d'
-        'names-sources.tsv' = '6494f1d37d65a2afb3c08355ec81ce6917b29e44'
-        'names.json' = 'd9263f4a4ab2fba0f8838162615922b98f381723'
+        'overlay-add.tsv' = '210ac8a1c6caafd146877f330ccf10a91ec4fe60'
+        'overlay-drop.tsv' = '035eccd2ab9302ec07445664ff743e4bfa2c99ed'
+        'overlay-manual.tsv' = '19e5111bece59a9ce4f9c417822d9eddb7dbb5f5'
+        'slang-add.tsv' = '4c1822690dcf38810e58a40165df049e176ffb48'
+        'names-add.tsv' = '8035f157b2de9512314586899764c3d31f470182'
+        'names-sources.tsv' = '0e595b01596d6fe9c2efa23dfe3ab24a945a4a85'
+        'names.json' = 'd2e7deaa4a41e6a53ac1065cdfc50287361f47e0'
         'names-schools.tsv' = 'd8635caac61ac7177f82500d925b22adcf48f82d'
         'word-boost.tsv' = '6c06587d6f323d434a7c13e2aaeac4371cd5c301'
         'rerank-protect.tsv' = 'f366c9b62594c32603ddaa430f1234de6017b462'
         'names-collisions.tsv' = '5d0e86440d89fefe9e7cee318251a2c1081e5c50'
         'names-manual.tsv' = '74ea91dc31af29555dcfda0a66390c35af40f3ac'
         'names-readings.tsv' = '3908d3782355975c4849fb315ca8959a98d0fa30'
-        'names-stores.tsv' = '6c9ed4c55eaa1926dbc594cf42cc650abe1f00cf'
+        'names-stores.tsv' = 'ff9efb325fa66fa2432c75f1cf99acac5822e60f'
         'names-creators.tsv' = '8c075087ab1c1ed150ad7928513fa51728d75d3c'
         'names-kept-c.tsv' = '9d5cf43452f6930bc16f496907d3774d9ea23ffc'
     }
     $data = Join-Path $RuntimeRoot 'data'
+    Test-CompiledLexicon $data
     $lexiconNames = @(Get-ChildItem (Join-Path $upstream 'lexicon') -File | ForEach-Object Name) + @('names-kept-c.tsv','names-schools.tsv','word-boost.tsv')
     foreach ($name in $lexiconNames) {
         $file = [pscustomobject]@{ Name=$name }

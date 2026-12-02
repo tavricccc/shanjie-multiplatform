@@ -1,0 +1,2877 @@
+diff --git a/core/include/shanjie.h b/core/include/shanjie.h
+index 5ba447604a042759b0e2bdb08ebffd76d8924c9f..12c02bb0390199b35ef1dea8f3a47019c32103fb 100644
+--- a/core/include/shanjie.h
++++ b/core/include/shanjie.h
+@@ -54,6 +54,13 @@
+  *  - data_dir must hold names-add.tsv (the always-on common proper nouns, docs/spec/lexicon-and-packs.md §1.1, §3) next to overlay-add.tsv and
+  *    sandhi-add.tsv: shanjie_engine_new / _new_packs read it into the lexicon and shanjie_engine_load_lm reads it again to cap
+  *    its words like overlay-add.tsv's; missing or unreadable, either call fails with 3.
++ *  - data_dir may hold lexicon-core.sjlx (the always-on lexicon precompiled, docs/spec/lexicon-binary.md): when it is there,
++ *    shanjie_engine_new / _new_packs map it read-only instead of building the lexicon from mcbpmf-data.txt, overlay-add.tsv,
++ *    sandhi-add.tsv and names-add.tsv; a file that fails a check, was built with other settings, or whose header records a size
++ *    of one of those texts or variant-order.tsv that differs from the file in data_dir fails with 3 (never the texts instead).
++ *    The texts must stay: their sizes are compared, and shanjie_engine_load_lm and the reading table read them. While anything still holds the mapping
++ *    (the engine, or a handle that can outlive it: ShanjieShared, ShanjiePredJob, ShanjieRerankJob when it carries the colloquial
++ *    term), it must not be truncated or rewritten in place; replace it by rename. No function or parameter changes.
+  *  - data_dir must hold variant-order.tsv (docs/spec/decoder.md §2.3): `reading TAB less-typed spelling TAB more-typed spelling TAB source` rows that keep the
+  *    less-typed spelling's lexicon score below the more-typed one's (the candidate window and the decoder both follow; in the window a less-typed spelling
+  *    the user taught keeps its learned place). shanjie_engine_new / _new_packs read it into the lexicon: missing, unreadable, malformed, or a row naming a
+diff --git a/core/src/engine.rs b/core/src/engine.rs
+index 78db0940541c5c6bea1adbe64594530ac16bfbbc..c3e44f760a747a4a8fc2850b7dfff120f0bb5ccf 100644
+--- a/core/src/engine.rs
++++ b/core/src/engine.rs
+@@ -1379,9 +1379,43 @@ fn load_lexicon_split(data_dir: &Path, packs: Option<(&Path, u32)>, extra_file:
+     load_lexicon_over(None, data_dir, packs, extra_file, names)
+ }
+ 
+-/// The always-on lexicon of `data_dir`: the base, then `overlay-add.tsv`, `sandhi-add.tsv` and (`names`) `names-add.tsv`, with the
++/// The precompiled always-on lexicon in the data directory (docs/spec/lexicon-binary.md): optional; when it is there the core is mapped from it
++/// instead of built from the text, and a file that fails any check (or is stale) is a load failure, never the text route.
++pub const LEXICON_BIN_FILE: &str = "lexicon-core.sjlx";
++
++/// Evaluation only (`shanjie-eval --lexicon-bin`, `shanjie-replay --lexicon-bin`): the `.sjlx` every lexicon load of this process maps instead
++/// of looking in the data directory, its five source files' SHA-256 checked too. `None`: the data directory decides again.
++static LEXICON_BIN: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
++
++/// Evaluation only: sets the file of `LEXICON_BIN` (call it before loading the lexicon), like `tone3::set_neutral_delta`.
++pub fn set_lexicon_bin(path: Option<PathBuf>) {
++    *LEXICON_BIN.lock().unwrap_or_else(|e| e.into_inner()) = path;
++}
++
++/// The always-on lexicon of `data_dir` (see `load_lexicon_core_text`): mapped from `LEXICON_BIN_FILE` when the data directory has one (or from
++/// the `set_lexicon_bin` file), held against this run's settings and the source files (`lexbin::open`); otherwise built from the text.
++pub(crate) fn load_lexicon_core(data_dir: &Path, names: bool) -> Result<Lexicon, LoadError> {
++    match load_lexicon_core_mapped(data_dir, names)? {
++        Some(core) => Ok(core),
++        None => load_lexicon_core_text(data_dir, names),
++    }
++}
++
++/// Validate and map the compiled Core when present. An invalid entry fails the load.
++pub(crate) fn load_lexicon_core_mapped(data_dir: &Path, names: bool) -> Result<Option<Lexicon>, LoadError> {
++    let forced = LEXICON_BIN.lock().unwrap_or_else(|e| e.into_inner()).clone();
++    let path = forced.clone().unwrap_or_else(|| data_dir.join(LEXICON_BIN_FILE));
++    // `symlink_metadata`: only no entry at all means the text route; a dangling link is a file that fails to open.
++    if forced.is_none() && matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
++        return Ok(None);
++    }
++    let core = crate::lexbin::open(&path, data_dir, names, crate::tone3::neutral_delta(), forced.is_some() || cfg!(windows)).map_err(|e| LoadError::Parse { path, detail: e.to_string() })?;
++    Ok(Some(Lexicon::over(Arc::new(core))))
++}
++
++/// The always-on lexicon of `data_dir` built from the text: the base, then `overlay-add.tsv`, `sandhi-add.tsv` and (`names`) `names-add.tsv`, with the
+ /// variant-order table applied. No pack row and no rerank-protect row: `load_lexicon_over` puts those over it.
+-fn load_lexicon_core(data_dir: &Path, names: bool) -> Result<Lexicon, LoadError> {
++pub(crate) fn load_lexicon_core_text(data_dir: &Path, names: bool) -> Result<Lexicon, LoadError> {
+     // Layer by layer, one pass: each file is streamed through a 64 KiB buffer line by line into the builder, so no file's whole text (the 21 MB
+     // overlay) is ever held. The files are read in the order of the layers (base, overlay, sandhi, names), so a read error names the first
+     // unreadable one; a bad base score or overlay row stops the feeding (the builder's own flags) while the reading goes on.
+@@ -1527,7 +1561,15 @@ impl Engine {
+         }
+         let packs = packs.filter(|&(_, m)| m != 0);
+         // The packs' text is not kept: the layer of `lex` knows what the cap and the colloquial word set need of its rows.
+-        let (lex, _) = load_lexicon_over(shared.map(|s| &*s.lex_core), data_dir, packs, None, true).map_err(|_| EngineError::LoadFailed)?;
++        let shared_lex = shared.map(|state| &*state.lex_core);
++        #[cfg(windows)]
++        let shared_lex = shared_lex.filter(|lex| {
++            let forced = LEXICON_BIN.lock().unwrap_or_else(|error| error.into_inner());
++            // Mapped holders already lock the image and its input files. A text holder must
++            // take the normal loader path if a compiled image has since appeared.
++            forced.is_none() && (lex.core.is_mapped() || matches!(std::fs::symlink_metadata(data_dir.join(LEXICON_BIN_FILE)), Err(error) if error.kind() == std::io::ErrorKind::NotFound))
++        });
++        let (lex, _) = load_lexicon_over(shared_lex, data_dir, packs, None, true).map_err(|_| EngineError::LoadFailed)?;
+         let mut e = Engine::with_lexicon(lex, layout);
+         // Required like the other data files, and every row must name an entry of the lexicon (docs/spec/decoder.md §2.4); `load_lm` reads it again to resolve it against the capped lexicon.
+         let demote = std::fs::read_to_string(data_dir.join("demote.tsv")).map_err(|_| EngineError::LoadFailed)?;
+@@ -1563,6 +1605,12 @@ impl Engine {
+         Ok(e)
+     }
+ 
++    /// Where this engine's always-on lexicon came from (docs/spec/lexicon-binary.md §5): `mmap` (a mapped `lexicon-core.sjlx`) or `text`. The
++    /// evaluation CLI, the replay and `pack_switch_bench` print it as `lexicon: source=…`; the C ABI does not carry it.
++    pub fn lexicon_source(&self) -> &'static str {
++        self.lex.core_source()
++    }
++
+     /// The parts of this engine a new engine can reuse (docs/spec/c-abi.md §5.4): only `Arc`s are copied, nothing is read. `None` without a data
+     /// folder or an n-gram model (nothing to share). Owns no user input (no left context, composition, learner or candidates).
+     pub fn share(&self) -> Option<Shared> {
+@@ -1588,7 +1636,8 @@ impl Engine {
+     /// `new_with_packs` and `load_lm` read them. The output equals that of the engine built from the files.
+     pub fn new_shared(shared: &Shared, layout: Layout, packs: Option<(&Path, u32)>) -> Result<Engine, EngineError> {
+         let mut e = Engine::build(&shared.data_dir, layout, packs, Some(shared))?;
+-        e.install_lm(shared.lm.clone(), Some(shared))?;
++        let reuse = Some(shared).filter(|state| state.lex_core.same_core(&e.lex));
++        e.install_lm(shared.lm.clone(), reuse)?;
+         e.set_tinylm(shared.tinylm.clone());
+         if let Some(t) = &shared.colloquial {
+             e.data_dir.as_ref().ok_or(EngineError::LoadFailed)?;
+@@ -6677,3 +6726,61 @@ mod pool_recur_tests {
+         assert_eq!(j.run().picks(), [0], "D is chosen");
+     }
+ }
++
++/// ITEM-G2 step 1 (docs/contracts/item-g-lexicon-mmap.md §3.3): the bytes of every `Core` field of the shipped core, and whether the engine of
++/// `pack_switch_bench memory` (mask 29, the models, the rerank on) has built the fuzzy tables. Prints only.
++#[cfg(test)]
++mod core_size {
++    use super::*;
++
++    fn map_bytes<V>(m: &HashMap<String, V>) -> usize {
++        // hashbrown: buckets = next power of two of len·8/7 (at least 4), one control byte each plus 16; the keys' heap bytes.
++        let buckets = if m.is_empty() { 0 } else { (m.capacity() * 8 / 7).next_power_of_two().max(4) };
++        buckets * (std::mem::size_of::<(String, V)>() + 1) + 16 + m.keys().map(|k| k.capacity()).sum::<usize>()
++    }
++
++    #[test]
++    #[cfg_attr(debug_assertions, ignore = "loads the models")]
++    fn the_core_fields_of_the_shipped_data() {
++        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
++        let (dir, packs, lm) = (root.join("data/lexicon"), root.join("data/packs"), root.join("data/lm"));
++        let mut e = Engine::new_with_packs(&dir, Layout::Standard, Some((&packs, 29))).unwrap();
++        e.load_lm(&lm.join("bigram.sjlm")).unwrap();
++        e.load_tinylm(&lm.join("tinylm.sjtl")).unwrap();
++        e.load_colloquial(&lm.join("colloquial.sjlm")).unwrap();
++        e.set_rerank(true).unwrap();
++        let c = &*e.lex.core;
++        let names = |v: &[String]| v.len() * 24 + v.iter().map(|s| s.capacity()).sum::<usize>();
++        let manual = c.manual.iter().map(|(w, r)| 48 + w.len() * 4 + r.len() * 24 + r.iter().map(|s| s.len()).sum::<usize>()).sum::<usize>();
++        let variants = c.variants.len() * std::mem::size_of::<(usize, crate::VariantRow)>()
++            + c.variants.iter().map(|(_, v)| v.reading.len() * 24 + v.reading.iter().map(|s| s.capacity()).sum::<usize>() + v.less.capacity() + v.more.capacity()).sum::<usize>();
++        let rows: Vec<(&str, usize, &str)> = vec![
++            // len × size_of of the builder's tables (`Reading` 12 B, `Ent` 16 B, exactly allocated: `assert_allocated_exactly`), now the image's sections.
++            ("words", c.words.n, "map"),
++            ("by_word", c.by_word.n * 4, "map"),
++            ("readings", c.readings.n * std::mem::size_of::<crate::Reading>(), "map"),
++            ("ents", c.ents.n * std::mem::size_of::<crate::Ent>(), "map"),
++            ("colloq", c.colloq.n * std::mem::size_of::<crate::Reading>(), "map"),
++            ("overlay_bits", c.overlay_bits.n * 8, "map"),
++            ("key_pool", c.key_pool.len() * 4, "heap"),
++            ("syl_names", names(&c.syl_names), "heap"),
++            ("syl_ids (estimate)", map_bytes(&c.syl_ids), "heap"),
++            ("colloq_syls (estimate)", map_bytes(&c.colloq_syls), "heap"),
++            ("manual", manual, "heap"),
++            ("variants", variants, "heap"),
++            ("overlay_extra", c.overlay_extra.len() * 16 + c.overlay_extra.iter().map(|s| s.len()).sum::<usize>(), "heap"),
++        ];
++        let mib = |b: usize| b as f64 / (1 << 20) as f64;
++        for (name, b, kind) in &rows {
++            println!("core-size: {name} {b} B {:.2} MiB {kind}", mib(*b));
++        }
++        let sum = |k: &str| rows.iter().filter(|r| r.2 == k).map(|r| r.1).sum::<usize>();
++        println!("core-size: mappable {} B {:.2} MiB, heap {} B {:.2} MiB, all {:.2} MiB", sum("map"), mib(sum("map")), sum("heap"), mib(sum("heap")), mib(sum("map") + sum("heap")));
++        println!("core-size: counts readings {} ents {} main_ents {} by_word {} key_pool {} syl_names {} colloq {} colloq_syls {} words {} manual {} variants {} overlay_extra {} image {}", c.readings.n, c.ents.n, c.main_ents, c.by_word.n, c.key_pool.len(), c.syl_names.len(), c.colloq.n, c.colloq_syls.len(), c.words.n, c.manual.len(), c.variants.len(), c.overlay_extra.len(), c.image().len());
++        // Invariant 18's self-check: whether every main entry has one character per syllable (then the check holds them to it).
++        let one_per = (0..c.n_readings()).all(|r| c.range(r).all(|p| c.word(p).chars().count() == c.reading(r).key_len as usize));
++        let longest = (0..c.main_ents).map(|p| c.ent(p).len).max().unwrap_or(0);
++        println!("core-size: every main entry one character per syllable {one_per}, longest main word {longest} B");
++        println!("core-size: tol built on the memory path (mask 29) {}", e.lex.tol.get().is_some());
++    }
++}
+diff --git a/core/src/eval.rs b/core/src/eval.rs
+index 565c52f2bf66457085fdc68139dfaba5aebe0f25..307efc5ce9d87ac12f0460e167f8c5fcb48b3fc3 100644
+--- a/core/src/eval.rs
++++ b/core/src/eval.rs
+@@ -442,6 +442,44 @@ pub fn sha256_hex(data: &[u8]) -> String {
+ 
+ /// SHA-256 (FIPS 180-4), the 32 bytes.
+ pub fn sha256(data: &[u8]) -> [u8; 32] {
++    sha256_zeroed(data, 0..0)
++}
++
++/// SHA-256 of `data` with the bytes at `zero` read as zeros, without copying `data`: the content hash of a `lexicon-core.sjlx` (its hash
++/// field zeroed; docs/spec/lexicon-binary.md §3).
++pub(crate) fn sha256_zeroed(data: &[u8], zero: std::ops::Range<usize>) -> [u8; 32] {
++    let mut h = SHA256_INITIAL;
++    // Whole blocks are read in place (the language model is 80 MB: no copy); only the padded tail is built.
++    let full = data.len() / 64 * 64;
++    let mut tail = data[full..].to_vec();
++    if zero.start < data.len() && full < zero.end {
++        tail[zero.start.max(full) - full..zero.end.min(data.len()) - full].fill(0);
++    }
++    tail.push(0x80);
++    while tail.len() % 64 != 56 {
++        tail.push(0);
++    }
++    tail.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
++    let mut copy = [0u8; 64];
++    for (bi, block) in data[..full].chunks_exact(64).chain(tail.chunks_exact(64)).enumerate() {
++        // A whole block that overlaps `zero` is hashed from a copy with those bytes cleared (the tail's bytes were cleared above).
++        let (at, end) = (bi * 64, bi * 64 + 64);
++        let block = if bi * 64 < full && zero.start < end && at < zero.end {
++            copy.copy_from_slice(block);
++            copy[zero.start.max(at) - at..zero.end.min(end) - at].fill(0);
++            &copy[..]
++        } else {
++            block
++        };
++        sha256_block(&mut h, block);
++    }
++    sha256_result(h)
++}
++
++const SHA256_INITIAL: [u32; 8] =
++        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
++
++fn sha256_block(h: &mut [u32; 8], block: &[u8]) {
+     const K: [u32; 64] = [
+         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+@@ -452,42 +490,57 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
+         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+     ];
+-    let mut h: [u32; 8] =
+-        [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+-    // Whole blocks are read in place (the language model is 80 MB: no copy); only the padded tail is built.
+-    let full = data.len() / 64 * 64;
+-    let mut tail = data[full..].to_vec();
+-    tail.push(0x80);
+-    while tail.len() % 64 != 56 {
+-        tail.push(0);
++    let mut w = [0u32; 64];
++    for (i, c) in block.chunks_exact(4).enumerate() {
++        w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+     }
+-    tail.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+-    for block in data[..full].chunks_exact(64).chain(tail.chunks_exact(64)) {
+-        let mut w = [0u32; 64];
+-        for (i, c) in block.chunks_exact(4).enumerate() {
+-            w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+-        }
+-        for i in 16..64 {
+-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+-        }
+-        let mut v = h;
+-        for i in 0..64 {
+-            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+-            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+-            let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+-            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+-            let t2 = s0.wrapping_add((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+-            v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
+-        }
+-        for i in 0..8 {
+-            h[i] = h[i].wrapping_add(v[i]);
+-        }
++    for i in 16..64 {
++        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
++        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
++        w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
++    }
++    let mut v = *h;
++    for i in 0..64 {
++        let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
++        let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
++        let t1 = v[7].wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
++        let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
++        let t2 = s0.wrapping_add((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
++        v = [t1.wrapping_add(t2), v[0], v[1], v[2], v[3].wrapping_add(t1), v[4], v[5], v[6]];
++    }
++    for i in 0..8 {
++        h[i] = h[i].wrapping_add(v[i]);
+     }
++}
++
++fn sha256_result(h: [u32; 8]) -> [u8; 32] {
+     let mut out = [0u8; 32];
+     for (o, x) in out.chunks_exact_mut(4).zip(h) {
+         o.copy_from_slice(&x.to_be_bytes());
+     }
+     out
+ }
++
++/// Hash a Windows-locked source through its existing file handle without a file-sized allocation.
++#[cfg(windows)]
++pub(crate) fn sha256_reader(file: &mut std::fs::File, len: u64) -> std::io::Result<[u8; 32]> {
++    use std::io::{BufReader, Read};
++    let mut reader = BufReader::new(file);
++    let mut state = SHA256_INITIAL;
++    let mut block = [0u8; 64];
++    for _ in 0..len / 64 {
++        reader.read_exact(&mut block)?;
++        sha256_block(&mut state, &block);
++    }
++    let rest = (len % 64) as usize;
++    block.fill(0);
++    reader.read_exact(&mut block[..rest])?;
++    block[rest] = 0x80;
++    if rest >= 56 {
++        sha256_block(&mut state, &block);
++        block.fill(0);
++    }
++    block[56..].copy_from_slice(&len.wrapping_mul(8).to_be_bytes());
++    sha256_block(&mut state, &block);
++    Ok(sha256_result(state))
++}
+diff --git a/core/src/lexbin.rs b/core/src/lexbin.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..989bf7f381aa7cdae6c415fdc94770e8d15d60b6
+--- /dev/null
++++ b/core/src/lexbin.rs
+@@ -0,0 +1,744 @@
++//! The always-on lexicon precompiled (docs/spec/lexicon-binary.md): `lexicon-core.sjlx`, format `SJLX0001`, little-endian. `encode` writes a
++//! core's tables (`CoreParts`) into one image; `decode` reads a core from an image (the header, the fixed layout, the heap tables); `parse` is the
++//! loader's order: the header's bounds, the content hash, then `Core::validate`, every time. The engine maps the file read-only (`open`) and
++//! reads the large tables in place. R2: errors carry a kind (and the name of a data file) only.
++
++use crate::{le32, le64, Core, CoreBytes, CoreParts, ManualSet, Reading, Tab, VariantRow};
++use std::collections::HashMap;
++use std::path::Path;
++
++pub const MAGIC: &[u8; 8] = b"SJLX0001";
++pub const VERSION: u32 = 1;
++/// The builder's version string in the header (no date or host: two builds of one commit are the same bytes).
++pub const TOOL: &str = concat!("shanjie lexbin ", env!("CARGO_PKG_VERSION"));
++/// Invariant 1: the largest file accepted, 64 MiB: 2.6 times the shipped file (25,345,848 bytes when this format was made; docs/spec/lexicon-binary.md §4).
++pub const MAX_FILE: u64 = 64 << 20;
++/// The five source files whose size and SHA-256 the header records, in this order.
++pub const SOURCES: [&str; 5] = ["mcbpmf-data.txt", "overlay-add.tsv", "sandhi-add.tsv", "names-add.tsv", "variant-order.tsv"];
++/// Invariants 25-27: the most `overlay_extra` words, variant rows and manual rows accepted (the shipped data had 0, 35 and 38 when this format was made).
++pub const MAX_OVERLAY_EXTRA: usize = 4096;
++pub const MAX_VARIANTS: usize = 4096;
++pub const MAX_MANUAL: usize = 4096;
++/// Invariants 5, 9: the longest syllable name (bytes) and reading key (syllables).
++pub const MAX_SYL_BYTES: usize = 32;
++pub const MAX_KEY_LEN: usize = 64;
++/// Invariants 5-7: the most syllable names, `syl_names` and the colloquial ones together (the shipped data had 1,417 + 2 when this cap was set).
++/// Counted while decoding, so neither the names nor the maps built from them (nor the fuzzy tables built from those) grow past it.
++pub const MAX_SYLS: usize = 8192;
++/// Invariant 26: the longest `less` or `more` word string of a variant row, `MAX_KEY_LEN` characters of 4 bytes (256 bytes; the shipped data's
++/// longest was 21). Checked while decoding. A manual word is held to `MAX_KEY_LEN` characters (`chars().count()`), a manual or variant reading
++/// to `MAX_KEY_LEN` syllables (`syls_of`), both before the string is split; neither needs a byte cap, since a string is at most its section.
++pub const MAX_WORD_BYTES: usize = MAX_KEY_LEN * 4;
++
++pub(crate) const HEADER_LEN: usize = 544;
++const TOOL_AT: usize = 16;
++const TOOL_MAX: usize = 64;
++const SOURCES_AT: usize = 80;
++const NAMES_AT: usize = 280;
++const DELTA_AT: usize = 288;
++const BASE_POOL_AT: usize = 296;
++const SEGS_AT: usize = 304;
++pub(crate) const HASH_AT: usize = 512;
++
++/// The sections, in their fixed order, with the size of one element (1 for a byte string or a list of length-prefixed strings).
++pub(crate) const SEG_SYL_NAMES: usize = 0;
++pub(crate) const SEG_COLLOQ_NAMES: usize = 1;
++pub(crate) const SEG_KEY_POOL: usize = 2;
++pub(crate) const SEG_READINGS: usize = 3;
++pub(crate) const SEG_ENTS: usize = 4;
++pub(crate) const SEG_WORDS: usize = 5;
++pub(crate) const SEG_BY_WORD: usize = 6;
++pub(crate) const SEG_MANUAL: usize = 7;
++pub(crate) const SEG_VARIANTS: usize = 8;
++pub(crate) const SEG_COLLOQ: usize = 9;
++pub(crate) const SEG_MAIN_ENTS: usize = 10;
++pub(crate) const SEG_OVERLAY_BITS: usize = 11;
++pub(crate) const SEG_OVERLAY_EXTRA: usize = 12;
++pub(crate) const NSEG: usize = 13;
++pub(crate) const ELEM: [usize; NSEG] = [1, 1, 4, 12, 16, 1, 4, 1, 1, 12, 8, 8, 1];
++
++/// The header fields that are not tables.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub(crate) struct Meta {
++    pub(crate) tool: String,
++    /// (size in bytes, SHA-256) of each of `SOURCES`; zeros for an image built in memory from text.
++    pub(crate) sources: [(u64, [u8; 32]); 5],
++    /// Whether `names-add.tsv` is in the core.
++    pub(crate) names: bool,
++    /// The bits of the third-tone colloquial rows' neutral delta (`tone3::neutral_delta`) the core was built with.
++    pub(crate) neutral_delta_bits: u64,
++}
++
++impl Default for Meta {
++    fn default() -> Meta {
++        Meta { tool: TOOL.to_string(), sources: [(0, [0; 32]); 5], names: true, neutral_delta_bits: crate::tone3::DELTA_NEUTRAL.to_bits() }
++    }
++}
++
++/// Why an image or its file was refused: one kind per check of docs/spec/lexicon-binary.md §4 (the invariant numbers in the comments).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LexbinError {
++    /// The file cannot be opened, is not a regular file, or the mapping failed.
++    Io,
++    /// 1: shorter than the header or longer than `MAX_FILE`.
++    Size,
++    /// 1
++    Magic,
++    /// 1
++    Version,
++    /// 2: the tool string, the names flag, the neutral delta, or a reserved byte.
++    Header,
++    /// 3: a section not where the fixed layout puts it, a length that is no whole number of elements, a nonzero padding byte, bytes after the last section.
++    Layout,
++    /// 4
++    Hash,
++    /// 5
++    SylNames,
++    /// 6
++    ColloqSyls,
++    /// 7
++    SylCount,
++    /// 8
++    KeyIds,
++    /// 9
++    KeyLen,
++    /// 10
++    KeyPool,
++    /// 11
++    KeyOrder,
++    /// 13 (and the `main_ents` section: one value)
++    Readings,
++    /// 14
++    Colloq,
++    /// 15
++    PoolUtf8,
++    /// 16
++    Entry,
++    /// 17
++    ScoreOrder,
++    /// 18
++    WordLen,
++    /// 19
++    BasePool,
++    /// 20
++    ByWordRange,
++    /// 21
++    ByWordOrder,
++    /// 22
++    ByWordMissing,
++    /// 23
++    ByWordWinner,
++    /// 24
++    OverlayBits,
++    /// 25
++    OverlayExtra,
++    /// 26
++    Variants,
++    /// 27
++    Manual,
++    /// Loading: the size of this data file differs from the header's (the file is stale).
++    Stale(&'static str),
++    /// `--lexicon-bin`: the SHA-256 of this data file differs from the header's.
++    SourceHash(&'static str),
++    /// Loading: the header's build settings (names, neutral delta) differ from this run's.
++    Settings,
++}
++
++impl std::fmt::Display for LexbinError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self {
++            LexbinError::Stale(file) => write!(f, "lexicon-core.sjlx is stale: the size of {file} differs from the one it was built from"),
++            LexbinError::SourceHash(file) => write!(f, "lexicon-core.sjlx was not built from this {file} (SHA-256 differs)"),
++            LexbinError::Settings => write!(f, "lexicon-core.sjlx was built with other settings (names layer or neutral delta)"),
++            e => write!(f, "bad lexicon-core.sjlx ({e:?})"),
++        }
++    }
++}
++impl std::error::Error for LexbinError {}
++
++type R<T> = Result<T, LexbinError>;
++
++fn align8(x: u64) -> Option<u64> {
++    x.checked_add(7).map(|v| v & !7)
++}
++
++fn put_str(out: &mut Vec<u8>, s: &str) {
++    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
++    out.extend_from_slice(s.as_bytes());
++}
++
++/// The image of `parts` with the header `meta`, its content hash filled in (a file's image). The same parts and meta give the same bytes.
++pub(crate) fn encode(parts: CoreParts, meta: &Meta) -> Vec<u8> {
++    let mut out = encode_unhashed(parts, meta);
++    let hash = content_hash(&out);
++    out[HASH_AT..HASH_AT + 32].copy_from_slice(&hash);
++    out
++}
++
++/// The bytes of `r` joined with `-`.
++fn joined_len(r: &[String]) -> usize {
++    r.iter().map(String::len).sum::<usize>() + r.len().saturating_sub(1)
++}
++
++/// `encode` with the hash field left zero: the image a core built from the text keeps in memory (`Core::from_parts`). Nothing reads it from a
++/// file, so there is no damage for a hash to catch, and the text route does not pay for hashing it. The image is allocated once at its final
++/// length and each table of `parts` is dropped as soon as its section is written, so the tables and the image are never both held whole.
++pub(crate) fn encode_unhashed(parts: CoreParts, meta: &Meta) -> Vec<u8> {
++    let CoreParts { max_len: _, syl_ids, syl_names, key_pool, readings, ents, words, by_word, manual, variants, colloq, colloq_syls, main_ents, overlay_bits, overlay_extra, base_pool } = parts;
++    drop(syl_ids);
++    let mut colloq_names: Vec<(String, u32)> = colloq_syls.into_iter().collect();
++    colloq_names.sort_by_key(|&(_, i)| i);
++    let manual = manual.words;
++    let lens: [usize; NSEG] = [
++        syl_names.iter().map(|n| 4 + n.len()).sum(),
++        colloq_names.iter().map(|(n, _)| 4 + n.len()).sum(),
++        key_pool.len() * 4,
++        readings.len() * 12,
++        ents.len() * 16,
++        words.len(),
++        by_word.len() * 4,
++        manual.iter().map(|(w, r)| 8 + w.iter().map(|c| c.len_utf8()).sum::<usize>() + joined_len(r)).sum(),
++        variants.iter().map(|(_, v)| 16 + joined_len(&v.reading) + v.less.len() + v.more.len()).sum(),
++        colloq.len() * 12,
++        8,
++        overlay_bits.len() * 8,
++        overlay_extra.iter().map(|w| 4 + w.len()).sum(),
++    ];
++    let total = lens.iter().fold(HEADER_LEN, |at, len| at.next_multiple_of(8) + len);
++    let mut out = Vec::with_capacity(total);
++    out.resize(HEADER_LEN, 0);
++    out[..8].copy_from_slice(MAGIC);
++    out[8..12].copy_from_slice(&VERSION.to_le_bytes());
++    let tool = &meta.tool.as_bytes()[..meta.tool.len().min(TOOL_MAX)];
++    out[12..16].copy_from_slice(&(tool.len() as u32).to_le_bytes());
++    out[TOOL_AT..TOOL_AT + tool.len()].copy_from_slice(tool);
++    for (i, (size, sha)) in meta.sources.iter().enumerate() {
++        let at = SOURCES_AT + i * 40;
++        out[at..at + 8].copy_from_slice(&size.to_le_bytes());
++        out[at + 8..at + 40].copy_from_slice(sha);
++    }
++    out[NAMES_AT..NAMES_AT + 4].copy_from_slice(&(meta.names as u32).to_le_bytes());
++    out[DELTA_AT..DELTA_AT + 8].copy_from_slice(&meta.neutral_delta_bits.to_le_bytes());
++    out[BASE_POOL_AT..BASE_POOL_AT + 4].copy_from_slice(&base_pool.to_le_bytes());
++    // Section `i` starts here: the padding to 8, its (offset, length) in the header.
++    let begin = |out: &mut Vec<u8>, i: usize| {
++        let off = out.len().next_multiple_of(8);
++        out.resize(off, 0);
++        out[SEGS_AT + i * 16..SEGS_AT + i * 16 + 8].copy_from_slice(&(off as u64).to_le_bytes());
++        out[SEGS_AT + i * 16 + 8..SEGS_AT + i * 16 + 16].copy_from_slice(&(lens[i] as u64).to_le_bytes());
++    };
++    let reading = |out: &mut Vec<u8>, r: &Reading| [r.key_off, r.key_len, r.start].iter().for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
++    begin(&mut out, SEG_SYL_NAMES);
++    syl_names.iter().for_each(|n| put_str(&mut out, n));
++    drop(syl_names);
++    begin(&mut out, SEG_COLLOQ_NAMES);
++    colloq_names.iter().for_each(|(n, _)| put_str(&mut out, n));
++    drop(colloq_names);
++    begin(&mut out, SEG_KEY_POOL);
++    key_pool.iter().for_each(|k| out.extend_from_slice(&k.to_le_bytes()));
++    drop(key_pool);
++    begin(&mut out, SEG_READINGS);
++    readings.iter().for_each(|r| reading(&mut out, r));
++    drop(readings);
++    begin(&mut out, SEG_ENTS);
++    for e in &ents {
++        out.extend_from_slice(&e.off.to_le_bytes());
++        out.extend_from_slice(&e.len.to_le_bytes());
++        out.extend_from_slice(&e.score.to_bits().to_le_bytes());
++    }
++    drop(ents);
++    begin(&mut out, SEG_WORDS);
++    out.extend_from_slice(words.as_bytes());
++    drop(words);
++    begin(&mut out, SEG_BY_WORD);
++    by_word.iter().for_each(|k| out.extend_from_slice(&k.to_le_bytes()));
++    drop(by_word);
++    begin(&mut out, SEG_MANUAL);
++    for (w, r) in &manual {
++        put_str(&mut out, &w.iter().collect::<String>());
++        put_str(&mut out, &r.join("-"));
++    }
++    drop(manual);
++    begin(&mut out, SEG_VARIANTS);
++    for (ri, v) in &variants {
++        out.extend_from_slice(&(*ri as u32).to_le_bytes());
++        put_str(&mut out, &v.reading.join("-"));
++        put_str(&mut out, &v.less);
++        put_str(&mut out, &v.more);
++    }
++    drop(variants);
++    begin(&mut out, SEG_COLLOQ);
++    colloq.iter().for_each(|r| reading(&mut out, r));
++    drop(colloq);
++    begin(&mut out, SEG_MAIN_ENTS);
++    out.extend_from_slice(&(main_ents as u64).to_le_bytes());
++    begin(&mut out, SEG_OVERLAY_BITS);
++    overlay_bits.iter().for_each(|k| out.extend_from_slice(&k.to_le_bytes()));
++    drop(overlay_bits);
++    begin(&mut out, SEG_OVERLAY_EXTRA);
++    overlay_extra.iter().for_each(|w| put_str(&mut out, w));
++    debug_assert_eq!((out.len(), out.capacity()), (total, total), "the image is exactly the length computed up front");
++    out
++}
++
++/// The content hash: SHA-256 of the whole image with its hash field read as zeros.
++pub(crate) fn content_hash(b: &[u8]) -> [u8; 32] {
++    crate::eval::sha256_zeroed(b, HASH_AT..HASH_AT + 32)
++}
++
++/// Invariants 1-3 on an image: the length, the magic and version, the header fields, and the fixed layout. The sections as (offset, length).
++pub(crate) fn container(b: &[u8]) -> R<[(usize, usize); NSEG]> {
++    if b.len() < HEADER_LEN || b.len() as u64 > MAX_FILE {
++        return Err(LexbinError::Size);
++    }
++    if &b[..8] != MAGIC {
++        return Err(LexbinError::Magic);
++    }
++    if le32(b, 8) != VERSION {
++        return Err(LexbinError::Version);
++    }
++    let tool_len = le32(b, 12) as usize;
++    let delta = f64::from_bits(le64(b, DELTA_AT));
++    let header_ok = tool_len <= TOOL_MAX
++        && b[TOOL_AT..TOOL_AT + tool_len].iter().all(|c| c.is_ascii_graphic() || *c == b' ')
++        && b[TOOL_AT + tool_len..TOOL_AT + TOOL_MAX].iter().all(|&c| c == 0)
++        && le32(b, NAMES_AT) <= 1
++        && le32(b, NAMES_AT + 4) == 0
++        && delta.is_finite()
++        && delta >= 0.0
++        && le32(b, BASE_POOL_AT + 4) == 0;
++    if !header_ok {
++        return Err(LexbinError::Header);
++    }
++    let bad = LexbinError::Layout;
++    let mut segs = [(0usize, 0usize); NSEG];
++    let mut expect = align8(HEADER_LEN as u64).ok_or(bad)?;
++    for (i, seg) in segs.iter_mut().enumerate() {
++        let (off, len) = (le64(b, SEGS_AT + i * 16), le64(b, SEGS_AT + i * 16 + 8));
++        if off != expect || len % ELEM[i] as u64 != 0 {
++            return Err(bad);
++        }
++        let end = off.checked_add(len).ok_or(bad)?;
++        let next = if i + 1 == NSEG { end } else { align8(end).ok_or(bad)? };
++        if next > b.len() as u64 {
++            return Err(bad);
++        }
++        let (off, len, end, next) = (usize::try_from(off).map_err(|_| bad)?, usize::try_from(len).map_err(|_| bad)?, usize::try_from(end).map_err(|_| bad)?, usize::try_from(next).map_err(|_| bad)?);
++        if b[end..next].iter().any(|&c| c != 0) {
++            return Err(bad);
++        }
++        *seg = (off, len);
++        expect = next as u64;
++    }
++    if expect != b.len() as u64 || segs[SEG_MAIN_ENTS].1 != 8 {
++        return Err(bad);
++    }
++    Ok(segs)
++}
++
++/// One length-prefixed string at `*at` of `b`, at most `max_len` bytes; `*at` moves past it. Anything else (past the end, longer, not UTF-8)
++/// is `err`, and nothing is allocated for a string that is refused.
++fn one_str(b: &[u8], at: &mut usize, err: LexbinError, max_len: usize) -> R<String> {
++    let len = b.get(*at..*at + 4).map(|_| le32(b, *at) as usize).ok_or(err)?;
++    let s = b.get(*at + 4..).and_then(|r| r.get(..len)).filter(|_| len <= max_len).ok_or(err)?;
++    *at += 4 + len;
++    Ok(std::str::from_utf8(s).map_err(|_| err)?.to_string())
++}
++
++/// The length-prefixed strings of a section; anything that is not a whole number of them, not UTF-8, more than `max` of them or one longer than
++/// `max_len` bytes is `err` (the caps hold before anything is allocated for the strings past them).
++fn strings(b: &[u8], err: LexbinError, max: usize, max_len: usize) -> R<Vec<String>> {
++    let mut out = Vec::new();
++    let mut at = 0;
++    while at < b.len() {
++        if out.len() >= max {
++            return Err(err);
++        }
++        out.push(one_str(b, &mut at, err, max_len)?);
++    }
++    Ok(out)
++}
++
++/// A reading string of a manual or variant row split into its syllables: at most `MAX_KEY_LEN` of them (counted before splitting).
++fn syls_of(r: &str, err: LexbinError) -> R<Vec<String>> {
++    if r.bytes().filter(|&c| c == b'-').count() >= MAX_KEY_LEN {
++        return Err(err);
++    }
++    Ok(r.split('-').map(String::from).collect())
++}
++
++/// The core of an image: the header and the layout checked (`container`), the heap tables decoded, the large tables located. Neither the hash nor
++/// `Core::validate` is run here (`parse` runs both). Nothing here panics on any bytes, and what it allocates is bounded by the caps counted
++/// here (`MAX_SYLS`, the row caps of invariants 25-27, the character counts of manual words and the syllable counts of manual and variant readings, `MAX_WORD_BYTES` for variant words): a small constant
++/// multiple of the sections' length, never a count read in the image.
++pub(crate) fn decode(bytes: CoreBytes) -> R<Core> {
++    let segs = {
++        let b = match &bytes {
++            CoreBytes::Owned(b) => &b[..],
++            CoreBytes::Mapped(m) => &m[..],
++        };
++        container(b)?
++    };
++    let b = match &bytes {
++        CoreBytes::Owned(b) => &b[..],
++        CoreBytes::Mapped(m) => &m[..],
++    };
++    let sec = |i: usize| &b[segs[i].0..segs[i].0 + segs[i].1];
++    let tab = |i: usize| Tab { off: segs[i].0, n: segs[i].1 / ELEM[i] };
++    let syl_names = strings(sec(SEG_SYL_NAMES), LexbinError::SylNames, MAX_SYLS, usize::MAX)?;
++    let colloq_names = strings(sec(SEG_COLLOQ_NAMES), LexbinError::ColloqSyls, MAX_SYLS - syl_names.len(), usize::MAX)?;
++    let syl_ids: HashMap<String, u32> = syl_names.iter().enumerate().map(|(i, n)| (n.clone(), i as u32)).collect();
++    let colloq_syls: HashMap<String, u32> = colloq_names.iter().enumerate().map(|(i, n)| (n.clone(), (syl_names.len() + i) as u32)).collect();
++    // A repeated name leaves the map shorter than the list: `Core::validate` refuses it (invariants 5, 6).
++    let key_pool: Box<[u32]> = sec(SEG_KEY_POOL).chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
++    let readings = tab(SEG_READINGS);
++    let max_len = (0..readings.n).map(|i| le32(b, readings.off + i * 12 + 4) as usize).max().unwrap_or(0);
++    let manual_strs = strings(sec(SEG_MANUAL), LexbinError::Manual, 2 * MAX_MANUAL, usize::MAX)?;
++    if manual_strs.len() % 2 != 0 {
++        return Err(LexbinError::Manual);
++    }
++    let mut manual = ManualSet { words: Vec::with_capacity(manual_strs.len() / 2) };
++    for p in manual_strs.chunks_exact(2) {
++        if p[0].chars().count() > MAX_KEY_LEN {
++            return Err(LexbinError::Manual);
++        }
++        manual.words.push((p[0].chars().collect(), syls_of(&p[1], LexbinError::Manual)?));
++    }
++    let mut variants = Vec::new();
++    let vb = sec(SEG_VARIANTS);
++    let mut at = 0;
++    while at < vb.len() {
++        let bad = LexbinError::Variants;
++        if variants.len() >= MAX_VARIANTS {
++            return Err(bad);
++        }
++        let ri = vb.get(at..at + 4).map(|_| le32(vb, at) as usize).ok_or(bad)?;
++        at += 4;
++        let reading = syls_of(&one_str(vb, &mut at, bad, usize::MAX)?, bad)?;
++        let less = one_str(vb, &mut at, bad, MAX_WORD_BYTES)?;
++        let more = one_str(vb, &mut at, bad, MAX_WORD_BYTES)?;
++        variants.push((ri, VariantRow { reading, less, more }));
++    }
++    let main_ents = usize::try_from(le64(sec(SEG_MAIN_ENTS), 0)).map_err(|_| LexbinError::Readings)?;
++    let overlay_extra: Box<[Box<str>]> = strings(sec(SEG_OVERLAY_EXTRA), LexbinError::OverlayExtra, MAX_OVERLAY_EXTRA, usize::MAX)?.into_iter().map(String::into_boxed_str).collect();
++    let meta = Meta {
++        tool: std::str::from_utf8(&b[TOOL_AT..TOOL_AT + le32(b, 12) as usize]).map_err(|_| LexbinError::Header)?.to_string(),
++        sources: std::array::from_fn(|i| {
++            let at = SOURCES_AT + i * 40;
++            (le64(b, at), b[at + 8..at + 40].try_into().unwrap_or([0; 32]))
++        }),
++        names: le32(b, NAMES_AT) == 1,
++        neutral_delta_bits: le64(b, DELTA_AT),
++    };
++    let base_pool = le32(b, BASE_POOL_AT);
++    let (ents, words, by_word, colloq, overlay_bits) = (tab(SEG_ENTS), tab(SEG_WORDS), tab(SEG_BY_WORD), tab(SEG_COLLOQ), tab(SEG_OVERLAY_BITS));
++    Ok(Core { bytes, #[cfg(windows)] windows_shipped_core: None, #[cfg(windows)] windows_sources: Vec::new(), max_len, syl_ids, syl_names, key_pool, readings, ents, words, by_word, manual, variants, colloq, colloq_syls, main_ents, overlay_bits, overlay_extra, base_pool, meta })
++}
++
++/// The loader's order on an image (docs/spec/lexicon-binary.md §4): the header's bounds, the content hash, then every structural check. The
++/// hash only guards against damage: the structural checks run whatever it says.
++pub(crate) fn parse(bytes: CoreBytes) -> R<Core> {
++    {
++        let b = match &bytes {
++            CoreBytes::Owned(b) => &b[..],
++            CoreBytes::Mapped(m) => &m[..],
++        };
++        container(b)?;
++        if b[HASH_AT..HASH_AT + 32] != content_hash(b) {
++            return Err(LexbinError::Hash);
++        }
++    }
++    let core = decode(bytes)?;
++    core.validate()?;
++    Ok(core)
++}
++
++/// Whether `n` has the form of a syllable name (invariant 5): nonempty, at most `MAX_SYL_BYTES`, no `-`, no control character.
++fn name_ok(n: &str) -> bool {
++    !n.is_empty() && n.len() <= MAX_SYL_BYTES && !n.contains('-') && !n.chars().any(char::is_control)
++}
++
++impl Core {
++    /// Every check of docs/spec/lexicon-binary.md §4 but the content hash (invariant 4, which `parse` checks before decoding: an image built in
++    /// memory from the text has none): invariants 1-3 and 5-27, in that order. Runs on a mapped core after decoding, on an image before
++    /// `write_atomic` writes it, and in the tests on the core built from the text. At most O(N log N); no allocation from a count read in the image.
++    pub(crate) fn validate(&self) -> R<()> {
++        use LexbinError as E;
++        let b = self.b();
++        container(b)?;
++        // B: syllables.
++        let s = self.syl_names.len();
++        if s == 0 || !self.syl_names.iter().all(|n| name_ok(n)) || self.syl_ids.len() != s {
++            return Err(E::SylNames);
++        }
++        // A repeated colloquial name makes the map shorter than the section, and the last name's number (S + its index) is then S + c or
++        // more: the range check below refuses it.
++        let c = self.colloq_syls.len();
++        if !self.colloq_syls.keys().all(|n| name_ok(n) && !self.syl_ids.contains_key(n)) || !self.colloq_syls.values().all(|&i| (i as usize) >= s && (i as usize) < s + c) {
++            return Err(E::ColloqSyls);
++        }
++        if (s as u64) + (c as u64) >= u32::MAX as u64 {
++            return Err(E::SylCount);
++        }
++        // C: keys and readings (main readings, then colloquial ones: they tile the key pool in that order).
++        let mut key_at: u64 = 0;
++        let mut walk = |n: usize, at: &dyn Fn(usize) -> Reading, max_id: usize| -> R<()> {
++            let mut prev: Option<Reading> = None;
++            for i in 0..n {
++                let r = at(i);
++                if r.key_len == 0 || r.key_len as usize > MAX_KEY_LEN {
++                    return Err(E::KeyLen);
++                }
++                if r.key_off as u64 != key_at || key_at + r.key_len as u64 > self.key_pool.len() as u64 {
++                    return Err(E::KeyPool);
++                }
++                key_at += r.key_len as u64;
++                let key = self.key_of(&r);
++                if key.iter().any(|&k| k as usize >= max_id) {
++                    return Err(E::KeyIds);
++                }
++                if prev.is_some_and(|p| self.key_of(&p) >= key) {
++                    return Err(E::KeyOrder);
++                }
++                prev = Some(r);
++            }
++            Ok(())
++        };
++        walk(self.readings.n, &|i| self.reading(i), s)?;
++        walk(self.colloq.n, &|i| self.colloq_reading(i), s + c)?;
++        if key_at != self.key_pool.len() as u64 {
++            return Err(E::KeyPool);
++        }
++        let n = self.ents.n;
++        let starts_ok = |cnt: usize, at: &dyn Fn(usize) -> Reading, first: usize, end: usize| {
++            cnt > 0 && at(0).start as usize == first && (1..cnt).all(|i| at(i).start > at(i - 1).start) && (at(cnt - 1).start as usize) < end
++        };
++        if self.main_ents > n || !starts_ok(self.readings.n, &|i| self.reading(i), 0, self.main_ents) {
++            return Err(E::Readings);
++        }
++        if if self.colloq.n == 0 { self.main_ents != n } else { !starts_ok(self.colloq.n, &|i| self.colloq_reading(i), self.main_ents, n) } {
++            return Err(E::Colloq);
++        }
++        // D: entries and strings.
++        let pool = self.b().get(self.words.off..self.words.off + self.words.n).unwrap_or(&[]);
++        let Ok(pool) = std::str::from_utf8(pool) else { return Err(E::PoolUtf8) };
++        for p in 0..n {
++            let e = self.ent(p);
++            let end = e.off as u64 + e.len as u64;
++            if e.len == 0 || end > pool.len() as u64 || !pool.is_char_boundary(e.off as usize) || !pool.is_char_boundary(end as usize) || !e.score.is_finite() {
++                return Err(E::Entry);
++            }
++        }
++        // Invariant 18: one character per syllable, the colloquial rows and (the shipped data's self-check holds for them too) the main entries.
++        let ranges = (0..self.readings.n).map(|r| (self.range(r), self.reading(r).key_len)).chain((0..self.colloq.n).map(|i| (self.colloq_range_of(i), self.colloq_reading(i).key_len)));
++        for (range, klen) in ranges {
++            if range.clone().skip(1).any(|p| self.ent(p).score > self.ent(p - 1).score) {
++                return Err(E::ScoreOrder);
++            }
++            if range.into_iter().any(|p| self.word(p).chars().count() != klen as usize) {
++                return Err(E::WordLen);
++            }
++        }
++        if self.base_pool as usize > pool.len() {
++            return Err(E::BasePool);
++        }
++        // E: by_word.
++        let w = self.by_word.n;
++        if (0..w).any(|i| self.by_word_at(i) as usize >= self.main_ents) {
++            return Err(E::ByWordRange);
++        }
++        if (1..w).any(|i| self.word_bytes(self.by_word_at(i - 1) as usize) >= self.word_bytes(self.by_word_at(i) as usize)) {
++            return Err(E::ByWordOrder);
++        }
++        for p in 0..self.main_ents {
++            let Ok(i) = self.word_index(self.word(p)) else { return Err(E::ByWordMissing) };
++            // The winner: the highest score of the word, a tie going to the row first in the file (the smallest pool offset).
++            let (q, e, x) = (self.by_word_at(i) as usize, self.ent(p), self.ent(self.by_word_at(i) as usize));
++            if q != p && (e.score > x.score || (e.score == x.score && e.off < x.off)) {
++                return Err(E::ByWordWinner);
++            }
++        }
++        // F: bits, extra words, variant rows, manual rows.
++        if self.overlay_bits.n != w / 64 + 1 || le64(b, self.overlay_bits.off + w / 64 * 8) >> (w % 64) != 0 {
++            return Err(E::OverlayBits);
++        }
++        let x = &self.overlay_extra;
++        if x.len() > MAX_OVERLAY_EXTRA || x.iter().any(|s| s.is_empty() || self.word_index(s).is_ok()) || x.windows(2).any(|p| p[0] >= p[1]) {
++            return Err(E::OverlayExtra);
++        }
++        self.validate_variants()?;
++        let m = &self.manual.words;
++        if m.len() > MAX_MANUAL {
++            return Err(E::Manual);
++        }
++        let mut wanted = Vec::with_capacity(m.len());
++        for (wd, r) in m {
++            let ri = self.find(&self.ids(r)).filter(|_| wd.len() == r.len() && r.iter().all(|s| self.syl_ids.contains_key(s))).ok_or(E::Manual)?;
++            wanted.push((ri, wd.iter().collect::<String>()));
++        }
++        if !self.all_entries(wanted) {
++            return Err(E::Manual);
++        }
++        Ok(())
++    }
++
++    /// Whether every (reading index, word) of `wanted` is an entry of that main reading: each reading's entries are read once however many pairs
++    /// name it, so the cost is the entries of the readings named plus the pairs, not their product.
++    fn all_entries(&self, mut wanted: Vec<(usize, String)>) -> bool {
++        wanted.sort_unstable();
++        wanted.chunk_by(|a, b| a.0 == b.0).all(|run| {
++            let words: std::collections::HashSet<&str> = self.range(run[0].0).map(|p| self.word(p)).collect();
++            run.iter().all(|(_, w)| words.contains(w.as_str()))
++        })
++    }
++
++    /// Invariant 26: each row's reading index names a main reading whose key is the row's syllables, `less` != `more` and both are entries of it,
++    /// (reading, less) once, no chain; the rows stay in the table's order (checked on sorted copies).
++    fn validate_variants(&self) -> R<()> {
++        let bad = Err(LexbinError::Variants);
++        let v = &self.variants;
++        if v.len() > MAX_VARIANTS {
++            return bad;
++        }
++        for (ri, row) in v {
++            if *ri >= self.readings.n || row.less == row.more || self.key_of(&self.reading(*ri)) != self.ids(&row.reading).as_slice() {
++                return bad;
++            }
++        }
++        if !self.all_entries(v.iter().flat_map(|(ri, r)| [(*ri, r.less.clone()), (*ri, r.more.clone())]).collect()) {
++            return bad;
++        }
++        let mut keys: Vec<(usize, &str)> = v.iter().map(|(ri, r)| (*ri, r.less.as_str())).collect();
++        keys.sort_unstable();
++        if keys.windows(2).any(|p| p[0] == p[1]) {
++            return bad;
++        }
++        let mut less: Vec<&str> = v.iter().map(|(_, r)| r.less.as_str()).collect();
++        less.sort_unstable();
++        if v.iter().any(|(_, r)| less.binary_search(&r.more.as_str()).is_ok()) {
++            return bad;
++        }
++        Ok(())
++    }
++
++    /// The tables of this core, decoded to the heap (`encode` of them and this core's `meta` is its image again).
++    pub(crate) fn to_parts(&self) -> CoreParts {
++        let words = String::from_utf8_lossy(self.b().get(self.words.off..self.words.off + self.words.n).unwrap_or(&[])).into_owned();
++        CoreParts {
++            max_len: self.max_len,
++            syl_ids: self.syl_ids.clone(),
++            syl_names: self.syl_names.clone(),
++            key_pool: self.key_pool.to_vec(),
++            readings: (0..self.readings.n).map(|i| self.reading(i)).collect(),
++            ents: (0..self.ents.n).map(|p| self.ent(p)).collect(),
++            words,
++            by_word: (0..self.by_word.n).map(|i| self.by_word_at(i)).collect(),
++            manual: self.manual.clone(),
++            variants: self.variants.clone(),
++            colloq: (0..self.colloq.n).map(|i| self.colloq_reading(i)).collect(),
++            colloq_syls: self.colloq_syls.clone(),
++            main_ents: self.main_ents,
++            overlay_bits: (0..self.overlay_bits.n).map(|i| le64(self.b(), self.overlay_bits.off + i * 8)).collect(),
++            overlay_extra: self.overlay_extra.clone(),
++            base_pool: self.base_pool,
++        }
++    }
++
++    /// This core's image (`encode` of `to_parts` and `meta`).
++    #[cfg(test)]
++    pub(crate) fn image(&self) -> &[u8] {
++        self.b()
++    }
++}
++
++/// The core mapped from `path` (docs/spec/lexicon-binary.md §5): mapped read-only, `parse`d, then held against this run: the build settings
++/// (`names`, `neutral_delta`), the five source files' sizes in `data_dir` and, with `verify_hashes` (Windows or the explicit evaluation
++/// override), their SHA-256. Any difference is an error: never the text route instead.
++pub(crate) fn open(path: &Path, data_dir: &Path, names: bool, neutral_delta: f64, verify_hashes: bool) -> R<Core> {
++    // SAFETY: the file must not be rewritten in place or truncated while it is mapped. The App's copy is replaced with the whole bundle, by
++    // rename, and `write_atomic` (the only writer here) renames a new file over it (docs/spec/lexicon-binary.md §6). Everything else is the
++    // operator's promise, not something this code can enforce: a file given to `--lexicon-bin` (any path), a copy a developer overwrites in
++    // place (`cp` opens the existing file with O_TRUNC), a data folder on a disk that is unplugged while the engine runs. Breaking it is a
++    // SIGBUS on the next read of a page past the new end, or bytes that change after `parse` checked them. On Windows, the retained
++    // read-sharing-only file handle prevents mutation or replacement. The mapping is checked in full
++    // (`parse`) before anything reads it, and is unmapped with the last core that holds it.
++    let m = unsafe { crate::sjlx_mmap::Mapped::open_bounded(path, Some(MAX_FILE)) }.map_err(|e| match e {
++        crate::sjlx_mmap::MapError::Io => LexbinError::Io,
++        crate::sjlx_mmap::MapError::Empty | crate::sjlx_mmap::MapError::TooLarge => LexbinError::Size,
++    })?;
++    let core = parse(CoreBytes::Mapped(m))?;
++    #[cfg(windows)]
++    let mut core = core;
++    if core.meta.names != names || core.meta.neutral_delta_bits != neutral_delta.to_bits() {
++        return Err(LexbinError::Settings);
++    }
++    for (i, file) in SOURCES.iter().enumerate() {
++        let source_path = data_dir.join(file);
++        #[cfg(windows)]
++        let mut source = crate::sjlx_mmap::open_read_shared(&source_path).map_err(|_| LexbinError::Stale(file))?;
++        #[cfg(windows)]
++        let metadata = source.metadata();
++        #[cfg(not(windows))]
++        let metadata = std::fs::metadata(&source_path);
++        let size = metadata.map(|m| m.len()).map_err(|_| LexbinError::Stale(file))?;
++        if size != core.meta.sources[i].0 {
++            return Err(LexbinError::Stale(file));
++        }
++        if verify_hashes {
++            #[cfg(windows)]
++            let hash = crate::eval::sha256_reader(&mut source, size).map_err(|_| LexbinError::Stale(file))?;
++            #[cfg(not(windows))]
++            let hash = crate::eval::sha256(&std::fs::read(source_path).map_err(|_| LexbinError::Stale(file))?);
++            if hash != core.meta.sources[i].1 {
++                return Err(LexbinError::SourceHash(file));
++            }
++        }
++        #[cfg(windows)]
++        core.windows_sources.push(source);
++    }
++    Ok(core)
++}
++
++/// The image of the always-on lexicon of `data_dir` built from its text (the engine's text route, names on, the current neutral delta), with
++/// the sources' sizes and hashes in its header; checked by `parse` (the same checks as loading) before it is returned.
++pub fn build_image(data_dir: &Path) -> Result<Vec<u8>, String> {
++    let lex = crate::engine::load_lexicon_core_text(data_dir, true).map_err(|e| e.to_string())?;
++    let mut meta = Meta { neutral_delta_bits: crate::tone3::neutral_delta().to_bits(), ..Meta::default() };
++    for (i, file) in SOURCES.iter().enumerate() {
++        let text = std::fs::read(data_dir.join(file)).map_err(|e| format!("cannot read {} ({:?})", data_dir.join(file).display(), e.kind()))?;
++        meta.sources[i] = (text.len() as u64, crate::eval::sha256(&text));
++    }
++    let image = encode(lex.core.to_parts(), &meta);
++    parse(CoreBytes::Owned(image.clone().into_boxed_slice())).map_err(|e| format!("the built image fails its own checks: {e}"))?;
++    Ok(image)
++}
++
++/// Writes `image` to `out` by writing a new file in the same folder and renaming it over `out`: `out` itself is never opened for writing
++/// (another process may have it mapped). The new file is removed when anything after creating it fails; a file already at the temporary
++/// name (`create_new` refuses it) is not this call's and is left alone.
++pub fn write_atomic(out: &Path, image: &[u8]) -> Result<(), String> {
++    use std::io::Write;
++    let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
++    let name = out.file_name().ok_or("the output path has no file name")?.to_string_lossy().into_owned();
++    let tmp = dir.join(format!(".{name}.tmp{}", std::process::id()));
++    let fail = |e: std::io::Error| format!("cannot write {} ({:?})", out.display(), e.kind());
++    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(fail)?;
++    let res = (|| -> std::io::Result<()> {
++        f.write_all(image)?;
++        f.sync_all()?;
++        drop(f);
++        std::fs::rename(&tmp, out)
++    })();
++    res.map_err(|e| {
++        let _ = std::fs::remove_file(&tmp);
++        fail(e)
++    })
++}
++
++/// `parse` of `bytes` (a copy): `Ok` when a loader would accept the image (the build settings and source files aside).
++pub fn check_image(bytes: &[u8]) -> Result<(), LexbinError> {
++    parse(CoreBytes::Owned(bytes.into())).map(|_| ())
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/core/src/lexbin/tests.rs b/core/src/lexbin/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a150be2c2fba35998ce4c77f5658241965e9ed28
+--- /dev/null
++++ b/core/src/lexbin/tests.rs
+@@ -0,0 +1,664 @@
++//! docs/spec/lexicon-binary.md §8: the image checks, one bad case per check and invariant (the content hash recomputed, so each case reaches
++//! the check it is about, and the exact error kind asserted), the round trip, random and structure-aware mutations with the whole query surface run
++//! on every accepted image, the source and settings refusals, the atomic write, and the shipped data (text against mapped, field by field).
++
++use super::*;
++use crate::lm::{CapMask, CappedCore, CappedLexicon, Lm};
++use crate::{Lexicon, OverlayLayer, VariantOrder};
++use std::sync::Arc;
++
++const BASE: &str = "ㄅㄚ 八 -3\nㄅㄚ 巴 -3.5\nㄅㄚ 吧 -4\nㄇㄚ 媽 -3\nㄇㄚ 馬 -3.2\nㄅㄚ-ㄇㄚ 巴媽 -5\nㄅㄚ-ㄅㄚ 爸爸 -4\nㄆㄚ 怕 -3.3\nㄉㄚ 大 -2.9\nㄉㄚ 打 -3.1\nㄇㄚ˙ 嗎 -3\n";
++const OVERLAY: &str = "ㄅㄚ\t叭\t-4.5\tmanual\nㄇㄚ\t八\t-6\twikt\nㄋㄧˇ-ㄏㄠˇ\t你好\t-4\tmanual\nㄋㄧˇ\t你\t-3\t0\nㄏㄠˇ\t好\t-3\t0\nㄗㄚ˙\t咋\t-5\tcolloq\nㄇㄚ\t嘛\t-5\tcolloq\nㄇㄚ\t麼\t-5.5\tcolloq\n";
++/// Two rows, the second's reading before the first's: the rows stay in the table's order.
++const VARIANTS: &str = "ㄉㄚ\t打\t大\tx\nㄅㄚ\t巴\t八\tx\n";
++
++fn small() -> Lexicon {
++    Lexicon::parse_layers(BASE, &[(OVERLAY, OverlayLayer::Overlay)], Some(&VariantOrder::parse(VARIANTS).unwrap())).unwrap()
++}
++
++fn image_of(l: &Lexicon) -> Vec<u8> {
++    encode(l.core.to_parts(), &l.core.meta)
++}
++
++fn rehash(b: &mut [u8]) {
++    let h = content_hash(b);
++    b[HASH_AT..HASH_AT + 32].copy_from_slice(&h);
++}
++
++/// The image of `small()` changed by `f` at the byte level, its hash recomputed.
++fn raw_case(f: impl FnOnce(&mut Vec<u8>)) -> Result<(), LexbinError> {
++    let mut b = image_of(&small());
++    f(&mut b);
++    if b.len() >= HASH_AT + 32 {
++        rehash(&mut b);
++    }
++    check_image(&b)
++}
++
++/// The tables of `small()` changed by `f`, encoded (the hash is the encoder's).
++fn parts_case(f: impl FnOnce(&mut CoreParts)) -> Result<(), LexbinError> {
++    let l = small();
++    let mut p = l.core.to_parts();
++    f(&mut p);
++    check_image(&encode(p, &l.core.meta))
++}
++
++/// `parts_case`, `decode` only: what decoding alone refuses (the caps counted before anything is allocated past them), `validate` not run.
++fn decode_case(f: impl FnOnce(&mut CoreParts)) -> Result<(), LexbinError> {
++    let l = small();
++    let mut p = l.core.to_parts();
++    f(&mut p);
++    decode(CoreBytes::Owned(encode(p, &l.core.meta).into_boxed_slice())).map(|_| ())
++}
++
++fn seg(b: &[u8], i: usize) -> (usize, usize) {
++    container(b).unwrap()[i]
++}
++
++/// Section `i` of `small()`'s image (for the byte-level cases, which change a copy of it).
++fn sg(i: usize) -> (usize, usize) {
++    seg(&image_of(&small()), i)
++}
++
++fn put32(b: &mut [u8], at: usize, v: u32) {
++    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
++}
++fn put64(b: &mut [u8], at: usize, v: u64) {
++    b[at..at + 8].copy_from_slice(&v.to_le_bytes());
++}
++
++/// The reading index of `key` in the parts.
++fn ri(p: &CoreParts, key: &[&str]) -> usize {
++    p.find(&p.ids(&key.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap()
++}
++
++#[test]
++fn the_hash_with_a_zeroed_range_is_the_hash_of_a_zeroed_copy() {
++    for len in [0usize, 1, 55, 56, 63, 64, 65, 119, 120, 128, 200, 544, 575, 576, 577, 700] {
++        let data: Vec<u8> = (0..len).map(|i| (i * 31 + 7) as u8).collect();
++        for zero in [0..0, 0..len.min(10), len / 2..(len / 2 + 40).min(len), HASH_AT.min(len)..(HASH_AT + 32).min(len), len.saturating_sub(3)..len] {
++            let mut copy = data.clone();
++            copy[zero.clone()].fill(0);
++            assert_eq!(crate::eval::sha256_zeroed(&data, zero.clone()), crate::eval::sha256(&copy), "length {len}, zeroed {zero:?}");
++        }
++    }
++}
++
++/// The image of a text-built core passes every check, reads back to the same tables, and encodes to the same bytes; the core built from the text
++/// and the core decoded from its image answer every query the same.
++#[test]
++fn an_image_round_trips_and_the_text_core_passes_the_same_checks() {
++    let l = small();
++    l.core.validate().unwrap();
++    let b = image_of(&l);
++    assert_eq!(encode_unhashed(l.core.to_parts(), &l.core.meta), l.core.image(), "the text core's own image is the encoding of its tables");
++    assert!(l.core.image()[HASH_AT..HASH_AT + 32].iter().all(|&c| c == 0) && b[HEADER_LEN..] == l.core.image()[HEADER_LEN..], "the in-memory image differs from the file's only in the hash");
++    let core = parse(CoreBytes::Owned(b.clone().into_boxed_slice())).unwrap();
++    assert_eq!(encode(core.to_parts(), &core.meta), b, "serialize(parse(f)) == f");
++    let m = Lexicon::over(Arc::new(core));
++    for r in 0..l.reading_count() {
++        let k: Vec<String> = l.reading_syllables(r).iter().map(|s| s.to_string()).collect();
++        for c in [false, true] {
++            assert_eq!(l.entries_with(&k, c).iter().map(|(w, s)| (w.to_string(), s.to_bits())).collect::<Vec<_>>(), m.entries_with(&k, c).iter().map(|(w, s)| (w.to_string(), s.to_bits())).collect::<Vec<_>>());
++        }
++    }
++    assert_eq!(l.colloq_rows(), m.colloq_rows());
++    assert!(m.has_with(&["ㄗㄚ˙".to_string()], "咋", true) && !m.has_with(&["ㄗㄚ˙".to_string()], "咋", false));
++    assert_eq!(m.variant_rows().map(|v| v.less.clone()).collect::<Vec<_>>(), ["打", "巴"], "the table's order");
++    assert_eq!(m.word_info("八").map(|(k, s)| (k, s.to_bits())), Some((vec!["ㄅㄚ".to_string()], (-3.0f64).to_bits())));
++    assert!(m.is_overlay_only("叭") && !m.is_overlay_only("八"));
++    assert_eq!(*m.manual(), *l.manual());
++}
++
++// ---- A: the container (invariants 1-4) ----
++
++#[test]
++fn container_cases() {
++    use LexbinError as E;
++    assert_eq!(raw_case(|b| b.truncate(HEADER_LEN - 1)), Err(E::Size), "shorter than the header");
++    assert_eq!(check_image(&vec![0u8; MAX_FILE as usize + 1]), Err(E::Size), "over the cap");
++    assert_eq!(raw_case(|b| b[0] = b'X'), Err(E::Magic));
++    assert_eq!(raw_case(|b| put32(b, 8, 2)), Err(E::Version));
++    assert_eq!(raw_case(|b| put32(b, 12, 65)), Err(E::Header), "tool string over 64 bytes");
++    assert_eq!(raw_case(|b| b[TOOL_AT] = 0x80), Err(E::Header), "tool string not ASCII");
++    assert_eq!(raw_case(|b| b[TOOL_AT + 63] = b'x'), Err(E::Header), "tool padding not zero");
++    assert_eq!(raw_case(|b| put32(b, NAMES_AT, 2)), Err(E::Header), "names flag 2");
++    assert_eq!(raw_case(|b| b[NAMES_AT + 4] = 1), Err(E::Header), "reserved after the names flag");
++    assert_eq!(raw_case(|b| put64(b, DELTA_AT, f64::NAN.to_bits())), Err(E::Header), "neutral delta NaN");
++    assert_eq!(raw_case(|b| put64(b, DELTA_AT, (-1.0f64).to_bits())), Err(E::Header), "neutral delta negative");
++    assert_eq!(raw_case(|b| b[BASE_POOL_AT + 4] = 1), Err(E::Header), "reserved after base_pool");
++    let at = |i: usize| SEGS_AT + i * 16;
++    assert_eq!(raw_case(|b| put64(b, at(SEG_READINGS), sg(SEG_READINGS).0 as u64 + 8)), Err(E::Layout), "a section moved (a gap)");
++    assert_eq!(raw_case(|b| put64(b, at(SEG_READINGS), sg(SEG_READINGS).0 as u64 - 8)), Err(E::Layout), "a section moved (an overlap)");
++    assert_eq!(raw_case(|b| put64(b, at(SEG_READINGS) + 8, sg(SEG_READINGS).1 as u64 + 1)), Err(E::Layout), "a length that is no whole number of elements");
++    assert_eq!(raw_case(|b| put64(b, at(SEG_WORDS) + 8, u64::MAX)), Err(E::Layout), "a length that overflows");
++    assert_eq!(raw_case(|b| put64(b, at(SEG_OVERLAY_EXTRA), u64::MAX - 3)), Err(E::Layout), "an offset past the end");
++    assert_eq!(raw_case(|b| b.extend_from_slice(&[0; 8])), Err(E::Layout), "bytes after the last section");
++    // `main_ents` two values long, the sections after it moved by 8: every other part of the layout holds.
++    let main_ents_16 = |b: &mut Vec<u8>| {
++        let (o, l) = seg(b, SEG_MAIN_ENTS);
++        b.splice(o + l..o + l, [0u8; 8]);
++        put64(b, at(SEG_MAIN_ENTS) + 8, 16);
++        for i in SEG_MAIN_ENTS + 1..NSEG {
++            let off = le64(b, at(i));
++            put64(b, at(i), off + 8);
++        }
++    };
++    assert_eq!(raw_case(main_ents_16), Err(E::Layout), "a main_ents section of 16 bytes");
++    let (off, len) = seg(&image_of(&small()), SEG_SYL_NAMES);
++    assert!((off + len) % 8 != 0, "premise: the syllable names end off an 8-byte boundary");
++    assert_eq!(raw_case(|b| b[off + len] = 1), Err(E::Layout), "a padding byte that is not zero");
++    let mut b = image_of(&small());
++    let words = seg(&b, SEG_WORDS).0;
++    b[words] ^= 1;
++    assert_eq!(check_image(&b), Err(E::Hash), "a changed byte, the hash not recomputed");
++}
++
++// ---- B: syllables (5-7) ----
++
++#[test]
++fn syllable_cases() {
++    use LexbinError as E;
++    assert_eq!(parts_case(|p| p.syl_names[0] = String::new()), Err(E::SylNames), "empty");
++    assert_eq!(parts_case(|p| p.syl_names[0] = "ㄅ-ㄚ".into()), Err(E::SylNames), "a '-'");
++    assert_eq!(parts_case(|p| p.syl_names[0] = "ㄅ".repeat(11)), Err(E::SylNames), "33 bytes");
++    assert_eq!(parts_case(|p| p.syl_names[0] = "ㄅ\u{1}".into()), Err(E::SylNames), "a control character");
++    assert_eq!(parts_case(|p| p.syl_names[1] = p.syl_names[0].clone()), Err(E::SylNames), "a repeated name");
++    assert_eq!(raw_case(|b| b[sg(SEG_SYL_NAMES).0 + 4] = 0xff), Err(E::SylNames), "not UTF-8");
++    assert_eq!(raw_case(|b| put32(b, sg(SEG_SYL_NAMES).0, 1 << 30)), Err(E::SylNames), "a length past the section");
++    assert_eq!(parts_case(|p| p.syl_names.clear()), Err(E::SylNames), "no syllable");
++    let s = small().core.syl_names.len() as u32;
++    assert_eq!(parts_case(|p| { p.colloq_syls.insert("ㄅㄚ".into(), s + 1); }), Err(E::ColloqSyls), "a colloquial name that is a syllable name");
++    assert_eq!(parts_case(|p| { p.colloq_syls.insert("ㄗ-ㄚ".into(), s + 1); }), Err(E::ColloqSyls), "a colloquial name with a '-'");
++    // Two equal colloquial names: the second name's bytes made the first's (both 8 bytes).
++    let mut p = small().core.to_parts();
++    p.colloq_syls.insert("ㄘㄚ˙".into(), s + 1);
++    let mut b = encode(p, &small().core.meta);
++    let off = seg(&b, SEG_COLLOQ_NAMES).0;
++    let first = b[off + 4..off + 4 + "ㄗㄚ˙".len()].to_vec();
++    assert_eq!(first.len(), "ㄘㄚ˙".len(), "premise: the two names are as long");
++    b[off + 8 + first.len()..off + 8 + 2 * first.len()].copy_from_slice(&first);
++    rehash(&mut b);
++    assert_eq!(check_image(&b), Err(E::ColloqSyls), "a repeated colloquial name");
++    // `MAX_SYLS` names in all, counted while decoding: one more is refused before the names past the cap are read or a map is built.
++    let more = |p: &mut CoreParts, n: usize| p.syl_names.extend((0..n).map(|i| format!("x{i}")));
++    let (s0, c0) = (small().core.syl_names.len(), small().core.colloq_syls.len());
++    assert!(c0 > 0, "premise: the small lexicon has colloquial names");
++    decode_case(|p| more(p, MAX_SYLS - s0 - c0)).unwrap();
++    assert_eq!(decode_case(|p| more(p, MAX_SYLS - s0 + 1)), Err(E::SylNames), "one syllable name past the cap");
++    assert_eq!(decode_case(|p| more(p, MAX_SYLS - s0 - c0 + 1)), Err(E::ColloqSyls), "the colloquial names past the cap");
++    // Invariant 7 needs 4,294,967,295 names to break: `validate` compares S + C with u32::MAX in u64, so the sum cannot wrap.
++}
++
++// ---- C: keys and readings (8-14) ----
++
++#[test]
++fn key_and_reading_cases() {
++    use LexbinError as E;
++    let l = small();
++    let (s, c) = (l.core.syl_names.len() as u32, l.core.colloq_syls.len() as u32);
++    assert_eq!(parts_case(|p| { let i = p.readings.last().unwrap().key_off as usize; p.key_pool[i] = s; }), Err(E::KeyIds), "a main key id not under S");
++    assert_eq!(parts_case(|p| { let i = p.colloq.last().unwrap().key_off as usize; p.key_pool[i] = s + c; }), Err(E::KeyIds), "a colloquial key id not under S + C");
++    assert_eq!(parts_case(|p| p.readings[9].key_len = 0), Err(E::KeyLen), "an empty key");
++    assert_eq!(parts_case(|p| p.readings[9].key_len = 65), Err(E::KeyLen), "a key of 65");
++    assert_eq!(parts_case(|p| p.readings[1].key_off += 1), Err(E::KeyPool), "a key that does not follow the last");
++    assert_eq!(parts_case(|p| p.key_pool.push(0)), Err(E::KeyPool), "keys that do not fill the pool");
++    assert_eq!(
++        parts_case(|p| {
++            let (a, b) = (ri(p, &["ㄆㄚ"]), ri(p, &["ㄉㄚ"]));
++            let (x, y) = (p.readings[a].key_off as usize, p.readings[b].key_off as usize);
++            p.key_pool.swap(x, y);
++        }),
++        Err(E::KeyOrder),
++        "two keys out of order"
++    );
++    assert_eq!(parts_case(|p| p.readings[0].start = 1), Err(E::Readings), "the first start not 0");
++    assert_eq!(parts_case(|p| p.readings[2].start = p.readings[1].start), Err(E::Readings), "a start not after the last");
++    assert_eq!(parts_case(|p| p.readings[9].start = p.main_ents as u32), Err(E::Readings), "the last start not under main_ents");
++    assert_eq!(parts_case(|p| p.main_ents = p.ents.len() + 1), Err(E::Readings), "main_ents past the entries");
++    assert_eq!(raw_case(|b| put64(b, sg(SEG_MAIN_ENTS).0, u64::MAX)), Err(E::Readings), "main_ents past the entries (u64)");
++    assert_eq!(parts_case(|p| p.colloq[0].start -= 1), Err(E::Colloq), "the first colloquial start not main_ents");
++    assert_eq!(parts_case(|p| p.colloq[1].start = p.ents.len() as u32), Err(E::Colloq), "the last colloquial start past the entries");
++    assert_eq!(
++        parts_case(|p| {
++            let keep = p.colloq[0].key_off as usize;
++            p.key_pool.truncate(keep);
++            p.colloq.clear();
++            p.colloq_syls.clear();
++        }),
++        Err(E::Colloq),
++        "no colloquial reading, but entries after main_ents"
++    );
++}
++
++/// docs/spec/lexicon-binary.md §4: keys compare by their decoded numbers, never by their little-endian bytes. Syllable 1 is before syllable 256
++/// by number and after it by bytes (01 00 00 00 against 00 01 00 00): the numeric order is accepted and found, the byte order refused.
++#[test]
++fn keys_are_ordered_by_number_not_by_bytes() {
++    let base: String = (0..300).map(|i| format!("s{i} 字 -{}\n", 1 + i % 7)).collect();
++    let l = Lexicon::parse(&base).unwrap();
++    let b = image_of(&l);
++    let core = parse(CoreBytes::Owned(b.clone().into_boxed_slice())).unwrap();
++    let m = Lexicon::over(Arc::new(core));
++    for i in 0..300 {
++        assert_eq!(m.entries(&[format!("s{i}")]).len(), 1, "s{i} found");
++    }
++    let mut p = l.core.to_parts();
++    let (a, z) = (ri(&p, &["s1"]), ri(&p, &["s256"]));
++    assert!(a < z && p.key_of(&p.readings[a]) == [1] && p.key_of(&p.readings[z]) == [256], "premise: by number s1 (id 1) is before s256 (id 256)");
++    assert!(1u32.to_le_bytes() > 256u32.to_le_bytes(), "premise: by bytes 1 is after 256");
++    // The byte order: the keys of s1 and s256 swapped, so the readings are sorted by bytes there and not by number.
++    let (x, y) = (p.readings[a].key_off as usize, p.readings[z].key_off as usize);
++    p.key_pool.swap(x, y);
++    assert_eq!(check_image(&encode(p, &l.core.meta)), Err(LexbinError::KeyOrder));
++}
++
++// ---- D: entries and strings (15-19) ----
++
++#[test]
++fn entry_cases() {
++    use LexbinError as E;
++    assert_eq!(raw_case(|b| b[sg(SEG_WORDS).0] = 0xff), Err(E::PoolUtf8), "the pool is not UTF-8");
++    assert_eq!(parts_case(|p| p.ents[1].len = 0), Err(E::Entry), "an empty entry");
++    assert_eq!(parts_case(|p| p.ents[1].off = p.words.len() as u32), Err(E::Entry), "an entry past the pool");
++    assert_eq!(parts_case(|p| p.ents[1].off = u32::MAX), Err(E::Entry), "an entry past the pool (u32 overflow)");
++    assert_eq!(parts_case(|p| p.ents[0].off += 1), Err(E::Entry), "an entry off a character boundary");
++    assert_eq!(parts_case(|p| p.ents[0].len -= 1), Err(E::Entry), "an entry ending off a character boundary");
++    assert_eq!(parts_case(|p| p.ents[0].score = f64::NAN), Err(E::Entry), "a NaN score");
++    assert_eq!(parts_case(|p| p.ents[0].score = f64::INFINITY), Err(E::Entry), "an infinite score");
++    assert_eq!(parts_case(|p| p.ents[1].score = -1.0), Err(E::ScoreOrder), "scores rising inside a reading");
++    assert_eq!(parts_case(|p| p.ents[p.colloq[0].start as usize + 1].score = 0.0), Err(E::ScoreOrder), "scores rising inside a colloquial reading");
++    // Invariant 18: the colloquial 咋 made 你好 (two characters, one syllable), then the main entry 你 likewise.
++    let at = |p: &CoreParts, w: &str| p.ents.iter().find(|e| &p.words[e.off as usize..(e.off + e.len) as usize] == w).copied().unwrap();
++    assert_eq!(parts_case(|p| { let e = at(p, "你好"); let i = p.ents.len() - 1; p.ents[i] = crate::Ent { score: p.ents[i].score, ..e }; }), Err(E::WordLen), "a colloquial word of two characters on one syllable");
++    assert_eq!(
++        parts_case(|p| {
++            let (e, i) = (at(p, "你好"), p.readings[ri(p, &["ㄋㄧˇ"])].start as usize);
++            p.ents[i] = crate::Ent { score: p.ents[i].score, ..e };
++        }),
++        Err(E::WordLen),
++        "a main word of two characters on one syllable"
++    );
++    assert_eq!(parts_case(|p| p.base_pool = p.words.len() as u32 + 1), Err(E::BasePool));
++}
++
++// ---- E: by_word (20-23) ----
++
++#[test]
++fn by_word_cases() {
++    use LexbinError as E;
++    assert_eq!(parts_case(|p| p.by_word[0] = p.main_ents as u32), Err(E::ByWordRange), "a colloquial entry");
++    assert_eq!(parts_case(|p| p.by_word.swap(0, 1)), Err(E::ByWordOrder));
++    assert_eq!(parts_case(|p| { let w = p.by_word[0]; p.by_word[1] = w; }), Err(E::ByWordOrder), "a repeated word");
++    assert_eq!(
++        parts_case(|p| {
++            p.by_word.remove(3);
++            let w = p.by_word.len();
++            p.overlay_bits.truncate(w / 64 + 1);
++            p.overlay_bits[w / 64] &= (1u64 << (w % 64)) - 1;
++        }),
++        Err(E::ByWordMissing)
++    );
++    let p = small().core.to_parts();
++    let word = |q: u32| &p.words[p.ents[q as usize].off as usize..(p.ents[q as usize].off + p.ents[q as usize].len) as usize];
++    let i = p.by_word.iter().position(|&q| word(q) == "八").unwrap();
++    let low = (0..p.main_ents as u32).find(|&q| word(q) == "八" && q != p.by_word[i]).unwrap();
++    assert!(p.ents[low as usize].score < p.ents[p.by_word[i] as usize].score, "premise: the other 八 scores lower");
++    assert_eq!(parts_case(|p| p.by_word[i] = low), Err(E::ByWordWinner), "a by_word entry that is not the word's best");
++}
++
++// ---- F: bits, extra words, variant rows, manual rows (24-27) ----
++
++#[test]
++fn bit_extra_variant_and_manual_cases() {
++    use LexbinError as E;
++    assert_eq!(parts_case(|p| p.overlay_bits.push(0)), Err(E::OverlayBits), "one word too many");
++    assert_eq!(parts_case(|p| p.overlay_bits[0] |= 1 << 40), Err(E::OverlayBits), "a bit past the words");
++    assert_eq!(parts_case(|p| p.overlay_extra = vec!["".into()].into()), Err(E::OverlayExtra), "an empty word");
++    assert_eq!(parts_case(|p| p.overlay_extra = vec!["b".into(), "a".into()].into()), Err(E::OverlayExtra), "out of order");
++    assert_eq!(parts_case(|p| p.overlay_extra = vec!["八".into()].into()), Err(E::OverlayExtra), "a word of by_word");
++    assert_eq!(parts_case(|p| p.overlay_extra = (0..=MAX_OVERLAY_EXTRA).map(|i| format!("x{i:05}").into()).collect()), Err(E::OverlayExtra), "too many");
++    parts_case(|p| p.overlay_extra = vec!["丁".into(), "乙".into()].into()).unwrap();
++    let row = |r: &str, less: &str, more: &str| VariantRow { reading: vec![r.to_string()], less: less.into(), more: more.into() };
++    let n = small().core.readings.n;
++    assert_eq!(parts_case(|p| p.variants.push((n, row("ㄅㄚ", "吧", "八")))), Err(E::Variants), "a reading index past the readings");
++    assert_eq!(parts_case(|p| p.variants[0].1.reading = vec!["ㄇㄚ".into()]), Err(E::Variants), "a reading that is not the index's");
++    assert_eq!(parts_case(|p| p.variants[0].1.more = p.variants[0].1.less.clone()), Err(E::Variants), "less = more");
++    assert_eq!(parts_case(|p| p.variants[0].1.less = "怕".into()), Err(E::Variants), "a word not under the reading");
++    assert_eq!(parts_case(|p| { let v = p.variants[0].clone(); p.variants.push(v); }), Err(E::Variants), "a repeated (reading, less)");
++    assert_eq!(parts_case(|p| { let r = ri(p, &["ㄅㄚ"]); p.variants.push((r, row("ㄅㄚ", "吧", "巴"))); }), Err(E::Variants), "a chain (巴 is a row's less)");
++    assert_eq!(parts_case(|p| { let v = p.variants[0].clone(); p.variants = vec![v; MAX_VARIANTS + 1]; }), Err(E::Variants), "too many");
++    assert_eq!(raw_case(|b| { let (o, l) = sg(SEG_VARIANTS); b[o + l - 1] = 0xff; }), Err(E::Variants), "not UTF-8");
++    let m = |w: &str, r: &[&str]| (w.chars().collect::<Vec<char>>(), r.iter().map(|s| s.to_string()).collect::<Vec<String>>());
++    assert_eq!(parts_case(|p| p.manual.words.push(m("叭叭", &["ㄅㄚ"]))), Err(E::Manual), "characters and syllables differ");
++    assert_eq!(parts_case(|p| p.manual.words.push(m("叭", &["ㄅㄨ"]))), Err(E::Manual), "an unknown syllable");
++    assert_eq!(parts_case(|p| p.manual.words.push(m("怕", &["ㄅㄚ"]))), Err(E::Manual), "no such entry");
++    assert_eq!(parts_case(|p| p.manual.words = vec![m("叭", &["ㄅㄚ"]); MAX_MANUAL + 1]), Err(E::Manual), "too many");
++    assert_eq!(raw_case(|b| { let (o, _) = sg(SEG_MANUAL); put32(b, o, 1 << 30); }), Err(E::Manual), "a length past the section");
++    // The string caps hold while decoding, before a reading is split into syllables or a word into characters: a 1 MiB reading of '-' would
++    // otherwise be a million strings.
++    let dashes = |n: usize| vec![String::new(); n + 1];
++    assert_eq!(decode_case(|p| p.manual.words.push((vec!['叭'], dashes(1 << 20)))), Err(E::Manual), "a 1 MiB manual reading");
++    assert_eq!(decode_case(|p| p.manual.words.push((vec!['叭'], dashes(MAX_KEY_LEN)))), Err(E::Manual), "a manual reading of 65 syllables (65 bytes)");
++    assert_eq!(decode_case(|p| p.manual.words.push((vec!['a'; MAX_KEY_LEN + 1], vec!["ㄅㄚ".into()]))), Err(E::Manual), "a manual word of 65 characters");
++    assert_eq!(decode_case(|p| p.manual.words.push((vec!['叭'; 100], vec!["ㄅㄚ".into()]))), Err(E::Manual), "a manual word of 300 bytes");
++    assert_eq!(decode_case(|p| p.variants[0].1.reading = dashes(1 << 20)), Err(E::Variants), "a 1 MiB variant reading");
++    assert_eq!(decode_case(|p| p.variants[0].1.reading = dashes(MAX_KEY_LEN)), Err(E::Variants), "a variant reading of 65 syllables");
++    assert_eq!(decode_case(|p| p.variants[0].1.less = "a".repeat(MAX_WORD_BYTES + 1)), Err(E::Variants), "a variant word past the cap");
++    decode_case(|p| {
++        p.manual.words.push((vec!['叭'; MAX_KEY_LEN], vec!["x".repeat(MAX_SYL_BYTES); MAX_KEY_LEN]));
++        p.variants[0].1.more = "a".repeat(MAX_WORD_BYTES);
++    })
++    .unwrap();
++}
++
++/// docs/spec/lexicon-binary.md §4.3: text past a cap of the image (`manual`, `variants`, `overlay_extra`, the syllable names) builds no core:
++/// an error, never a panic.
++#[test]
++fn text_past_a_cap_is_an_error() {
++    use crate::Error;
++    let cjk = |i: usize| char::from_u32(0x4e00 + i as u32).unwrap();
++    let n = 4200;
++    let base: String = (0..n).map(|i| format!("ㄅㄚ {} -3\n", cjk(i))).collect::<String>() + "ㄅㄚ 龘 -2\n";
++    let manual: String = (0..n).map(|i| format!("ㄇㄚ\t{}\t-5\tmanual\n", cjk(i))).collect();
++    assert_eq!(Lexicon::parse_layers(&base, &[(&manual, OverlayLayer::Overlay)], None).err(), Some(Error::LexiconCap(LexbinError::Manual)), "4,200 manual rows");
++    let variants: String = (0..n).map(|i| format!("ㄅㄚ\t{}\t龘\tx\n", cjk(i))).collect();
++    assert_eq!(Lexicon::parse_layers(&base, &[], Some(&VariantOrder::parse(&variants).unwrap())).err(), Some(Error::LexiconCap(LexbinError::Variants)), "4,200 variant rows");
++    let extra: String = (0..n).map(|i| format!("ㄇㄚ\t{0}{0}\t-5\tcolloq\n", cjk(i))).collect();
++    assert_eq!(Lexicon::parse_layers(&base, &[(&extra, OverlayLayer::Overlay)], None).err(), Some(Error::LexiconCap(LexbinError::OverlayExtra)), "4,200 overlay_extra words");
++    let syls: String = (0..MAX_SYLS).map(|i| format!("x{i} 八 -3\n")).collect();
++    assert_eq!(Lexicon::parse_layers(&(syls + "ㄅㄚ 八 -3\n"), &[], None).err(), Some(Error::LexiconCap(LexbinError::SylNames)), "MAX_SYLS + 1 syllable names");
++}
++
++// ---- mutations: whatever is accepted is safe to read ----
++
++/// xorshift64*: fixed seeds, the same mutations every run.
++struct Rng(u64);
++impl Rng {
++    fn next(&mut self) -> u64 {
++        self.0 ^= self.0 >> 12;
++        self.0 ^= self.0 << 25;
++        self.0 ^= self.0 >> 27;
++        self.0.wrapping_mul(0x2545F4914F6CDD1D)
++    }
++    fn below(&mut self, n: usize) -> usize {
++        (self.next() % n as u64) as usize
++    }
++}
++
++/// Every lookup of the lexicon over an accepted core: each reading's entries with the colloquial rows on and off, membership, each word's
++/// by_word answers, the colloquial ranges, the syllables and the manual set.
++fn sweep(l: &Lexicon) {
++    let _ = (l.syllables().len(), l.manual().len(), l.colloq_rows().len(), l.variant_rows().count());
++    for r in 0..l.reading_count() {
++        let k: Vec<String> = l.reading_syllables(r).iter().map(|s| s.to_string()).collect();
++        for c in [false, true] {
++            for (w, _) in l.entries_with(&k, c) {
++                let _ = (l.has_with(&k, w, c), l.has_word(w), l.word_info(w), l.is_overlay_only(w), l.best_word_score(w));
++            }
++        }
++        let _ = l.colloq_range(&k);
++    }
++}
++
++/// `sweep`, then what the engine builds over the core: the capped core, the capped lexicon and its prediction index, and a pack layer over it.
++fn surface(l: &Lexicon, lm: &Lm) {
++    sweep(l);
++    let core = Arc::new(CappedCore::with_word_masks(l, &CapMask::new(l), lm, None));
++    if let Some(c) = CappedLexicon::layered(Arc::new(l.core_view()), core.clone(), lm, None) {
++        let _ = c.predict_index(lm);
++        let _ = c.readings(lm).count();
++    }
++    if let Ok(layered) = l.with_layer("ㄅㄚ\t叭叭\t-1\tacg\nㄆㄧㄚ\t啪\t-5\tacg\nㄅㄚ-ㄇㄚ\t八馬\t-2\tacg\n") {
++        sweep(&layered);
++        if let Some(c) = CappedLexicon::layered(Arc::new(layered), core, lm, None) {
++            let _ = c.predict_index(lm);
++        }
++    }
++}
++
++fn lm() -> Lm {
++    Lm::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/lm/bigram.sjlm")).expect("data/lm/bigram.sjlm")
++}
++
++/// 2,000 images of `small()` with one to three random bits changed (the hash recomputed): each is refused or reads safely.
++#[test]
++fn random_byte_mutations_are_refused_or_safe() {
++    let base = image_of(&small());
++    let mut rng = Rng(0x5eed_1e8b_0001);
++    let (mut accepted, mut changed) = (0, 0);
++    for _ in 0..2000 {
++        let mut b = base.clone();
++        for _ in 0..1 + rng.below(3) {
++            let i = rng.below(b.len());
++            b[i] ^= 1 << rng.below(8);
++        }
++        rehash(&mut b);
++        if let Ok(core) = parse(CoreBytes::Owned(b.clone().into_boxed_slice())) {
++            accepted += 1;
++            changed += (b != base) as usize;
++            assert_eq!(encode(core.to_parts(), &core.meta), b, "an accepted image round trips");
++            sweep(&Lexicon::over(Arc::new(core)));
++        }
++    }
++    println!("lexbin random mutations: 2000 tried, {accepted} accepted, {changed} of them changed");
++}
++
++/// Structure-aware mutations: a count, an offset, a reading start, a key length or a by_word entry set to a value near a boundary; every
++/// accepted image round trips and the whole query surface runs over it (the capped core, the prediction index, a pack layer).
++#[test]
++fn structured_mutations_are_refused_or_safe() {
++    let lm = lm();
++    let base = image_of(&small());
++    let mut rng = Rng(0x5eed_1e8b_0002);
++    // The entries' third field is the low half of the score's bits.
++    let fields: [(usize, usize, usize); 6] = [(SEG_READINGS, 12, 3), (SEG_COLLOQ, 12, 3), (SEG_ENTS, 16, 3), (SEG_BY_WORD, 4, 1), (SEG_KEY_POOL, 4, 1), (SEG_MAIN_ENTS, 8, 1)];
++    let (mut accepted, mut changed) = (0, 0);
++    for _ in 0..600 {
++        let mut b = base.clone();
++        let (s, size, nfield) = fields[rng.below(fields.len())];
++        let (off, len) = seg(&b, s);
++        let n = len / size;
++        let at = off + rng.below(n) * size + rng.below(nfield) * 4;
++        let cur = le32(&b, at);
++        // Every mutant changes a byte: a value equal to the current one is drawn again.
++        let mut v = cur;
++        while v == cur {
++            v = [0, 1, 2, cur.wrapping_sub(1), cur.wrapping_add(1), n as u32, n as u32 + 1, rng.below(64) as u32, u32::MAX][rng.below(9)];
++        }
++        put32(&mut b, at, v);
++        rehash(&mut b);
++        if let Ok(core) = parse(CoreBytes::Owned(b.clone().into_boxed_slice())) {
++            accepted += 1;
++            changed += (b != base) as usize;
++            assert_eq!(encode(core.to_parts(), &core.meta), b, "an accepted image round trips");
++            surface(&Lexicon::over(Arc::new(core)), &lm);
++        }
++    }
++    assert!(changed == accepted && accepted > 0, "every accepted mutant changed a byte, and some are accepted");
++    println!("lexbin structured mutations: 600 tried, {accepted} accepted, {changed} of them changed");
++}
++
++// ---- files: the source and settings checks, the atomic write ----
++
++fn scratch(name: &str) -> std::path::PathBuf {
++    use std::sync::atomic::{AtomicUsize, Ordering};
++    static NEXT: AtomicUsize = AtomicUsize::new(0);
++    let temp = std::env::temp_dir();
++    loop {
++        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
++        let dir = temp.join(format!("shanjie-lexbin-{name}-{}-{unique}", std::process::id()));
++        match std::fs::create_dir(&dir) {
++            Ok(()) => return dir,
++            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
++            Err(error) => panic!("could not create test fixture: {error}"),
++        }
++    }
++}
++
++fn archive_scratch(dir: &std::path::Path) {
++    let parent = dir.parent().expect("scratch fixture parent");
++    let retention = parent.join(".deleted_files");
++    std::fs::create_dir_all(&retention).unwrap();
++    let retained = retention.join(dir.file_name().expect("scratch fixture name"));
++    assert!(!retained.exists(), "scratch backup already exists");
++    std::fs::rename(dir, retained).unwrap();
++}
++
++/// A data directory with the small lexicon's text files (and an empty rerank-protect list, which the loader reads).
++fn small_dir(name: &str) -> std::path::PathBuf {
++    let d = scratch(name);
++    for (f, t) in [("mcbpmf-data.txt", BASE), ("overlay-add.tsv", OVERLAY), ("sandhi-add.tsv", "ㄅㄚ\t捌\t-6\t0\n"), ("names-add.tsv", "ㄉㄚ\t達\t-6\t0\n"), ("variant-order.tsv", VARIANTS), ("rerank-protect.tsv", "")] {
++        std::fs::write(d.join(f), t).unwrap();
++    }
++    d
++}
++
++#[test]
++fn a_stale_file_or_other_settings_are_refused() {
++    let d = small_dir("stale");
++    let image = build_image(&d).unwrap();
++    let bin = d.join(crate::engine::LEXICON_BIN_FILE);
++    write_atomic(&bin, &image).unwrap();
++    let delta = crate::tone3::neutral_delta();
++    assert!(open(&bin, &d, true, delta, true).unwrap().is_mapped());
++    assert_eq!(open(&bin, &d, false, delta, false).err(), Some(LexbinError::Settings), "--no-names");
++    assert_eq!(open(&bin, &d, true, delta + 1.0, false).err(), Some(LexbinError::Settings), "another neutral delta");
++    // The engine's loader maps the file in the data directory, and refuses it when a source file's size changed (never the text route instead).
++    assert_eq!(crate::engine::load_lexicon_packs_detailed(&d, None).unwrap().0.core_source(), "mmap");
++    std::fs::write(d.join("sandhi-add.tsv"), "ㄅㄚ\t捌\t-6\t0\nㄅㄚ\t扒\t-7\t0\n").unwrap();
++    assert_eq!(open(&bin, &d, true, delta, false).err(), Some(LexbinError::Stale("sandhi-add.tsv")));
++    assert!(crate::engine::load_lexicon_packs_detailed(&d, None).is_err(), "a stale file fails the load");
++    // The same size, other bytes: only the evaluation CLI's hash check sees it.
++    std::fs::write(d.join("sandhi-add.tsv"), "ㄅㄚ\t捌\t-7\t0\n").unwrap();
++    assert!(open(&bin, &d, true, delta, false).is_ok(), "premise: the sizes match");
++    assert_eq!(open(&bin, &d, true, delta, true).err(), Some(LexbinError::SourceHash("sandhi-add.tsv")));
++    #[cfg(windows)]
++    assert!(crate::engine::load_lexicon_packs_detailed(&d, None).is_err(), "Windows automatically rejects a same-length change");
++    // Without the file the text route; a dangling link of that name is a file that cannot be opened, not a missing one.
++    std::fs::rename(&bin, d.join("retired.sjlx")).unwrap();
++    assert_eq!(crate::engine::load_lexicon_packs_detailed(&d, None).unwrap().0.core_source(), "text");
++    #[cfg(unix)]
++    {
++        std::os::unix::fs::symlink(d.join("no-such.sjlx"), &bin).unwrap();
++        assert!(crate::engine::load_lexicon_packs_detailed(&d, None).is_err(), "a dangling lexicon-core.sjlx link fails the load");
++        std::fs::rename(&bin, d.join("dangling.sjlx")).unwrap();
++    }
++    archive_scratch(&d);
++}
++
++/// `write_atomic` renames a new file over the target (a new inode), so a mapping of the old file keeps reading the old bytes.
++#[cfg(unix)]
++#[test]
++fn the_build_replaces_the_file_by_rename() {
++    use std::os::unix::fs::MetadataExt;
++    let d = small_dir("atomic");
++    let bin = d.join(crate::engine::LEXICON_BIN_FILE);
++    let image = build_image(&d).unwrap();
++    write_atomic(&bin, &image).unwrap();
++    let ino = std::fs::metadata(&bin).unwrap().ino();
++    let old = open(&bin, &d, true, crate::tone3::neutral_delta(), false).unwrap();
++    write_atomic(&bin, &image).unwrap();
++    assert_ne!(std::fs::metadata(&bin).unwrap().ino(), ino, "a new inode");
++    assert_eq!(old.image(), &image[..], "the old mapping still reads its bytes");
++    assert_eq!(std::fs::read(&bin).unwrap(), image);
++    assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains(".tmp")), "no temporary file left");
++    // A file already at the temporary name is not this write's: the write fails and leaves it alone.
++    let tmp = d.join(format!(".{}.tmp{}", crate::engine::LEXICON_BIN_FILE, std::process::id()));
++    std::fs::write(&tmp, b"someone else's").unwrap();
++    assert!(write_atomic(&bin, &image).is_err());
++    assert_eq!(std::fs::read(&tmp).unwrap(), b"someone else's", "the other file is kept");
++    archive_scratch(&d);
++}
++
++/// A prediction job keeps the source data immutable even after all engines and Shared holders have been released.
++#[cfg(windows)]
++#[test]
++fn windows_pred_job_retains_the_locked_image_and_sources() {
++    use crate::engine::{Engine, Key, KeyKind, Layout};
++    use crate::lm::Lm;
++    use std::sync::Arc;
++
++    let d = small_dir("windows-lease");
++    let image = build_image(&d).unwrap();
++    let bin = d.join(crate::engine::LEXICON_BIN_FILE);
++    write_atomic(&bin, &image).unwrap();
++    let lex = crate::engine::load_lexicon_packs_detailed(&d, None).unwrap().0;
++    let weak = Arc::downgrade(&lex.core);
++    let models = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("eval/golden/kn-tiny");
++    let lm = Arc::new(Lm::parse_with_classes(&std::fs::read(models.join("bigram.sjlm")).unwrap(), &std::fs::read(models.join("classes.sjc")).unwrap()).unwrap());
++    let capped = Arc::new(crate::lm::CappedLexicon::new(lex.clone(), OVERLAY, &lm, None).unwrap());
++    let mut engine = Engine::with_lexicon(lex, Layout::Standard);
++    engine.set_lm(lm, capped);
++    engine.set_pred_async(true);
++    assert_eq!(engine.lexicon_source(), "mmap");
++    engine.key(Key::ch(Layout::Standard.key_of_symbol('ㄅ').unwrap(), 0)).unwrap();
++    engine.key(Key::ch(Layout::Standard.key_of_symbol('ㄚ').unwrap(), 0)).unwrap();
++    engine.key(Key::new(KeyKind::Space)).unwrap();
++    let job = engine.take_pred_job().expect("mapped prediction job");
++    drop(engine);
++    assert!(weak.upgrade().is_some());
++
++    let paths = std::iter::once(bin).chain(SOURCES.iter().map(|file| d.join(file))).collect::<Vec<_>>();
++    for path in &paths {
++        let error = std::fs::OpenOptions::new().write(true).open(path).unwrap_err();
++        assert_eq!(error.raw_os_error(), Some(32), "sharing violation while the prediction job is live");
++        assert!(std::fs::rename(path, path.with_extension("retired")).is_err());
++    }
++    drop(job.run());
++    drop(job);
++    assert!(weak.upgrade().is_none());
++    for path in &paths {
++        assert!(std::fs::OpenOptions::new().write(true).open(path).is_ok());
++        std::fs::rename(path, path.with_extension("retired")).unwrap();
++    }
++    archive_scratch(&d);
++}
++
++// ---- the shipped data ----
++
++fn shipped() -> std::path::PathBuf {
++    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("data/lexicon")
++}
++
++/// docs/spec/lexicon-binary.md §8: the shipped core built from the text and mapped from its image are the same, field by field (the scores bit
++/// for bit); the image passes every check, round trips, and is built the same twice; the text core passes the same `validate`.
++#[test]
++#[cfg_attr(debug_assertions, ignore = "builds the shipped lexicon three times: the release core job and make test-rust run it")]
++fn the_shipped_core_mapped_equals_the_core_built_from_the_text() {
++    let dir = shipped();
++    let text = crate::engine::load_lexicon_core_text(&dir, true).unwrap();
++    text.core.validate().unwrap();
++    let image = build_image(&dir).unwrap();
++    assert_eq!(image, build_image(&dir).unwrap(), "two builds, the same bytes");
++    println!("lexbin: the shipped image is {} bytes", image.len());
++    let names = ["syl_names", "colloq_syl_names", "key_pool", "readings", "ents", "words", "by_word", "manual", "variants", "colloq", "main_ents", "overlay_bits", "overlay_extra"];
++    for (name, (off, len)) in names.iter().zip(container(&image).unwrap()) {
++        println!("lexbin: section {name} at {off}, {len} bytes");
++    }
++    assert!((image.len() as u64) * 2 <= MAX_FILE, "the cap stays at least twice the shipped file");
++    let d = scratch("shipped");
++    let bin = d.join(crate::engine::LEXICON_BIN_FILE);
++    write_atomic(&bin, &image).unwrap();
++    let mapped = open(&bin, &dir, true, crate::tone3::neutral_delta(), true).unwrap();
++    assert!(mapped.is_mapped());
++    assert_eq!(encode(mapped.to_parts(), &mapped.meta), image, "serialize(parse(f)) == f");
++    let (a, b) = (text.core.to_parts(), mapped.to_parts());
++    assert_eq!(a.syl_names, b.syl_names);
++    assert_eq!(a.syl_ids, b.syl_ids);
++    assert_eq!(a.colloq_syls, b.colloq_syls);
++    assert_eq!(a.key_pool, b.key_pool);
++    assert_eq!(a.readings, b.readings);
++    assert_eq!(a.colloq, b.colloq);
++    assert_eq!(a.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>(), b.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>());
++    assert_eq!(a.words, b.words);
++    assert_eq!(a.by_word, b.by_word);
++    assert_eq!(a.manual, b.manual);
++    assert_eq!(a.variants, b.variants);
++    assert_eq!((a.main_ents, a.max_len, a.base_pool), (b.main_ents, b.max_len, b.base_pool));
++    assert_eq!(a.overlay_bits, b.overlay_bits);
++    assert_eq!(a.overlay_extra, b.overlay_extra);
++    assert_eq!(text.core.image()[HEADER_LEN..], image[HEADER_LEN..], "the tables' bytes are the same");
++    drop(mapped);
++    archive_scratch(&d);
++}
+diff --git a/core/src/lib.rs b/core/src/lib.rs
+index 74c341d8479502be6bd5ce847d0089d54c8ec0a4..e1341b5378308b07ed559b3e502c6bfe5838146e 100644
+--- a/core/src/lib.rs
++++ b/core/src/lib.rs
+@@ -11,8 +11,10 @@ pub mod ffi;
+ pub mod fuzzy;
+ pub mod learn;
+ pub mod learn_store;
++pub mod lexbin;
+ pub mod lm;
+ pub mod mixed;
++mod sjlx_mmap;
+ pub mod predict;
+ pub mod reading;
+ pub mod tinylm;
+@@ -45,6 +47,9 @@ pub enum Error {
+     BadVariantOrder { line: usize },
+     /// A row tagged `tone3::COLLOQ_TAG` in the rows of a pack layer (row number from 1, over all the layer's rows): the core holds those rows.
+     LayerColloqRow { row: usize },
++    /// The always-on lexicon built from the text exceeds a cap of its `SJLX0001` image (docs/spec/lexicon-binary.md §4.3: the syllable names,
++    /// the manual, variant or `overlay_extra` rows, a manual or variant row's length): the kind of the cap.
++    LexiconCap(lexbin::LexbinError),
+ }
+ 
+ impl fmt::Display for Error {
+@@ -67,6 +72,7 @@ impl fmt::Display for Error {
+             Error::AcceptMismatch { row } => write!(f, "accept file does not match the rows (row {row})"),
+             Error::BadVariantOrder { line } => write!(f, "bad variant-order table (line {line})"),
+             Error::LayerColloqRow { row } => write!(f, "a colloquial row in the pack rows (row {row}): the packs may not hold them"),
++            Error::LexiconCap(e) => write!(f, "the always-on lexicon exceeds a cap of lexicon-core.sjlx ({e:?})"),
+         }
+     }
+ }
+@@ -91,9 +97,10 @@ pub struct Lexicon {
+     tol: OnceLock<fuzzy::Tolerance>,
+ }
+ 
+-/// Compact lexicon, layout in docs/spec/lexicon-and-packs.md §1.3. Syllables are interned ids; readings are sorted
+-/// id sequences with contiguous entry ranges; words live in one string pool.
+-struct Core {
++/// A core's tables as the builder makes them (layout in docs/spec/lexicon-and-packs.md §1.3): syllables are interned ids; readings are sorted
++/// id sequences with contiguous entry ranges; words live in one string pool. `Core::from_parts` writes them into one `SJLX0001` image
++/// (docs/spec/lexicon-binary.md) and reads the core from it; `Core::to_parts` decodes them back.
++struct CoreParts {
+     max_len: usize,
+     syl_ids: HashMap<String, u32>,
+     syl_names: Vec<String>,
+@@ -105,7 +112,8 @@ struct Core {
+     by_word: Vec<u32>,
+     /// The overlay rows tagged `manual`, as parsed.
+     manual: ManualSet,
+-    /// The variant-order rows (docs/spec/decoder.md §2.3) the lexicon was built with, sorted by reading index; empty without a table.
++    /// The variant-order rows (docs/spec/decoder.md §2.3) the lexicon was built with, each with its reading index, in the table's row order
++    /// (the order `lm.rs` applies them and `variant_rows` lists them); empty without a table.
+     variants: Vec<(usize, VariantRow)>,
+     /// The colloquial rows (overlay rows tagged `tone3::COLLOQ_TAG`; docs/spec/decoder.md §8.7), kept apart from everything above: their readings sorted like
+     /// `readings` (keys in `key_pool`, entries in `ents[main_ents..]`), and the syllables only they use, numbered after `syl_names`. Nothing but
+@@ -124,6 +132,84 @@ struct Core {
+     base_pool: u32,
+ }
+ 
++/// The bytes a core reads its large tables from: one `SJLX0001` image (docs/spec/lexicon-binary.md), built in memory from the text
++/// (`Core::from_parts`) or mapped read-only from `lexicon-core.sjlx` (`lexbin::open`). The mapping is unmapped with the last core that holds it.
++enum CoreBytes {
++    Owned(Box<[u8]>),
++    Mapped(sjlx_mmap::Mapped),
++}
++
++/// Where a table read in place sits in the image: its first byte and how many elements it has.
++#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
++struct Tab {
++    off: usize,
++    n: usize,
++}
++
++/// The always-on lexicon, read-only and shared (`CoreParts` is what it holds). The large tables (`readings`, `ents`, the string pool `words`,
++/// `by_word`, `colloq`, `overlay_bits`) stay in the image and each element is decoded little-endian where it is read; the syllable tables, the
++/// key pool and the small tables are decoded to the heap when the core is made (docs/spec/lexicon-binary.md §5).
++struct Core {
++    bytes: CoreBytes,
++    #[cfg(windows)]
++    windows_shipped_core: Option<Arc<Core>>,
++    #[cfg(windows)]
++    windows_sources: Vec<std::fs::File>,
++    max_len: usize,
++    syl_ids: HashMap<String, u32>,
++    syl_names: Vec<String>,
++    key_pool: Box<[u32]>,
++    readings: Tab,
++    ents: Tab,
++    words: Tab,
++    by_word: Tab,
++    manual: ManualSet,
++    variants: Vec<(usize, VariantRow)>,
++    colloq: Tab,
++    colloq_syls: HashMap<String, u32>,
++    main_ents: usize,
++    overlay_bits: Tab,
++    overlay_extra: Box<[Box<str>]>,
++    base_pool: u32,
++    /// The image's header fields that are not tables (docs/spec/lexicon-binary.md §2).
++    meta: lexbin::Meta,
++}
++
++/// `slice::binary_search_by` over the indices `0..n` (a table read in place is no slice). The keys it is used on are unique, so the answer is
++/// the one `binary_search_by` gives.
++fn search(n: usize, cmp: impl Fn(usize) -> std::cmp::Ordering) -> Result<usize, usize> {
++    let (mut lo, mut hi) = (0, n);
++    while lo < hi {
++        let m = lo + (hi - lo) / 2;
++        match cmp(m) {
++            std::cmp::Ordering::Less => lo = m + 1,
++            std::cmp::Ordering::Greater => hi = m,
++            std::cmp::Ordering::Equal => return Ok(m),
++        }
++    }
++    Err(lo)
++}
++
++/// `slice::partition_point` over the indices `0..n`.
++fn partition(n: usize, pred: impl Fn(usize) -> bool) -> usize {
++    let (mut lo, mut hi) = (0, n);
++    while lo < hi {
++        let m = lo + (hi - lo) / 2;
++        if pred(m) { lo = m + 1 } else { hi = m }
++    }
++    lo
++}
++
++/// Little-endian reads; a range past the end reads as zeros (a validated image never asks for one).
++#[inline]
++fn le32(b: &[u8], at: usize) -> u32 {
++    u32::from_le_bytes(b.get(at..at + 4).and_then(|s| s.try_into().ok()).unwrap_or([0; 4]))
++}
++#[inline]
++fn le64(b: &[u8], at: usize) -> u64 {
++    u64::from_le_bytes(b.get(at..at + 8).and_then(|s| s.try_into().ok()).unwrap_or([0; 8]))
++}
++
+ /// The rows of the enabled packs over a `Core` (docs/spec/lexicon-and-packs.md §1.1): every reading whose entry list differs from the core's
+ /// (it holds a pack row, or a core entry there has the string of a pack word, which the cap then treats differently) is kept whole here, sorted as
+ /// the lexicon built from one text sorts it. Nothing in the core is copied but the entries of those readings. The evaluation CLI's
+@@ -281,14 +367,14 @@ impl VariantOrder {
+     }
+ }
+ 
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ struct Reading {
+     key_off: u32,
+     key_len: u32,
+     start: u32,
+ }
+ 
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, Debug)]
+ struct Ent {
+     off: u32,
+     len: u32,
+@@ -374,7 +460,9 @@ impl Builder {
+         if word.chars().count() != reading.split('-').count() {
+             return;
+         }
+-        let Ok(score) = score.parse::<f64>() else {
++        // A score that is not a finite number (`parse` takes `NaN` and `inf`) is refused like any other bad score: the image check refuses
++        // it too (docs/spec/lexicon-binary.md §4, invariant 16), and a NaN is no total order for the sorts below.
++        let Some(score) = score.parse::<f64>().ok().filter(|s| s.is_finite()) else {
+             self.bad_base = Some(Error::BadScore { token_len: score.chars().count() });
+             return;
+         };
+@@ -432,7 +520,8 @@ fn overlay_row(line: &str) -> Option<(&str, &str, f64, &str)> {
+     let (Some(r), Some(w), Some(s), Some(tag), None) = (it.next(), it.next(), it.next(), it.next(), it.next()) else {
+         return None;
+     };
+-    Some((r, w, s.parse().ok()?, tag))
++    // A score that is not a finite number makes the row a bad row (as in `Builder::feed_base_line`).
++    Some((r, w, s.parse::<f64>().ok().filter(|s| s.is_finite())?, tag))
+ }
+ 
+ /// The tag of the rows `ManualSet` collects (tools/build_overlay.py puts overlay-manual.tsv in with it).
+@@ -728,48 +817,148 @@ impl Builder {
+             ents.push(*ent);
+         }
+         drop(rows);
+-        let mut core = Core { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual, variants: Vec::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice(), base_pool };
+-        core.words.shrink_to_fit();
++        let mut core = CoreParts { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual, variants: Vec::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice(), base_pool };
+         core.variants = variants.map_or(&[][..], |v| &v.rows[..]).iter().filter_map(|(_, v)| Some((core.find(&core.ids(&v.reading))?, v.clone()))).collect();
+-        Ok(Lexicon::over(Arc::new(core)))
++        Ok(Lexicon::over(Arc::new(Core::from_parts(core)?)))
++    }
++}
++
++impl CoreParts {
++    fn key_of(&self, r: &Reading) -> &[u32] {
++        &self.key_pool[r.key_off as usize..(r.key_off + r.key_len) as usize]
++    }
++    fn ids(&self, syls: &[String]) -> Vec<u32> {
++        syls.iter().map(|s| self.syl_ids.get(s).copied().unwrap_or(u32::MAX)).collect()
++    }
++    fn find(&self, ids: &[u32]) -> Option<usize> {
++        self.readings.binary_search_by(|r| self.key_of(r).cmp(ids)).ok()
+     }
+ }
+ 
+ impl Core {
++    /// The core of `parts`, its tables written into one in-memory image (the text route; no file, no hash checked). The tables are consumed
++    /// while the image is written (`encode_unhashed`). Text past a cap that `lexbin::decode` counts (or an image past `MAX_FILE`, `LexiconCap(Size)`
++    /// from `container`) is an error. The text route never runs `Core::validate`: the invariants only it checks (a reading of over 64
++    /// syllables, a syllable name over 32 bytes or with a control character) are enforced by `lexbin build` and by loading a file.
++    fn from_parts(parts: CoreParts) -> Result<Core, Error> {
++        let max_len = parts.max_len;
++        let image = lexbin::encode_unhashed(parts, &lexbin::Meta::default());
++        let core = lexbin::decode(CoreBytes::Owned(image.into_boxed_slice())).map_err(Error::LexiconCap)?;
++        debug_assert_eq!(core.max_len, max_len, "the decoded max_len is the builder's");
++        Ok(core)
++    }
++    /// Whether the image is a mapped file (`lexicon: source=mmap`) rather than built from the text in memory.
++    fn is_mapped(&self) -> bool {
++        matches!(self.bytes, CoreBytes::Mapped(_))
++    }
++    #[inline]
++    fn b(&self) -> &[u8] {
++        match &self.bytes {
++            CoreBytes::Owned(b) => b,
++            CoreBytes::Mapped(m) => m,
++        }
++    }
++    fn n_readings(&self) -> usize {
++        self.readings.n
++    }
++    fn n_ents(&self) -> usize {
++        self.ents.n
++    }
++    fn n_words(&self) -> usize {
++        self.by_word.n
++    }
++    fn n_colloq(&self) -> usize {
++        self.colloq.n
++    }
++    fn pool_len(&self) -> usize {
++        self.words.n
++    }
++    #[inline]
++    fn reading_in(&self, t: Tab, i: usize) -> Reading {
++        let (b, at) = (self.b(), t.off + i * 12);
++        Reading { key_off: le32(b, at), key_len: le32(b, at + 4), start: le32(b, at + 8) }
++    }
++    #[inline]
++    fn reading(&self, i: usize) -> Reading {
++        self.reading_in(self.readings, i)
++    }
++    #[inline]
++    fn colloq_reading(&self, i: usize) -> Reading {
++        self.reading_in(self.colloq, i)
++    }
++    #[inline]
++    fn ent(&self, p: usize) -> Ent {
++        let (b, at) = (self.b(), self.ents.off + p * 16);
++        Ent { off: le32(b, at), len: le32(b, at + 4), score: f64::from_bits(le64(b, at + 8)) }
++    }
++    #[inline]
++    fn by_word_at(&self, i: usize) -> u32 {
++        le32(self.b(), self.by_word.off + i * 4)
++    }
++    /// The bytes of the pool at (`off`, `len`); empty for a range outside the pool (a validated image has none).
++    #[inline]
++    fn pool_bytes(&self, off: u32, len: u32) -> &[u8] {
++        let (off, len) = (off as usize, len as usize);
++        if off + len > self.words.n {
++            return &[];
++        }
++        self.b().get(self.words.off + off..self.words.off + off + len).unwrap_or(&[])
++    }
++    /// The string of the pool at (`off`, `len`), checked as UTF-8 here; empty when it is none (a validated image has none).
++    #[inline]
++    fn pool_str(&self, off: u32, len: u32) -> &str {
++        std::str::from_utf8(self.pool_bytes(off, len)).unwrap_or("")
++    }
++    #[inline]
++    fn word_bytes(&self, p: usize) -> &[u8] {
++        let e = self.ent(p);
++        self.pool_bytes(e.off, e.len)
++    }
+     fn word(&self, p: usize) -> &str {
+-        let e = &self.ents[p];
+-        &self.words[e.off as usize..(e.off + e.len) as usize]
++        let e = self.ent(p);
++        self.pool_str(e.off, e.len)
+     }
+     fn key_of(&self, r: &Reading) -> &[u32] {
+-        &self.key_pool[r.key_off as usize..(r.key_off + r.key_len) as usize]
++        self.key_pool.get(r.key_off as usize..r.key_off as usize + r.key_len as usize).unwrap_or(&[])
+     }
+     fn ids(&self, syls: &[String]) -> Vec<u32> {
+         syls.iter().map(|s| self.syl_ids.get(s).copied().unwrap_or(u32::MAX)).collect()
+     }
+     fn find(&self, ids: &[u32]) -> Option<usize> {
+-        self.readings.binary_search_by(|r| self.key_of(r).cmp(ids)).ok()
++        search(self.readings.n, |i| self.key_of(&self.reading(i)).cmp(ids)).ok()
+     }
+     fn range(&self, r: usize) -> std::ops::Range<usize> {
+-        let end = self.readings.get(r + 1).map_or(self.main_ents, |n| n.start as usize);
+-        self.readings[r].start as usize..end
++        let end = if r + 1 < self.readings.n { self.reading(r + 1).start as usize } else { self.main_ents };
++        self.reading(r).start as usize..end
++    }
++    /// The entry range of colloquial reading `i`.
++    fn colloq_range_of(&self, i: usize) -> std::ops::Range<usize> {
++        let end = if i + 1 < self.colloq.n { self.colloq_reading(i + 1).start as usize } else { self.ents.n };
++        self.colloq_reading(i).start as usize..end
++    }
++    /// The `by_word` index of `w`.
++    fn word_index(&self, w: &str) -> Result<usize, usize> {
++        search(self.by_word.n, |i| self.word_bytes(self.by_word_at(i) as usize).cmp(w.as_bytes()))
+     }
+     fn winner(&self, w: &str) -> Option<usize> {
+-        let i = self.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)).ok()?;
+-        Some(self.by_word[i] as usize)
++        self.word_index(w).ok().map(|i| self.by_word_at(i) as usize)
++    }
++    fn overlay_bit(&self, wi: usize) -> bool {
++        le64(self.b(), self.overlay_bits.off + wi / 64 * 8) >> (wi % 64) & 1 == 1
+     }
+     /// Whether a base row (a row of the first text, before any overlay) has `w`. The scan over the entries (a word whose winning row is an overlay
+     /// row may still have a base row) is the rare path: it is taken for a word a pack and the core both have.
+     fn in_base(&self, w: &str) -> bool {
+         match self.winner(w) {
+             None => false,
+-            Some(p) if self.ents[p].off < self.base_pool => true,
+-            Some(_) => self.ents[..self.main_ents].iter().any(|e| e.off < self.base_pool && &self.words[e.off as usize..(e.off + e.len) as usize] == w),
++            Some(p) if self.ent(p).off < self.base_pool => true,
++            Some(_) => (0..self.main_ents).map(|p| self.ent(p)).any(|e| e.off < self.base_pool && self.pool_bytes(e.off, e.len) == w.as_bytes()),
+         }
+     }
+     /// `Lexicon::is_overlay_only` for the core alone.
+     fn is_overlay_only(&self, w: &str) -> bool {
+-        match self.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)) {
+-            Ok(wi) => bit(&self.overlay_bits, wi),
++        match self.word_index(w) {
++            Ok(wi) => self.overlay_bit(wi),
+             Err(_) => self.overlay_extra.binary_search_by(|x| (**x).cmp(w)).is_ok(),
+         }
+     }
+@@ -824,8 +1013,8 @@ impl Lexicon {
+         if input.is_empty() {
+             return Ok(self.core_view());
+         }
+-        let (n, cw) = (core.ents.len(), core.words.len() as u32);
+-        let mut l = Layer { syl_ids: HashMap::new(), syl_names: Vec::new(), key_pool: Vec::new(), readings: Vec::new(), over: Vec::new(), over_bits: vec![0; core.readings.len().div_ceil(64)], ents: Vec::new(), src: Vec::new(), words: String::new(), by_word: Vec::new(), overlay_bits: Vec::new(), hit: HashMap::new(), flags: Vec::new(), single: false, over_words: vec![0; core.by_word.len().div_ceil(64)], filter: vec![0; FILTER_BITS / 64] };
++        let (n, cw) = (core.n_ents(), core.pool_len() as u32);
++        let mut l = Layer { syl_ids: HashMap::new(), syl_names: Vec::new(), key_pool: Vec::new(), readings: Vec::new(), over: Vec::new(), over_bits: vec![0; core.n_readings().div_ceil(64)], ents: Vec::new(), src: Vec::new(), words: String::new(), by_word: Vec::new(), overlay_bits: Vec::new(), hit: HashMap::new(), flags: Vec::new(), single: false, over_words: vec![0; core.n_words().div_ceil(64)], filter: vec![0; FILTER_BITS / 64] };
+         // The rows, in file order: (key offset, key length) into `keys`, and the entry (its string in the layer's pool).
+         let (mut rows, mut keys): (Vec<(u32, u32, Ent)>, Vec<u32>) = (Vec::new(), Vec::new());
+         let (mut bad_row, mut manual, mut new_names) = (None, core.manual.clone(), Vec::new());
+@@ -871,7 +1060,7 @@ impl Lexicon {
+         };
+         let lwords = std::mem::take(&mut l.words);
+         let str_at = |e: &Ent| -> &str {
+-            if e.off < cw || e.len == 0 { &core.words[e.off as usize..(e.off + e.len) as usize] } else { &lwords[(e.off - cw) as usize..(e.off - cw + e.len) as usize] }
++            if e.off < cw || e.len == 0 { core.pool_str(e.off, e.len) } else { &lwords[(e.off - cw) as usize..(e.off - cw + e.len) as usize] }
+         };
+         // Rows grouped by reading (stable: file order inside a group); a group is a core reading the layer replaces, or a reading of its own.
+         let mut order: Vec<u32> = (0..rows.len() as u32).collect();
+@@ -886,8 +1075,8 @@ impl Lexicon {
+                 e += 1;
+             }
+             let k = key(order[s]);
+-            rp = gallop(rp, core.readings.len(), |i| core.key_of(&core.readings[i]) < k);
+-            if rp < core.readings.len() && core.key_of(&core.readings[rp]) == k {
++            rp = gallop(rp, core.n_readings(), |i| core.key_of(&core.reading(i)) < k);
++            if rp < core.n_readings() && core.key_of(&core.reading(rp)) == k {
+                 over.insert(rp, order[s..e].to_vec());
+             } else {
+                 fresh.push(&order[s..e]);
+@@ -913,13 +1102,13 @@ impl Lexicon {
+         let mut wp = 0;
+         for &(s, _) in &runs {
+             let w = word(by_w[s]);
+-            wp = gallop(wp, core.by_word.len(), |i| core.word(core.by_word[i] as usize) < w);
+-            if wp < core.by_word.len() && core.word(core.by_word[wp] as usize) == w {
++            wp = gallop(wp, core.n_words(), |i| core.word_bytes(core.by_word_at(i) as usize) < w.as_bytes());
++            if wp < core.n_words() && core.word_bytes(core.by_word_at(wp) as usize) == w.as_bytes() {
+                 hit.insert(w);
+             }
+         }
+         if !hit.is_empty() {
+-            for r in 0..core.readings.len() {
++            for r in 0..core.n_readings() {
+                 if core.range(r).any(|p| hit.contains(core.word(p))) {
+                     over.entry(r).or_default();
+                 }
+@@ -950,7 +1139,7 @@ impl Lexicon {
+             }
+         };
+         for (&r, packed) in &over {
+-            let mut list: Vec<(Ent, u32, u32)> = core.range(r).map(|p| (core.ents[p], p as u32, u32::MAX)).collect();
++            let mut list: Vec<(Ent, u32, u32)> = core.range(r).map(|p| (core.ent(p), p as u32, u32::MAX)).collect();
+             // Back to file order (the pool grows in file order), what the one-text parse sorts from. The entries are already best first, so
+             // only a score that is not a number can make the stable sort below answer differently without this.
+             list.sort_by_key(|x| x.0.off);
+@@ -999,24 +1188,25 @@ impl Lexicon {
+         let mut over_words = std::mem::take(&mut l.over_words);
+         for (i, &src) in l.src.iter().enumerate().filter(|(_, &s)| s != u32::MAX) {
+             let w = core.word(src as usize);
+-            let at = core.by_word.binary_search_by(|&p| core.word(p as usize).cmp(w)).expect("a core entry's word");
++            let at = core.word_index(w).expect("a core entry's word");
+             over_words[at / 64] |= 1 << (at % 64);
+-            if core.by_word[at] == src && !redo.contains(w) {
++            if core.by_word_at(at) == src && !redo.contains(w) {
+                 others.push((n + i) as u32);
+             }
+         }
+         for w in &redo {
+-            let at = core.by_word.binary_search_by(|&p| core.word(p as usize).cmp(w)).expect("a word of both parts");
++            let at = core.word_index(w).expect("a word of both parts");
+             over_words[at / 64] |= 1 << (at % 64);
+         }
+         l.over_words = over_words;
+         if !redo.is_empty() {
+             // (pool offset, score, position): the first maximum in file order wins.
+             let mut all: HashMap<&str, Vec<(u32, f64, u32)>> = HashMap::new();
+-            for r in (0..core.readings.len()).filter(|&r| !bit(&l.over_bits, r)) {
++            for r in (0..core.n_readings()).filter(|&r| !bit(&l.over_bits, r)) {
+                 for p in core.range(r) {
+                     if let Some(&w) = redo.get(core.word(p)) {
+-                        all.entry(w).or_default().push((core.ents[p].off, core.ents[p].score, p as u32));
++                        let e = core.ent(p);
++                        all.entry(w).or_default().push((e.off, e.score, p as u32));
+                     }
+                 }
+             }
+@@ -1122,7 +1312,7 @@ impl Lexicon {
+ 
+     /// How many entry positions the core has: positions from here on are the layer's.
+     pub(crate) fn core_ents(&self) -> usize {
+-        self.core.ents.len()
++        self.core.n_ents()
+     }
+     /// The layer's entries (file scores, each reading best first) and, per entry, the core position it copies (`u32::MAX`: a pack row).
+     pub(crate) fn layer_ents(&self) -> (&[Ent], &[u32]) {
+@@ -1146,32 +1336,35 @@ impl Lexicon {
+     pub fn layer_has_single(&self) -> bool {
+         self.layer.as_ref().is_some_and(|l| l.single)
+     }
+-    /// The core's entries (file scores, each reading best first).
+-    pub(crate) fn core_ent_list(&self) -> &[Ent] {
+-        &self.core.ents
++    /// The core's entry at position `p` (`p < core_ents()`; file score, each reading best first), decoded from the image.
++    pub(crate) fn core_ent(&self, p: usize) -> Ent {
++        self.core.ent(p)
++    }
++    /// Where this lexicon's core came from: `mmap` (a mapped `lexicon-core.sjlx`) or `text` (built from the text files).
++    pub fn core_source(&self) -> &'static str {
++        if self.core.is_mapped() { "mmap" } else { "text" }
+     }
+     /// The reading indices whose entries are the layer's: the core readings it replaces, then its own.
+     pub(crate) fn layer_readings(&self) -> impl Iterator<Item = usize> + '_ {
+-        let rc = self.core.readings.len();
++        let rc = self.core.n_readings();
+         self.layer.iter().flat_map(move |l| l.over.iter().map(|o| o.0 as usize).chain(rc..rc + l.readings.len()))
+     }
+     /// Whether the layer holds the entries of reading `r`.
+     pub(crate) fn in_layer(&self, r: usize) -> bool {
+-        self.layer.as_ref().is_some_and(|l| r >= self.core.readings.len() || bit(&l.over_bits, r))
++        self.layer.as_ref().is_some_and(|l| r >= self.core.n_readings() || bit(&l.over_bits, r))
+     }
+     pub(crate) fn has_layer(&self) -> bool {
+         self.layer.is_some()
+     }
+-    fn ent(&self, p: usize) -> &Ent {
+-        let n = self.core.ents.len();
+-        if p < n { &self.core.ents[p] } else { &self.layer.as_ref().expect("a layer entry position")
+-            .ents[p - n] }
++    fn ent(&self, p: usize) -> Ent {
++        let n = self.core.n_ents();
++        if p < n { self.core.ent(p) } else { self.layer.as_ref().expect("a layer entry position").ents[p - n] }
+     }
+     /// The string at a pool offset: the core's pool, or the layer's past its end.
+     pub(crate) fn str_at(&self, off: u32, len: u32) -> &str {
+-        let cw = self.core.words.len() as u32;
++        let cw = self.core.pool_len() as u32;
+         if off < cw || len == 0 {
+-            &self.core.words[off as usize..(off + len) as usize]
++            self.core.pool_str(off, len)
+         } else {
+             &self.layer.as_ref().expect("a layer string offset").words[(off - cw) as usize..(off - cw + len) as usize]
+         }
+@@ -1181,12 +1374,12 @@ impl Lexicon {
+         self.str_at(e.off, e.len)
+     }
+     pub(crate) fn n_readings(&self) -> usize {
+-        self.core.readings.len() + self.layer.as_ref().map_or(0, |l| l.readings.len())
++        self.core.n_readings() + self.layer.as_ref().map_or(0, |l| l.readings.len())
+     }
+     pub(crate) fn key_of(&self, r: usize) -> &[u32] {
+-        let rc = self.core.readings.len();
++        let rc = self.core.n_readings();
+         if r < rc {
+-            self.core.key_of(&self.core.readings[r])
++            self.core.key_of(&self.core.reading(r))
+         } else {
+             let l = self.layer.as_ref().expect("a layer reading index");
+             let x = &l.readings[r - rc];
+@@ -1209,13 +1402,13 @@ impl Lexicon {
+         }
+         let l = self.layer.as_ref().filter(|l| bit(&l.filter, key_hash(ids)))?;
+         let at = |x: &Reading| &l.key_pool[x.key_off as usize..(x.key_off + x.key_len) as usize];
+-        l.readings.binary_search_by(|x| at(x).cmp(ids)).ok().map(|i| self.core.readings.len() + i)
++        l.readings.binary_search_by(|x| at(x).cmp(ids)).ok().map(|i| self.core.n_readings() + i)
+     }
+     pub(crate) fn range(&self, r: usize) -> std::ops::Range<usize> {
+-        let (c, n) = (&self.core, self.core.ents.len());
++        let (c, n) = (&self.core, self.core.n_ents());
+         match &self.layer {
+-            Some(l) if r >= c.readings.len() => {
+-                let i = r - c.readings.len();
++            Some(l) if r >= c.n_readings() => {
++                let i = r - c.n_readings();
+                 n + l.readings[i].start as usize..n + l.readings.get(i + 1).map_or(l.ents.len(), |x| x.start as usize)
+             }
+             Some(l) if bit(&l.over_bits, r) => {
+@@ -1228,14 +1421,14 @@ impl Lexicon {
+     /// The entry positions of the colloquial rows under the typed reading `syls` (docs/spec/decoder.md §8.7); `None` when it has none. The one way to them:
+     /// the caller is who knows the switch (`Engine::set_tone3`, `--no-tone3`).
+     pub(crate) fn colloq_range(&self, syls: &[String]) -> Option<std::ops::Range<usize>> {
+-        if self.core.colloq.is_empty() {
++        if self.core.n_colloq() == 0 {
+             return None;
+         }
+         let c = &self.core;
+         // The core's own two syllable numberings: a syllable that only a pack has is no syllable of a colloquial row.
+         let ids: Vec<u32> = syls.iter().map(|s| c.syl_ids.get(s).or_else(|| c.colloq_syls.get(s)).copied().unwrap_or(u32::MAX)).collect();
+-        let i = c.colloq.binary_search_by(|r| c.key_of(r).cmp(&ids)).ok()?;
+-        Some(c.colloq[i].start as usize..c.colloq.get(i + 1).map_or(c.ents.len(), |n| n.start as usize))
++        let i = search(c.n_colloq(), |i| c.key_of(&c.colloq_reading(i)).cmp(&ids)).ok()?;
++        Some(c.colloq_range_of(i))
+     }
+     /// Whether `w` came in through overlay-add.tsv or an enabled pack and mcbpmf-data.txt lacks it: the words the colloquial term's k counts
+     /// (`colloquial::Colloquial::k`). Sandhi, names and `--extra-overlay` rows do not count. The layer's own table first, then the core's.
+@@ -1254,7 +1447,7 @@ impl Lexicon {
+         let c = &self.core;
+         let name = |s: u32| c.syl_names.get(s as usize).cloned().or_else(|| c.colloq_syls.iter().find(|&(_, &i)| i == s).map(|(n, _)| n.clone())).expect("a colloquial syllable");
+         let mut rows: Vec<(Vec<String>, String)> = self.colloq_ranges().enumerate().flat_map(|(i, range)| {
+-            let key: Vec<String> = c.key_of(&c.colloq[i]).iter().map(|&s| name(s)).collect();
++            let key: Vec<String> = c.key_of(&c.colloq_reading(i)).iter().map(|&s| name(s)).collect();
+             range.map(move |p| (key.clone(), self.word(p).to_string()))
+         }).collect();
+         // By the readings' text (the readings are in the order of their syllable numbers, which differ by design); a reading's own rows keep their order.
+@@ -1264,7 +1457,7 @@ impl Lexicon {
+     /// The entry ranges of all colloquial readings (for `CappedLexicon`, which caps their words like any other).
+     pub(crate) fn colloq_ranges(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+         let c = &self.core;
+-        (0..c.colloq.len()).map(move |i| c.colloq[i].start as usize..c.colloq.get(i + 1).map_or(c.ents.len(), |n| n.start as usize))
++        (0..c.n_colloq()).map(move |i| c.colloq_range_of(i))
+     }
+     /// `entries` with the colloquial rows of `key` too when `colloq` (the switch on), in one list, best first (a tie keeps the plain entry first).
+     pub fn entries_with(&self, key: &[String], colloq: bool) -> Vec<(&str, f64)> {
+@@ -1286,10 +1479,10 @@ impl Lexicon {
+     fn winner(&self, w: &str) -> Option<usize> {
+         let c = &self.core;
+         let mine = |l: &Layer| l.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)).ok().map(|i| l.by_word[i] as usize);
+-        match (c.by_word.binary_search_by(|&p| c.word(p as usize).cmp(w)), &self.layer) {
++        match (c.word_index(w), &self.layer) {
+             // The bit is set for every copied core entry's word; the layer's table has it only when a copy (or a row) is the winner.
+-            (Ok(i), Some(l)) if bit(&l.over_words, i) => mine(l).or(Some(c.by_word[i] as usize)),
+-            (Ok(i), _) => Some(c.by_word[i] as usize),
++            (Ok(i), Some(l)) if bit(&l.over_words, i) => mine(l).or(Some(c.by_word_at(i) as usize)),
++            (Ok(i), _) => Some(c.by_word_at(i) as usize),
+             (Err(_), l) => l.as_ref().and_then(mine),
+         }
+     }
+@@ -1298,17 +1491,17 @@ impl Lexicon {
+     /// layer's own words (the layer's `by_word` index after the core's count). A dense number per distinct word, equal for equal words.
+     pub(crate) fn find_wix(&self, w: &str) -> Option<u32> {
+         let c = &self.core;
+-        if let Ok(i) = c.by_word.binary_search_by(|&p| c.word(p as usize).cmp(w)) {
++        if let Ok(i) = c.word_index(w) {
+             return Some(i as u32);
+         }
+         let l = self.layer.as_ref()?;
+-        l.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)).ok().map(|i| (c.by_word.len() + i) as u32)
++        l.by_word.binary_search_by(|&p| self.word(p as usize).cmp(w)).ok().map(|i| (c.n_words() + i) as u32)
+     }
+     pub(crate) fn word_by_wix(&self, wix: u32) -> &str {
+         let (c, wix) = (&self.core, wix as usize);
+         match &self.layer {
+-            Some(l) if wix >= c.by_word.len() => self.word(l.by_word[wix - c.by_word.len()] as usize),
+-            _ => c.word(c.by_word[wix] as usize),
++            Some(l) if wix >= c.n_words() => self.word(l.by_word[wix - c.n_words()] as usize),
++            _ => c.word(c.by_word_at(wix) as usize),
+         }
+     }
+     pub(crate) fn reading_syl_ids(&self, r: usize) -> &[u32] {
+@@ -1316,21 +1509,21 @@ impl Lexicon {
+     }
+     /// The number of distinct words of the core (the length of the core's word bits, `CapMask`).
+     pub(crate) fn core_word_count(&self) -> usize {
+-        self.core.by_word.len()
++        self.core.n_words()
+     }
+     pub(crate) fn main_ents(&self) -> usize {
+         self.core.main_ents
+     }
+     fn reading_of(&self, p: usize) -> usize {
+-        let (c, n) = (&self.core, self.core.ents.len());
++        let (c, n) = (&self.core, self.core.n_ents());
+         if p < n {
+-            return c.readings.partition_point(|r| r.start as usize <= p) - 1;
++            return partition(c.n_readings(), |i| c.reading(i).start as usize <= p) - 1;
+         }
+         let (l, q) = (self.layer.as_ref().expect("a layer entry position"), (p - n) as u32);
+         if q < l.readings.first().map_or(l.ents.len() as u32, |r| r.start) {
+             l.over[l.over.partition_point(|o| o.1 <= q) - 1].0 as usize
+         } else {
+-            c.readings.len() + l.readings.partition_point(|r| r.start <= q) - 1
++            c.n_readings() + l.readings.partition_point(|r| r.start <= q) - 1
+         }
+     }
+     /// The one-syllable readings: (syllable id, entry positions).
+diff --git a/core/src/lm.rs b/core/src/lm.rs
+index 6cc70cafcfdac76f6d73f1d687b93a2f832342bf..05fbb635e591ca2ff9e013e77d6bc8b1d55615f2 100644
+--- a/core/src/lm.rs
++++ b/core/src/lm.rs
+@@ -1107,7 +1107,7 @@ impl CappedCore {
+     /// forced, or a generated one (the unseen ceiling); `has_pack` is whether there is any pack word (`pack` bits are kept only then).
+     fn capped(base: &Lexicon, lm: &Lm, demote: Option<&Demote>, unseen_ceil: Option<f64>, has_pack: bool, flags: impl Fn(&str) -> WordFlags) -> CappedCore {
+         assert!(!base.has_layer(), "the capped core is built on the lexicon's core view");
+-        let mut ents = base.core_ent_list().to_vec();
++        let mut ents: Vec<crate::Ent> = (0..base.core_ents()).map(|p| base.core_ent(p)).collect();
+         let mut bits = PartBits::new(ents.len(), has_pack, unseen_ceil.is_some());
+         // The colloquial rows' words are capped like any other (their ranges follow the readings').
+         let ranges = (0..base.n_readings()).map(|r| base.range(r)).chain(base.colloq_ranges());
+@@ -1386,16 +1386,19 @@ impl CappedLexicon {
+ fn main_list(base: &Lexicon, core: &CappedCore, layer: Option<&CappedLayer>, r: usize, lm: &Lm) -> Vec<crate::Ent> {
+     let (range, n) = (base.range(r), core.ents.len());
+     // The part the reading's entries are in: its capped entries, its file-score entries, its bit vectors, and where its positions start.
+-    let (capped, file, overlay_bits, pack_bits, ceil_bits, shift) = match layer {
+-        Some(l) if range.start >= n => (&l.ents[..], base.layer_ents().0, &l.overlay_bits, &l.pack_bits, &l.ceil_bits, n),
+-        _ => (&core.ents[..], base.core_ent_list(), &core.overlay_bits, &core.pack_bits, &core.ceil_bits, 0),
++    let in_layer = matches!(layer, Some(_) if range.start >= n);
++    let (capped, overlay_bits, pack_bits, ceil_bits, shift) = match layer {
++        Some(l) if in_layer => (&l.ents[..], &l.overlay_bits, &l.pack_bits, &l.ceil_bits, n),
++        _ => (&core.ents[..], &core.overlay_bits, &core.pack_bits, &core.ceil_bits, 0),
+     };
++    // The file-score entry at a position of the part: the layer's own list, or the core's image, one entry at a time.
++    let file = |p: usize| if in_layer { base.layer_ents().0[p] } else { base.core_ent(p) };
+     let range = range.start - shift..range.end - shift;
+     // The bits are set per position; the capped entries permute positions only within a reading, so `range` covers the same bits.
+     let mut list: Vec<crate::Ent> = if !pack_bits.is_empty() && range.clone().any(|p| bit(pack_bits, p)) {
+         let mut l: Vec<crate::Ent> = range
+             .map(|p| {
+-                let b = file[p];
++                let b = file(p);
+                 crate::Ent { score: if bit(overlay_bits, p) { capped_score(lm, b.score, base.str_at(b.off, b.len), core.unseen_ceil.filter(|_| bit(ceil_bits, p))) } else { b.score }, ..b }
+             })
+             .collect();
+@@ -2999,7 +3002,7 @@ mod tests {
+         let new = CappedLexicon::layered(layered.clone(), Arc::new(capped_core.unwrap()), &lm, None).unwrap();
+         assert_same_capped(&old, &new, &lm, "colloquial words, crlf");
+         // the cases are in play: the capping changed scores; the forced word is kept apart and the unseen pack word is not capped
+-        assert_ne!(old.core.ents.iter().map(|e| e.score.to_bits()).collect::<Vec<_>>(), one.core.ents.iter().map(|e| e.score.to_bits()).collect::<Vec<_>>(), "capped");
++        assert_ne!(old.core.ents.iter().map(|e| e.score.to_bits()).collect::<Vec<_>>(), (0..one.core_ents()).map(|p| one.core_ent(p).score.to_bits()).collect::<Vec<_>>(), "capped");
+         // measured: the overlay words at entry positions (the words of the overlay, names and pack files, over every entry that holds one; the colloquial rows included)
+         assert!(ones(&old.core.overlay_bits) == 12 && ones(&old.core.pack_bits) == 2, "overlay {} pack {}", ones(&old.core.overlay_bits), ones(&old.core.pack_bits));
+         assert!(old.is_pack("占") && !old.is_pack("站") && new.is_pack("占") && !new.is_pack("站"));
+diff --git a/core/src/sjlx_mmap.rs b/core/src/sjlx_mmap.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc8ab942800fe6fd5d000c8c6c3a2be3d64a8ffe
+--- /dev/null
++++ b/core/src/sjlx_mmap.rs
+@@ -0,0 +1,119 @@
++//! Bounded read-only file mapping for the SJLX lexicon image.
++#![deny(unsafe_op_in_unsafe_fn)]
++
++use std::{ffi::c_void, ops::Deref, path::Path};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum MapError {
++    Io,
++    Empty,
++    TooLarge,
++}
++
++fn checked_len(len: u64, max: Option<u64>) -> Result<usize, MapError> {
++    if len == 0 { return Err(MapError::Empty); }
++    if len > isize::MAX as u64 || max.is_some_and(|cap| len > cap) {
++        return Err(MapError::TooLarge);
++    }
++    Ok(len as usize)
++}
++
++pub(crate) struct Mapped {
++    ptr: *mut c_void,
++    len: usize,
++    // Keep the handle that denies sharing for writes and deletes alive until after unmapping.
++    #[cfg(windows)]
++    _file: std::fs::File,
++}
++
++// SAFETY: every view is read-only, remains valid until drop, and the bytes are stable
++// under the caller's Unix contract or the retained Windows file handle.
++unsafe impl Send for Mapped {}
++unsafe impl Sync for Mapped {}
++
++/// An immutable Windows disk file owned by the mapping or a dependent source hash.
++#[cfg(windows)]
++pub(crate) fn open_read_shared(path: &Path) -> Result<std::fs::File, MapError> {
++    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
++    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_SHARE_READ, FILE_TYPE_DISK};
++    let file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).map_err(|_| MapError::Io)?;
++    // SAFETY: `file` owns this handle and is not closed while it is queried.
++    if !file.metadata().map_err(|_| MapError::Io)?.is_file() || unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK {
++        return Err(MapError::Io);
++    }
++    Ok(file)
++}
++
++impl Mapped {
++    /// # Safety
++    /// On Unix the caller must ensure the mapped file is never truncated or modified
++    /// in place. Replacing it by renaming a different inode leaves this view intact.
++    #[cfg(unix)]
++    pub(crate) unsafe fn open_bounded(path: &Path, max: Option<u64>) -> Result<Self, MapError> {
++        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
++        #[cfg(target_os = "linux")]
++        const O_NONBLOCK: i32 = 0o4000;
++        #[cfg(not(target_os = "linux"))]
++        const O_NONBLOCK: i32 = 0x0004; // macOS/BSD
++        let file = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path).map_err(|_| MapError::Io)?;
++        let metadata = file.metadata().map_err(|_| MapError::Io)?;
++        if !metadata.is_file() { return Err(MapError::Io); }
++        let len = checked_len(metadata.len(), max)?;
++        // SAFETY: `file` is readable and the nonzero range is bounded by its size; the
++        // descriptor need not be retained once mmap owns its reference to the inode.
++        let ptr = unsafe { mmap(std::ptr::null_mut(), len, 1, 2, file.as_raw_fd(), 0) };
++        if ptr as isize == -1 || ptr.is_null() { return Err(MapError::Io); }
++        Ok(Self { ptr, len })
++    }
++
++    /// # Safety
++    /// The view is read-only. Opening the file with read-only sharing and retaining
++    /// that handle for the view's lifetime prevents in-place mutation and replacement.
++    #[cfg(windows)]
++    pub(crate) unsafe fn open_bounded(path: &Path, max: Option<u64>) -> Result<Self, MapError> {
++        use std::os::windows::io::AsRawHandle;
++        use windows_sys::Win32::Foundation::CloseHandle;
++        use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
++
++        let file = open_read_shared(path)?;
++        let size = file.metadata().map_err(|_| MapError::Io)?;
++        let handle = file.as_raw_handle();
++        let len = checked_len(size.len(), max)?;
++        // SAFETY: the locked file is valid and the mapping is no longer than the checked file size.
++        let mapping = unsafe { CreateFileMappingW(handle, std::ptr::null(), PAGE_READONLY, (size.len() >> 32) as u32, size.len() as u32, std::ptr::null()) };
++        if mapping.is_null() { return Err(MapError::Io); }
++        // SAFETY: `mapping` is the read-only section just created. A view owns its
++        // section reference, so the mapping handle can close after this call.
++        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, len) };
++        unsafe { CloseHandle(mapping) };
++        if view.Value.is_null() { return Err(MapError::Io); }
++        Ok(Self { ptr: view.Value, len, _file: file })
++    }
++}
++
++#[cfg(unix)]
++extern "C" {
++    fn mmap(ptr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
++    fn munmap(ptr: *mut c_void, len: usize) -> i32;
++}
++
++impl Deref for Mapped {
++    type Target = [u8];
++    fn deref(&self) -> &[u8] {
++        // SAFETY: the non-null view maps exactly `len <= isize::MAX` readable bytes.
++        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
++    }
++}
++
++impl Drop for Mapped {
++    fn drop(&mut self) {
++        // SAFETY: the mapping has not been released and its file is still retained.
++        #[cfg(windows)]
++        unsafe {
++            use windows_sys::Win32::System::Memory::{UnmapViewOfFile, MEMORY_MAPPED_VIEW_ADDRESS};
++            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.ptr });
++        }
++        #[cfg(unix)]
++        unsafe { munmap(self.ptr, self.len); }
++    }
++}
+diff --git a/core/src/tests.rs b/core/src/tests.rs
+index b37897c7248df0890e08afb03350914c9f8fa7e1..2dc9bd1d65602f0689457ce75bc28bf1fbe856c9 100644
+--- a/core/src/tests.rs
++++ b/core/src/tests.rs
+@@ -320,7 +320,7 @@ fn assert_same_lexicon(a: &Lexicon, b: &Lexicon, what: &str) {
+     assert_eq!(a.max_len, b.max_len, "{what}: max_len");
+     assert_eq!(*a.manual, *b.manual, "{what}: manual set");
+     assert!(a.layer.is_none() && b.layer.is_none(), "{what}: no layer");
+-    let (a, b) = (&*a.core, &*b.core);
++    let (a, b) = (&a.core.to_parts(), &b.core.to_parts());
+     assert_eq!(a.syl_ids, b.syl_ids, "{what}: syl_ids");
+     assert_eq!(a.syl_names, b.syl_names, "{what}: syl_names");
+     assert_eq!(a.key_pool, b.key_pool, "{what}: key_pool");
+@@ -428,7 +428,7 @@ fn timing_variant_order_one_pass() {
+             let t = std::time::Instant::now();
+             let b = Lexicon::parse_with_variants(&base, Some(&overlay), Some(&table)).unwrap();
+             new.push(t.elapsed().as_secs_f64() * 1e3);
+-            assert_eq!(a.core.ents.len(), b.core.ents.len());
++            assert_eq!(a.core.n_ents(), b.core.n_ents());
+         }
+         let (o, n) = (spread(old), spread(new));
+         println!("pack-switch timing: variant_order mask {mask} old min/median/max {:.0}/{:.0}/{:.0} ms  new min/median/max {:.0}/{:.0}/{:.0} ms  (load {:.0} ms)", o.0, o.1, o.2, n.0, n.1, n.2, load.as_secs_f64() * 1e3);
+@@ -660,11 +660,12 @@ fn layered_build_equals_the_joined_text() {
+     let joined: String = layers.iter().map(|(t, _)| if t.ends_with('\n') { t.to_string() } else { format!("{t}\n") }).collect();
+     let one = Lexicon::parse_with(base, Some(&joined)).unwrap();
+     let many = layered(base, &layers).unwrap();
+-    assert_eq!(one.core.words, many.core.words);
+-    assert_eq!(one.core.by_word, many.core.by_word);
+-    assert_eq!(one.core.key_pool, many.core.key_pool);
+-    assert_eq!(one.core.main_ents, many.core.main_ents);
+-    assert_eq!(one.core.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>(), many.core.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>());
++    let (a, b) = (one.core.to_parts(), many.core.to_parts());
++    assert_eq!(a.words, b.words);
++    assert_eq!(a.by_word, b.by_word);
++    assert_eq!(a.key_pool, b.key_pool);
++    assert_eq!(a.main_ents, b.main_ents);
++    assert_eq!(a.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>(), b.ents.iter().map(|e| (e.off, e.len, e.score.to_bits())).collect::<Vec<_>>());
+     assert_eq!(*one.manual(), *many.manual());
+ }
+ 
+@@ -923,11 +924,11 @@ impl OracleBuilder {
+             ents.push(*ent);
+         }
+         drop(rows);
+-        let mut core = crate::Core { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual, variants: Vec::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice(), base_pool: oracle_base_pool };
++        let mut core = crate::CoreParts { max_len, syl_ids, syl_names, key_pool: fkeys, readings, ents, words, by_word, manual, variants: Vec::new(), colloq, colloq_syls, main_ents, overlay_bits, overlay_extra: overlay_extra.into_boxed_slice(), base_pool: oracle_base_pool };
+         let found: Vec<(usize, VariantRow)> = variants.map_or(&[][..], |v| &v.rows[..]).iter().filter_map(|(_, v)| Some((core.find(&core.ids(&v.reading))?, v.clone()))).collect();
+         core.variants = found;
+         core.words.shrink_to_fit();
+-        Ok(Lexicon::over(Arc::new(core)))
++        Ok(Lexicon::over(Arc::new(crate::Core::from_parts(core)?)))
+     }
+ }
+ 
+@@ -989,13 +990,11 @@ fn oracle_and_new(base: &str, layers: &[(&str, OverlayLayer)], variants: Option<
+     (o.finish(variants), b.finish(variants, apply_variant_order))
+ }
+ 
+-/// The built tables hold no spare room: `ents` (the colloquial rows counted in before it is filled), the key pool and the readings.
++/// The built tables hold no spare room: the core keeps them in one image (docs/spec/lexicon-binary.md) that ends where its last section ends
++/// and is exactly the image of its tables, `ents` (the colloquial rows counted in), the key pool, the readings and `by_word` among them.
+ fn assert_allocated_exactly(l: &Lexicon, what: &str) {
+     let l = &*l.core;
+-    assert_eq!(l.ents.capacity(), l.ents.len(), "{what}: ents capacity");
+-    assert_eq!(l.key_pool.capacity(), l.key_pool.len(), "{what}: key_pool capacity");
+-    assert_eq!(l.readings.capacity(), l.readings.len(), "{what}: readings capacity");
+-    assert_eq!(l.by_word.capacity(), l.by_word.len(), "{what}: by_word capacity");
++    assert_eq!(l.image(), &lexbin::encode_unhashed(l.to_parts(), &l.meta)[..], "{what}: image of the tables");
+ }
+ 
+ fn assert_oracle_agrees(base: &str, layers: &[(&str, OverlayLayer)], variants: Option<&VariantOrder>, what: &str) -> Result<Lexicon, Error> {
+@@ -1072,7 +1071,7 @@ fn builder_finish_equals_the_c837ac4f_oracle() {
+     }
+     let old = always.finish(Some(&table)).unwrap().with_protected(&read("rerank-protect.tsv")).unwrap();
+     let (new, _) = engine::load_lexicon_packs_detailed(&dir, None).unwrap();
+-    assert!(new.core.variants.len() > 10 && new.core.ents.len() > 500_000, "the shipped data");
++    assert!(new.core.variants.len() > 10 && new.core.n_ents() > 500_000, "the shipped data");
+     assert_same_lexicon(&new, &old, "shipped data, the loader");
+     assert_allocated_exactly(&new, "shipped data, the loader");
+     for mask in [0, engine::PACK_ALL] {
+@@ -1095,7 +1094,7 @@ fn builder_finish_equals_the_c837ac4f_oracle() {
+     let (base, overlay) = synthetic_c();
+     let l = assert_oracle_agrees(&base, &[(&overlay, OverlayLayer::Overlay)], None, "c").unwrap();
+     // the winner is the first of them in the file: reading r39 (the base text starts with it)
+-    let l = &*l.core;
++    let l = &l.core.to_parts();
+     let word_of = |p: u32| &l.words[l.ents[p as usize].off as usize..(l.ents[p as usize].off + l.ents[p as usize].len) as usize];
+     let pos = l.by_word[l.by_word.binary_search_by(|&p| word_of(p).cmp("共")).unwrap()];
+     let ri = l.readings.partition_point(|r| r.start <= pos) - 1;
+diff --git a/core/tests/pack_layer.rs b/core/tests/pack_layer.rs
+index 9dcdc1df2e6a365ea7c516a625fbae7fb95de78c..0ad77eac44beaaa08f309cc124cbbb538bd1a546 100644
+--- a/core/tests/pack_layer.rs
++++ b/core/tests/pack_layer.rs
+@@ -379,13 +379,39 @@ struct Real {
+ }
+ 
+ fn real() -> Real {
++    let dir = root().join("data/lexicon");
++    let always = vec![(read(dir.join("overlay-add.tsv")), OverlayLayer::Overlay), (read(dir.join("sandhi-add.tsv")), OverlayLayer::Sandhi), (read(dir.join("names-add.tsv")), OverlayLayer::Names)];
++    let variants = VariantOrder::parse(&read(dir.join("variant-order.tsv"))).unwrap();
++    let core_lex = Lexicon::parse_layers(&read(dir.join("mcbpmf-data.txt")), &always.iter().map(|(t, l)| (t.as_str(), *l)).collect::<Vec<_>>(), Some(&variants)).unwrap();
++    real_with(core_lex)
++}
++
++/// The always-on core mapped from a `lexicon-core.sjlx` built from data/lexicon (docs/spec/lexicon-binary.md §7), loaded the engine's way: from a
++/// data folder of links to data/lexicon's files plus the image (the image never goes into data/lexicon itself). The folder is removed again.
++#[cfg(unix)]
++fn mapped_core() -> Lexicon {
++    let dir = root().join("data/lexicon");
++    let tmp = std::env::temp_dir().join(format!("shanjie-pack-layer-mapped-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&tmp);
++    std::fs::create_dir_all(&tmp).unwrap();
++    for e in std::fs::read_dir(&dir).unwrap() {
++        let e = e.unwrap();
++        std::os::unix::fs::symlink(e.path(), tmp.join(e.file_name())).unwrap();
++    }
++    core::lexbin::write_atomic(&tmp.join(core::engine::LEXICON_BIN_FILE), &core::lexbin::build_image(&dir).unwrap()).unwrap();
++    let (lex, _) = core::engine::load_lexicon_packs_detailed(&tmp, None).unwrap();
++    std::fs::remove_dir_all(&tmp).unwrap();
++    assert_eq!(lex.core_source(), "mmap");
++    lex.core_view()
++}
++
++fn real_with(core_lex: Lexicon) -> Real {
+     let (dir, lmdir) = (root().join("data/lexicon"), root().join("data/lm"));
+     let lm = Lm::load(&lmdir.join("bigram.sjlm")).expect("model");
+     let base = read(dir.join("mcbpmf-data.txt"));
+     let always = vec![(read(dir.join("overlay-add.tsv")), OverlayLayer::Overlay), (read(dir.join("sandhi-add.tsv")), OverlayLayer::Sandhi), (read(dir.join("names-add.tsv")), OverlayLayer::Names)];
+     let variants = VariantOrder::parse(&read(dir.join("variant-order.tsv"))).unwrap();
+     let demote = Demote::parse(&read(dir.join("demote.tsv"))).unwrap();
+-    let core_lex = Lexicon::parse_layers(&base, &always.iter().map(|(t, l)| (t.as_str(), *l)).collect::<Vec<_>>(), Some(&variants)).unwrap();
+     let core_capped_text = Arc::new(CappedCore::build(&core_lex, &capping_overlay(&dir, "").unwrap(), "", &lm, Some(&demote), None));
+     let core_capped = Arc::new(capped_core_streamed(&core_lex, &dir, &lm, Some(&demote)).unwrap());
+     let colloq_table = Arc::new(core::colloquial::ColloquialTable::load(&lmdir.join("colloquial.sjlm")).unwrap());
+@@ -461,10 +487,33 @@ fn check_mask(r: &Real, mask: u32) -> Vec<String> {
+ #[test]
+ #[cfg_attr(debug_assertions, ignore = "builds 64 lexicons of the real data and walks every prediction bucket: far too slow in an opt-level 1 debug build; the release core job and make test-rust run it")]
+ fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text() {
+-    let r = real();
++    let bad = all_masks(&real());
++    assert!(bad.is_empty(), "{} of 224 comparisons differ:\n{}", bad.len(), bad.join("\n"));
++}
++
++/// docs/spec/lexicon-binary.md §8: the same 32 masks with the core mapped from `lexicon-core.sjlx`, and that core against the one built from the
++/// text (syllables, every reading's entries and scores bit for bit, every word's by_word answer, the manual set).
++#[cfg(unix)]
++#[test]
++#[cfg_attr(debug_assertions, ignore = "builds 64 lexicons of the real data and walks every prediction bucket: far too slow in an opt-level 1 debug build; the release core job and make test-rust run it")]
++fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text_over_the_mapped_core() {
++    let r = real_with(mapped_core());
++    let dir = root().join("data/lexicon");
++    let always: Vec<(String, OverlayLayer)> = vec![(read(dir.join("overlay-add.tsv")), OverlayLayer::Overlay), (read(dir.join("sandhi-add.tsv")), OverlayLayer::Sandhi), (read(dir.join("names-add.tsv")), OverlayLayer::Names)];
++    let text = Lexicon::parse_layers(&r.base, &always.iter().map(|(t, l)| (t.as_str(), *l)).collect::<Vec<_>>(), Some(&r.variants)).unwrap();
++    assert_eq!((text.core_source(), r.core_lex.core_source()), ("text", "mmap"));
++    if let Err(e) = same_lexicon(&text, &r.core_lex) {
++        panic!("the mapped core differs from the text-built core: {e}");
++    }
++    let bad = all_masks(&r);
++    assert!(bad.is_empty(), "{} of 224 comparisons differ over the mapped core:\n{}", bad.len(), bad.join("\n"));
++}
++
++/// `check_mask` for every pack mask, on up to 8 threads; the differences.
++fn all_masks(r: &Real) -> Vec<String> {
+     let next = std::sync::atomic::AtomicU32::new(0);
+     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+-    let bad: Vec<String> = std::thread::scope(|s| {
++    std::thread::scope(|s| {
+         let workers: Vec<_> = (0..threads)
+             .map(|_| {
+                 s.spawn(|| {
+@@ -474,14 +523,13 @@ fn every_pack_mask_reads_as_the_lexicon_parsed_from_one_text() {
+                         if mask > 31 {
+                             return bad;
+                         }
+-                        bad.extend(check_mask(&r, mask));
++                        bad.extend(check_mask(r, mask));
+                     }
+                 })
+             })
+             .collect();
+         workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+-    });
+-    assert!(bad.is_empty(), "{} of 224 comparisons differ:\n{}", bad.len(), bad.join("\n"));
++    })
+ }
+ 
+ /// The words of the pack rows `pack_text` that equal a word of a colloquial row of `core` (the one case where the two ways to build the lexicon cap
+diff --git a/docs/spec/c-abi.md b/docs/spec/c-abi.md
+index c7a54b1266caca9ee94a103b7f6f6030186382a5..fc27cda6e626051b0c370f22adb502f42039ff80 100644
+--- a/docs/spec/c-abi.md
++++ b/docs/spec/c-abi.md
+@@ -120,6 +120,8 @@
+ 
+ ### 5.4 共用部分的 handle
+ 
++若主詞庫來自 `lexicon-core.sjlx`，引擎、`Shared` 與保留詞庫的預測工作可各自持有映射。Windows 仍有持有者時，鎖定映像與五份已核對的來源檔，最後一個持有者釋放後才解除。保留同一版資料的其他程序也可能共用這些檔案。格式與檔案生命週期見 [主詞庫預編譯檔](lexicon-binary.md)。
++
+ - 用途：切換詞包時建新引擎不再重讀模型檔。`shanjie_engine_share` 在引擎自己的執行緒取出可共用的部分（只複製參照，不讀檔，微秒級）；`shanjie_engine_new_shared` 在任何執行緒用它建新引擎；`shanjie_shared_free` 釋放。做法和重排工作相同：取出在引擎的執行緒、使用在任何執行緒、handle 不借用引擎。
+ - 內容（`engine::Shared`）：n-gram 模型（通語、辨類、承接，以及 mmap 的兩張連文表）、會意的小模型、常談的表、數字表、英文後接詞表（後四樣來源引擎有載入才有），讀音表，以及資料目錄的路徑。全部是建好後不變的資料，所以來源引擎釋放之後仍可使用；`Send + Sync` 來自欄位的型別，沒有新增 `unsafe impl`（連文表經既有的 `trigram::Mapped` 進到模型裡）。
+ - 讀音表只在來源引擎與新引擎的詞包列都沒有單音節讀音的列時沿用（讀音表只讀單音節讀音下的單字詞，鍵是音節編號，詞包的音節編號接在基底之後）；否則照 `load_lm` 從詞庫與檔案重建。出貨的五個詞包都沒有單音節的列（`core/tests/engine_share.rs` 斷言）。
+diff --git a/docs/spec/lexicon-and-packs.md b/docs/spec/lexicon-and-packs.md
+index 3abf0735867396310ae15087932ca4658a9f9b4d..4beeaf5f91466581ecc0aa90c20ea3a0e242b5c1 100644
+--- a/docs/spec/lexicon-and-packs.md
++++ b/docs/spec/lexicon-and-packs.md
+@@ -20,6 +20,7 @@
+ | 迷因與實況用語詞包 | `meme-add.tsv` | `meme` | `tools/build_meme_pack.py` | 當作沒有這個詞包 |
+ | 美妝與保養詞包 | `beauty-add.tsv` | `beauty` | `tools/build_meme_pack.py --pack beauty` | 當作沒有這個詞包 |
+ 
++- `lexicon-core.sjlx`（預編譯主詞庫）存在時先驗證再唯讀映射，詞包仍照既有順序疊加。映像不存在時用原本的文字流程。五份出貨來源、格式與持有者見 [主詞庫預編譯檔](lexicon-binary.md)。
+ - `variant-order.tsv`（異體排序表）也在載入時讀，缺檔或有一行不成立都是載入失敗；它的格式與規則在 `docs/spec/decoder.md`，這份不重複。
+ - `rerank-protect.tsv`（重排保護詞，§2.12）不是詞庫的一層，不加詞、不改分數：上表各層合併之後才讀，缺檔或有一列不成立都是載入失敗。
+ - `names-english.txt`（名單層的英文寫法，§3.1）屬於名單層，但不是解碼的一層：一行一個英文寫法、沒有讀音與標籤欄，編進核心而不是載入的檔，所以沒有缺檔的情況，評測 CLI 的 `--no-names` 也不影響它；只在英文段結束時換大小寫（`docs/spec/english-mixed.md` §4.4）。
+diff --git a/docs/spec/lexicon-binary.md b/docs/spec/lexicon-binary.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..dde278586e290fc8a7eceac2b40296fd928fbafe
+--- /dev/null
++++ b/docs/spec/lexicon-binary.md
+@@ -0,0 +1,140 @@
++# 主詞庫預編譯檔（`lexicon-core.sjlx`，格式 `SJLX0001`）
++
++主詞庫（基底 `mcbpmf-data.txt`、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`，套過 `variant-order.tsv`；`docs/spec/lexicon-and-packs.md` §1.1）可以預先編成二進位檔。Windows 建置以實際出貨的五份文字產生映像，執行時以唯讀方式映射。文字仍是來源，產物由建置產生。格式、建檔及驗證放在 `core/src/lexbin.rs`，共用資料由 `Core` 持有。
++
++## 1. 誰建、誰讀
++
++- **建**：`scripts/prepare-data.ps1` 透過 Windows `map-lexicon` 工具（§7），以 `engine::load_lexicon_core_text` 建立主詞庫，再以固定格式寫成檔。
++- **讀**：引擎建主詞庫時，資料目錄裡有 `lexicon-core.sjlx` 就驗證並映射（§5）。沒有這個檔時使用原本的文字載入流程。含個人詞典時仍照原本規則建立自己的文字詞庫，並持有已驗證的出貨主詞庫與來源檔。
++- 從文字建的主詞庫也存成同一種影像（只在記憶體，`Core::from_parts`；檔頭的雜湊欄位留零，不花時間算），所以兩條路讀表的程式完全相同；差別只在位元組來自配置的記憶體還是映射的檔。影像一次配到最終長度，建置的表邊寫邊釋放（寫完一段就放掉那張表）。文字超過影像的上限（§4.3：音節名個數、`manual`／`variants`／`overlay_extra` 的列數、異體列 `less`／`more` 的字串長度、手動詞的字數、手動列與異體列讀音的音節數（讀音含 64 個以上的 `-` 就拒絕）；影像總長超過 `MAX_FILE`（64 MiB）時回 `Size`）時，文字建法回一般的載入錯誤（`Error::LexiconCap`，帶那一條的錯誤種類），不 panic：`Core::from_parts` 走 `lexbin::decode`，和讀檔共用同一段解碼與 `container` 的版面檢查。文字建法不跑 `validate`，所以只有 `validate` 查的不變量（例如主讀音表的讀音超過 64 個音節、音節名超過 32 位元組或含控制字元）不在文字建法裡擋，只在 `lexbin build` 與讀檔時查，那兩處會明確失敗。
++
++## 2. 檔頭
++
++小端序。檔頭固定 544 位元組：
++
++| 位移 | 長度 | 內容 |
++|---|---|---|
++| 0 | 8 | 魔術字 `SJLX0001` |
++| 8 | 4 | 格式版本，必須是 1 |
++| 12 | 4 | 建檔工具版本字串的長度（≤ 64） |
++| 16 | 64 | 建檔工具版本字串（ASCII 可見字元或空白，`shanjie lexbin <crate 版本>`），其後補零 |
++| 80 | 200 | 五個來源檔（依序 `mcbpmf-data.txt`、`overlay-add.tsv`、`sandhi-add.tsv`、`names-add.tsv`、`variant-order.tsv`）各 40 位元組：大小（u64）、SHA-256 |
++| 280 | 4 | 含名單層：0 或 1 |
++| 284 | 4 | 保留，0 |
++| 288 | 8 | 第三聲常談列的 neutral delta（f64 的位元；有限且 ≥ 0） |
++| 296 | 4 | `base_pool`（基底列之後的字串池長度） |
++| 300 | 4 | 保留，0 |
++| 304 | 208 | 13 段各 16 位元組：位移（u64）、長度（u64） |
++| 512 | 32 | 內容雜湊（§3） |
++
++不寫時間戳，雜湊表的走訪順序不進檔：同樣的輸入建兩次逐位元組相同。
++
++## 3. 內容雜湊
++
++整份檔案的 SHA-256，算的時候檔頭的雜湊欄位（512–543）當成零，檔頭也算在內（`eval::sha256_zeroed`，不複製檔案）。雜湊只防意外損壞，不是安全控制：能寫檔的人就能重算雜湊，所以雜湊相符不讓任何結構檢查略過（§4）。
++
++## 4. 段與驗證
++
++### 4.1 段（固定版面）
++
++段數與順序在一個格式版本裡固定。第一段從檔頭結尾（544，已是 8 的倍數）開始，每一段的位移等於上一段結尾往上對齊到 8，補齊的位元組是零，最後一段剛好結束在檔尾，每段長度是元素大小的整數倍：重疊、空隙、尾端多餘的位元組都不可能出現。字串清單的元素大小記為 1，內容是一個接一個的「u32 長度＋UTF-8 位元組」。
++
++| # | 段 | 元素 | 來源（`CoreParts` 的欄位） | 出貨資料 |
++|---|---|---|---|---|
++| 0 | `syl_names` | 字串清單 | `syl_names`（音節名，編號是位置） | 1,417 個，17,581 B |
++| 1 | 常談音節名 | 字串清單 | `colloq_syls` 的鍵依值排序（編號接在 `syl_names` 之後） | 2 個，24 B |
++| 2 | `key_pool` | u32 | `key_pool`（主讀音的鍵在前、常談讀音的鍵在後） | 4,999,668 B |
++| 3 | `readings` | 12 B（`key_off`、`key_len`、`start`） | `readings` | 5,227,452 B |
++| 4 | `ents` | 16 B（`off`、`len`、分數 f64 的位元） | `ents` | 8,627,312 B |
++| 5 | `words` | 位元組 | `words`（字串池） | 4,331,293 B |
++| 6 | `by_word` | u32 | `by_word` | 2,073,516 B |
++| 7 | `manual` | 字串清單，兩個一組 | `manual`（詞、以 `-` 接的讀音），照 `ManualSet` 的順序 | 38 組，1,882 B |
++| 8 | `variants` | u32 讀音索引＋三個字串（讀音、`less`、`more`） | `variants`，照 `variant-order.tsv` 的列序 | 35 列，1,601 B |
++| 9 | `colloq` | 12 B | `colloq`（常談讀音） | 132 B |
++| 10 | `main_ents` | u64，剛好一個 | `main_ents` | 8 B |
++| 11 | `overlay_bits` | u64 | `overlay_bits` | 64,800 B |
++| 12 | `overlay_extra` | 字串清單 | `overlay_extra` | 空 |
++
++出貨資料（建檔時的 `data/lexicon`）的整個檔是 25,345,848 位元組。執行時由段重建的只有 `syl_ids`（由第 0 段）與 `colloq_syls`（由第 1 段，編號 S + 索引）兩個雜湊表；`max_len` 由主讀音的鍵長算出，不從檔裡讀。`Lexicon` 上的模糊輸入表照舊在第一次需要時才建。
++
++### 4.2 檢查的順序
++
++1. 檔頭的邊界（第 1 條）。
++2. 內容雜湊（第 4 條）。
++3. **每一次**都跑全部結構檢查：`Core::validate()`（第 1–3 條再查一次，然後第 5–27 條）。
++
++只有一個驗證函式 `Core::validate()`：映射解碼後跑，`lexbin build` 寫出之前跑（建檔工具把剛建好的影像整個走一遍載入的檢查），測試裡也對從文字建的主詞庫跑（證明出貨資料過得了、驗證不比資料嚴）。從文字建的影像在記憶體裡、沒有算雜湊，所以第 4 條不在 `validate` 裡，而在讀檔時（`lexbin::parse`）於解碼之前查。驗證的成本最多 O(N log N)；配置的大小只用「段長 ÷ 元素大小」算出的數，從不用檔頭讀到的計數直接配置。「不 panic」靠這些檢查做到，不靠 FFI 的 `catch_unwind`。
++
++### 4.3 不變量與錯誤種類
++
++每條不成立回 `LexbinError` 的一個種類（只帶種類，不帶內容；R2）。上限：檔案 64 MiB（`MAX_FILE`，出貨檔的 2.6 倍）；音節名 32 位元組；鍵長 64；音節名個數 8,192（`MAX_SYLS`，`syl_names` 與常談音節名合計；設定時出貨資料是 1,417 + 2）；`overlay_extra`、`variants`、`manual` 各 4,096 個（建檔時出貨資料是 0、35、38）；手動詞與異體列的讀音最多 64 個音節（`-` 少於 64 個；出貨資料最多 7 個；字串長度不另設上限，只受段長限制）、異體列 `less`／`more` 的字串 256 位元組（`MAX_WORD_BYTES`＝64 個 4 位元組的字；出貨資料最長 21），手動詞最多 64 個字（字串長度同樣只受段長限制）。
++
++| # | 不變量 | 錯誤 |
++|---|---|---|
++| 1 | 檔案長度在 544 與 64 MiB 之間；魔術字；版本完全等於 1 | `Size`、`Magic`、`Version` |
++| 2 | 工具字串 ≤ 64 位元組、可見 ASCII，其後補零；含名單旗標 0 或 1；neutral delta 有限且 ≥ 0；保留欄位是零（五個來源檔的欄位固定在檔頭，值不檢查：載入時另和資料目錄比，§5） | `Header` |
++| 3 | 固定版面（§4.1），所有算術用 u64 的 checked 運算再轉 `usize`；`main_ents` 段剛好 8 位元組 | `Layout` |
++| 4 | 內容雜湊相符 | `Hash` |
++| 5 | `syl_names`：至少一個；每個非空、≤ 32 位元組、合法 UTF-8、沒有 `-` 與控制字元；兩兩不同 | `SylNames` |
++| 6 | 常談音節名：同樣的規則、兩兩不同、和 `syl_names` 不相交；編號 S + 索引 | `ColloqSyls` |
++| 7 | S + C < `u32::MAX`（哨兵值） | `SylCount` |
++| 8 | 主讀音鍵的每個編號 < S；常談讀音鍵的每個編號 < S + C | `KeyIds` |
++| 9 | 鍵長 1–64 | `KeyLen` |
++| 10 | 鍵剛好鋪滿 `key_pool`：主讀音在前、常談讀音在後，第一個位移是 0，每個位移是前一個加上它的長度，總和等於 pool 長度 | `KeyPool` |
++| 11 | 主讀音的鍵嚴格遞增，常談讀音的鍵也嚴格遞增（解碼後的數值序） | `KeyOrder` |
++| 12 | `max_len` 由最長的主讀音鍵算出 | — |
++| 13 | `readings[0].start == 0`；起點嚴格遞增；最後一個起點 < `main_ents`；`main_ents` ≤ 詞條數（`main_ents` 段的值放不進 `usize` 也算） | `Readings` |
++| 14 | 沒有常談讀音時 `main_ents` 等於詞條數；有的話第一個起點等於 `main_ents`、嚴格遞增、最後一個 < 詞條數 | `Colloq` |
++| 15 | 整個字串池是合法 UTF-8 | `PoolUtf8` |
++| 16 | 每個詞條：`len ≥ 1`；`off + len` ≤ 池長（u64）；兩端都在字元邊界；分數有限 | `Entry` |
++| 17 | 每個讀音裡（主讀音與常談讀音）分數不遞增 | `ScoreOrder` |
++| 18 | 詞的字數等於讀音的音節數：常談詞，以及主詞條（出貨資料的自檢顯示主詞條全部成立，所以一併檢查） | `WordLen` |
++| 19 | `base_pool` ≤ 池長 | `BasePool` |
++| 20 | `by_word` 每個元素 < `main_ents` | `ByWordRange` |
++| 21 | `by_word` 的詞照位元組序嚴格遞增 | `ByWordOrder` |
++| 22 | 完整：每個主詞條的詞都在 `by_word` 裡（每筆一次二分搜尋） | `ByWordMissing` |
++| 23 | 勝出規則：`by_word` 指到的是那個詞分數最高、同分取 `off` 最小（檔案裡最前面）的詞條；和第 22 條同一趟查 | `ByWordWinner` |
++| 24 | `overlay_bits` 剛好 W/64 + 1 個字，第 W 位以上全是零 | `OverlayBits` |
++| 25 | `overlay_extra`：非空、合法 UTF-8、嚴格遞增、都不在 `by_word`、≤ 4,096 個 | `OverlayExtra` |
++| 26 | `variants`：照表檔列序（建檔與映射都不重排）；讀音索引 < R、列的音節等於那個讀音的鍵；`less ≠ more`，兩個詞都是那個讀音的詞條；(讀音, `less`) 不重複；沒有鏈（沒有一列的 `more` 等於任何一列的 `less`）；重複與鏈用排序過的暫存副本查；≤ 4,096 列 | `Variants` |
++| 27 | `manual`：字數等於音節數、每個音節都是已知的名字、那個讀音下有這個詞條、≤ 4,096 組 | `Manual` |
++
++字串清單的長度超出段、不是 UTF-8、手動詞的字串不是兩個一組，或數量超過音節名個數與第 25–27 條的上限，或手動詞超過 64 個字、手動詞與異體列的讀音含 64 個以上的 `-`、異體列的 `less`／`more` 超過 256 位元組，在解碼時就回那一段的錯誤種類（第 5、6、25、26、27 條）。這些上限在解碼時就數、在切音節或切字之前就查（讀音與詞的字串本身只受段長限制，段長已被 `MAX_FILE` 限住），超過的部分不配置，所以解碼配置的記憶體是段長的一個小常數倍，從不由檔裡讀到的計數決定；音節名個數的上限也限住由它建的雜湊表與第一次模糊查詢才建的容錯表。
++
++**位元組序**：小端位元組直接逐位元組比較的順序不等於數值順序（1 的位元組 `01 00 00 00` 排在 256 的 `00 01 00 00` 之後）。所有排序檢查、二分搜尋與層的 gallop 都先解碼再比（`lexbin/tests.rs` 的 `keys_are_ordered_by_number_not_by_bytes`）。
++
++## 5. 執行時
++
++- **映射**：`Mapped::open_bounded(path, Some(MAX_FILE))`（`core/src/sjlx_mmap.rs`）確認一般磁碟檔案、驗證大小，再建立唯讀映射。`lexbin::parse` 完成 §4.2 的雜湊與結構檢查後才公開主詞庫。最後一個擁有者釋放時才解除映射。
++- **留在映射裡的表**：`readings`、`ents`、`words`、`by_word`、`colloq`、`overlay_bits`。每次讀一個元素就地以 `from_le_bytes` 解碼（`Core::reading`、`ent`、`by_word_at`、`pool_str` 等），不轉型成結構指標、不重解讀切片；詞的字串每次用 `str::from_utf8` 取（驗證過不會失敗；取不出時回空字串）。以前回傳 `&[Ent]` 整段的 `Lexicon::core_ent_list` 改成一次解碼一個詞條的 `core_ent(p)`。查詢路徑上沒有 `unsafe`。
++- **解碼到 heap 的表**：`syl_names` 與兩個雜湊表、`key_pool`（精確配置的 `Box<[u32]>`，所以 `Lexicon::key_of`、`reading_syl_ids` 照舊回傳 `&[u32]`，`core/src/predict.rs` 不動）、`manual`、`variants`、`overlay_extra`。出貨資料上這部分約 4.90 MiB，其中 `key_pool` 4.77 MiB；留在映射的部分 19.38 MiB（`engine.rs` 的測試 `core_size::the_core_fields_of_the_shipped_data` 逐欄位加總 `len × size_of`，雜湊表用 hashbrown 的配置估計）。
++- **過期與設定**：驗證映像後，核對名單層與 neutral delta。Windows 以同一批唯讀檔案 handle 核對五份文字來源的大小與 SHA-256，再由主詞庫持有這些 handle。大小不同回 `Stale`，雜湊不同回 `SourceHash`，設定不同回 `Settings`。映像存在但壞掉、來源改變或項目打不開時，載入失敗。
++- **共用**：Windows 下使用同一版資料的 Engine 共用主詞庫。新映射會核對五份文字來源。只持有舊文字詞庫的 Shared 如果遇到新出現的映像，會重新通過同一個載入檢查。
++- **來源記錄**：`Lexicon::core_source()`／`Engine::lexicon_source()` 回 `mmap` 或 `text`。兩個 Rust API 描述實際用於解碼的主詞庫。個人詞典使用文字主詞庫的既有行為。
++- **量測**：相關量測須以相同 F32 模型、詞包、設定及架構比較首次載入、快取命中、詞包切換、記憶體與 IPC 每鍵延遲。
++- **資料目錄裡的同名項目**：`lexicon-core.sjlx` 完全不存在才走文字建法；壞掉的符號連結（`symlink_metadata` 看得到、打不開）算載入失敗，不退回文字。
++- **記憶體**：原作者的 macOS 量測只描述該平台。Windows 以自己的工作集、私用記憶體與按鍵量測作為採用依據。
++- 封頂後的主詞庫、預測索引與數字合法表的主詞庫部分不在檔裡：它們依賴模型（`load_lm` 之後才有）。`load_lm` 為封頂遮罩仍逐行讀 `overlay-add.tsv` 與 `names-add.tsv`，讀音表仍讀 `mcbpmf-data.txt`，所以四份文字照舊留在 bundle 與安裝資料夾裡。
++
++## 6. 映射期間的檔案
++
++Windows 以 `FILE_SHARE_READ` 開啟 `lexicon-core.sjlx` 與它的五份文字來源。映射存活期間，Windows 拒絕以寫入或刪除權限開啟這些檔案，也拒絕原地截斷與替換。`Engine`、有獨立擁有權的預測工作 `PredJob`、`Shared` 及仍持有同一個詞庫的其他 Engine 都可能持有映射。釋放一個引擎或關閉常駐程序可能仍有其他程序持有同一版資料。最後一個持有者釋放後才可退休舊版本。安裝器使用分開的版本目錄，新檔寫入新版本。遇到使用中的版本時保留原檔，之後再清理。
++
++Unix 映射沿用檔案不可原地修改或截斷的約定。在同一目錄以改名換入不同檔案時，原映射繼續讀取它持有的檔案。
++
++## 7. 建檔與打包
++
++- `prepare-data.ps1` 以完成既有回補的詞庫來源執行 `map-lexicon DATA_DIR NEW_STAGE_FILE`。它用 `lexbin::build_image` 產生映像，在寫入指定暫存路徑前跑完 §4.2。工具使用 `create_new`，拒絕覆寫既有路徑。
++- Windows 測試與安裝資料使用 `dist/data/lexicon-core.sjlx`。資料清冊核對產物，隨附的授權告示會列出它的文字來源及適用授權。
++
++## 8. 測試
++
++- `core/src/lexbin/tests.rs`：
++  - 每條檢查各至少一個壞檔案例（`container_cases`、`syllable_cases`、`key_and_reading_cases`、`entry_cases`、`by_word_cases`、`bit_extra_variant_and_manual_cases`）；`main_ents` 段 16 位元組（後面的段跟著移、版面其餘都對）回 `Layout`。解碼時就數的上限（音節名個數剛好 8,192 可以、多一個不行；1 MiB 的 `-` 讀音、65 個音節、65 個字、超過長度的詞）另外只跑 `decode`，斷言解碼本身就拒絕。
++  - 文字超過上限（4,200 列手動詞、4,200 列異體、4,200 個 `overlay_extra` 詞、8,193 個音節名）回 `Error::LexiconCap`，不 panic（`text_past_a_cap_is_an_error`）。除了「內容雜湊不符」那一例，每個案例改完內容後重算雜湊（或從改過的表重新編碼），讓檔案通過雜湊、碰到後面的結構檢查，並斷言回的是上表指定的錯誤種類。第 7 條要四十億個音節名才能違反，只在程式裡以 u64 比較。
++  - 往返與文字主詞庫的驗證（`an_image_round_trips_and_the_text_core_passes_the_same_checks`）、位元組序對數值序（`keys_are_ordered_by_number_not_by_bytes`）。
++  - 模糊測試：固定種子，2,000 次隨機改 1–3 個位元（`random_byte_mutations_are_refused_or_safe`）與 600 次照結構改計數、位移、讀音起點、鍵長、`by_word`、詞條分數的低 32 位元（`structured_mutations_are_refused_or_safe`；每次都改到位元組，和原值相同就重抽），每次重算雜湊；被接受的檔都要往返成立，並跑完整個查詢面（每個讀音的詞條開關常談各一次、每個詞的 `by_word` 查詢、`colloq_range`、音節；結構突變另建封頂主詞庫、預測索引、疊一個詞包的層）不 panic。
++  - 過期與設定、壞掉的符號連結（`a_stale_file_or_other_settings_are_refused`）、原子改名（`the_build_replaces_the_file_by_rename`：目標的 inode 改變，舊的映射照讀舊位元組；暫存名已有別的檔時寫入失敗、那個檔留著）。
++  - 出貨資料（release）：從文字建的主詞庫與映射的主詞庫逐欄位相同（分數按位元）、表的位元組相同、建兩次相同、往返成立、文字主詞庫過 `validate`（`the_shipped_core_mapped_equals_the_core_built_from_the_text`）。
++- `core/tests/pack_layer.rs`：32 種遮罩的結構比對另跑一份「主詞庫來自映射」（`every_pack_mask_reads_as_the_lexicon_parsed_from_one_text_over_the_mapped_core`），並以 `same_lexicon` 比映射的主詞庫與文字建的主詞庫；文字那一邊斷言來源是 `text`。
++- Windows Core 另外驗證來源檔內容長度未變時仍可發現 SHA-256 更動，以及 `PredJob` 比 Engine 晚釋放時，映像和來源檔仍受分享鎖保護。

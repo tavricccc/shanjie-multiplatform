@@ -4,6 +4,10 @@
 
 固定點仍為 de7d69c5。經審查的核心功能在 platform/upstream/ 以來源 patch 回補，先套上游改動，再套 Windows 覆蓋。原作者新增的單元、整合及評測測試會一起匯出。已接入 #134 的高信心片段跳過語意模型、#136 的緊密數字／英文表、#149 的串流詞庫及 #152 的 24-byte 預測索引。Windows 的 .winmap、個人詞典、詞包共用、TSF 與重排排程由原有模組處理。
 
+回補 #171 與 #175 的 SJLX 主詞庫，以出貨的五個文字來源產生 `lexicon-core.sjlx`，並保留相同文字資料供缺少映像的舊版資料夾使用。載入器會拒絕已存在但損毀、超過 64 MiB 或來源不同的映像。Windows 持有唯讀檔案控制代碼直到最後一個共用核心或背景工作釋放，更新程式會保留仍在使用的舊版本目錄。個人詞典的分數覆寫沿用原有流程，語言模型仍以 `.winmap` 載入。來源為上游合併提交 `d90a8ed0`、`1e1600ec`。[原作者 #171](https://github.com/Nanako0129/BopoMola/pull/171) · [原作者 #175](https://github.com/Nanako0129/BopoMola/pull/175)
+
+回補 #205 與 #213 的主詞庫來源變更。移除 19,608 列「萌典補詞」，以手動列保留「濕濕」和「臺灣科技大學」的讀音，加入最終合併的 29,133 列「補詞」（CC-CEDICT 和中文維基標題）。使用上游既有補詞的打分政策與 CC-CEDICT／MDBG 署名；出貨時用新資料重建 SJLX。來源為 `7332fade`、`851a365b`。[原作者 #205](https://github.com/Nanako0129/BopoMola/pull/205) · [原作者 #213](https://github.com/Nanako0129/BopoMola/pull/213)
+
 已接入 #162 的 install_lm 串流／詞包位元索引與 #168 的共用唯讀 Core／個別 Pack Layer。不同詞包 Engine 共用主詞庫、主預測索引及相同模型，個人詞典保留覆寫分數、手動保護與獨立 Core；聯想、口語、混合詞及數字表依相符詞庫建立或共用。快取以 Weak 持有資源，最後一個 Engine 關閉後可釋放，再開啟時重建。使用者模型依實際來源獨立載入，傳入共享模型時另核對 .winmap 標頭的來源 SHA-256。上游來源提交為 `0acae605`、`5f323896`、`bb32c5fb`。 [原作者 #162](https://github.com/Nanako0129/BopoMola/pull/162) · [原作者 #168](https://github.com/Nanako0129/BopoMola/pull/168)
 
 #161 的 Prefix KV Cache 按模型截斷後的有效前文分組，在單次語意重排內共用各層 K／V 與第一個候選字元 logits；節省列數少於 32 時沿用原批次路徑。權重維持既有 F32 展開，工作結束即釋放 KV，原有 TooLong／Format、選字及學習分數規則沿用。來源為 `b92e7d63`、`34c95b04`、`a435dea6` 的可攜式部分。 [原作者 #161](https://github.com/Nanako0129/BopoMola/pull/161)
@@ -66,6 +70,8 @@ Windows 專名與 2026 新詞採用原作者查核點 e89e53d 的對應資料，
 學校專名採用 #177 最終提交 `982916a`，學校層只新增「藝大」（ㄧˋ ㄉㄚˋ），以 `school-list` 接在既有 creator／store 後，保留來源、授權、builder 與測試資料。名稱候選參考 VanguardLexicon `d2b5870`，原文版權及木蘭寬鬆許可證第 2 版致謝隨來源與 NOTICE 保留；學校建置輸入為 CC0，追加後隨 names-add.tsv 依其 CC BY-SA 4.0 散布，其他資料維持各自授權。本項只保證候選可選取，沒有保證第一順位。Windows builder fixture 明確以 LF 寫入，既有臺南 CSV fixture 恢復原始 CRLF 與原 SHA-256。[原作者 #177](https://github.com/Nanako0129/BopoMola/pull/177)
 
 原作者 [Issue #143](https://github.com/Nanako0129/BopoMola/issues/143)／[PR #140](https://github.com/Nanako0129/BopoMola/pull/140) 的 Vanguard TextMap 2.0／vchewing-dict-2 屬唯音專用格式，未加入 Windows 建置或安裝包；Windows 詞庫仍依各原始來源與 NOTICE 保留授權及署名。附屬檔映射 #137、int8 權重 #138 與 macOS 設定介面 #133 未納入出貨核心；保留既有 .winmap 與 F32 運算路徑。
+
+使用者投稿詞彙採用 Nanako Tsai 的提交 `fa19c2fbbce8c13ff2f15553f167d3a8ee24f18c`。回補手動詞 76 個、網路用語 22 個、店家名稱 5 個，共 107 組詞與讀音。五個自動產生的舊列由手動詞條替換，既有罕詞裁剪照常套用。資料來源、授權及安裝包的 CC BY-SA 4.0 告示保留投稿出處。正式解碼沿用 Windows 的逐詞加總。 [原作者 #196](https://github.com/Nanako0129/BopoMola/pull/196)
 
 [上游 PR #102](https://github.com/Nanako0129/BopoMola/pull/102) 的混合詞解碼、英文補全、`nopredict` 詞表欄位及 `^en:` 學習鍵隨固定核心與詞庫取得。Windows 上游判斷路徑保留實際 Shift 邊界與英文大小寫，已進入英文預測列時數字鍵用於選字。原鍵混打及倚天沿用既有路徑。兩套操作範本保留原預測預設。英文預測列出現時顯示 Tab，沒有候選時回到英文提示。右錨點的混合詞及還原英文字候選沿用完整 token 與後接音節的範圍。
 

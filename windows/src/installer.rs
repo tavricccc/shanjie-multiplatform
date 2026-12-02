@@ -161,7 +161,8 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
         "data/models/builtin/tinylm.sjtl",
         "data/models/builtin/colloquial.sjlm",
         // Optional to the core (a missing file silently turns its feature off), so the package must
-        // carry them, as upstream's check-app requires digits.tsv.
+        // carry them, as upstream's check-app requires the image and digits.tsv.
+        "data/lexicon-core.sjlx",
         "data/digits.tsv",
         "data/english.tsv",
         "data/packs/acg-add.tsv",
@@ -589,11 +590,36 @@ impl Leftover {
         }
         Ok(())
     }
-    /// A program that is still open keeps the retired Shanjie.dll and keeps calling into its own
-    /// version folder for the core and data; deleting those around it made such programs hang and
-    /// crash on the next key. So while any of its DLLs is in use the whole folder stays, and the
-    /// cleanup task removes it after the next sign-in or restart.
+    /// A client DLL or an open mapped lexicon can still depend on the core and other data beside it.
+    /// Keep the version together until the cleanup task can remove it at the next sign-in or boot.
     fn retire_version(&mut self, path: &Path) -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{
+            DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE,
+        };
+
+        safe_tree(path)?;
+        let data = path.join("data");
+        safe_tree(&data)?;
+        let lexicon = data.join("lexicon-core.sjlx");
+        // DELETE access conflicts with the mapper's FILE_SHARE_READ. Keep that access
+        // until the image has been unlinked so a new mapper cannot begin in between.
+        let lexicon_guard = match fs::OpenOptions::new()
+            .access_mode(DELETE.0)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(&lexicon)
+        {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                self.files += 1;
+                self.paths.push(path.to_owned());
+                return Ok(());
+            }
+        };
+
         let mut held = 0;
         for arch in ["x64", "x86", "arm64"] {
             let dll = path.join(arch).join("Shanjie.dll");
@@ -602,6 +628,15 @@ impl Leftover {
             }
         }
         if held == 0 {
+            if let Some(guard) = lexicon_guard {
+                let removed = fs::remove_file(&lexicon);
+                drop(guard);
+                if removed.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+                    self.files += 1;
+                    self.paths.push(path.to_owned());
+                    return Ok(());
+                }
+            }
             return self.remove(path);
         }
         self.files += held;
@@ -1112,6 +1147,38 @@ mod tests {
         assert!(held.join("tools/shanjie-core.exe").exists() && !free.exists());
         drop(hold);
         fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn a_retired_version_with_an_open_lexicon_stays_whole_until_it_closes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let version = std::env::temp_dir().join(format!("shanjie-retire-lexicon-{}", std::process::id()));
+        for folder in ["data", "tools", "x64"] {
+            fs::create_dir_all(version.join(folder)).unwrap();
+        }
+        let image = version.join("data/lexicon-core.sjlx");
+        let model = version.join("data/model.winmap");
+        let resident = version.join("tools/shanjie-core.exe");
+        let dll = version.join("x64/Shanjie.dll");
+        for file in [&image, &model, &resident, &dll] {
+            fs::write(file, b"fixture").unwrap();
+        }
+        let hold = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .open(&image)
+            .unwrap();
+        let mut left = Leftover::default();
+        left.retire_version(&version).unwrap();
+        assert_eq!((left.files, left.paths), (1, vec![version.clone()]));
+        assert!(image.exists() && model.exists() && resident.exists() && dll.exists());
+        drop(hold);
+
+        let mut left = Leftover::default();
+        left.retire_version(&version).unwrap();
+        assert_eq!((left.files, left.paths), (0, vec![]));
+        assert!(!version.exists());
     }
     #[test]
     fn parked_uninstalls_are_removed_but_other_archived_items_stay() {

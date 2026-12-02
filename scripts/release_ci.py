@@ -12,7 +12,11 @@ TIMING_CORE = frozenset({'engine_fuzzy', 'engine_learn', 'engine_lm', 'engine_mi
 LATENCY_ORDER = ('engine_lm', 'engine_replay', 'engine_newword')
 FAST = ('fast.infrastructure','fast.prepare-core','fast.rust.shared','fast.rust.windows','fast.upstream-data')
 DATA_CASES = frozenset({'fast.infrastructure','fast.upstream-data','full.dist-data'})
-BOOTSTRAP = (*FAST, 'full.mixed-regression.x64')
+MIXED_CASES = (pathlib.Path(__file__).resolve().parents[1] / 'tests/mixed_regression_cases.txt').read_text(encoding='utf-8').splitlines()
+def mixed_regressions(level, arch):
+    return tuple(f'{level}.mixed-regression.{case}.{arch}' for case in ('compile', *MIXED_CASES))
+
+BOOTSTRAP = (*FAST, *mixed_regressions('full', 'x64'))
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
@@ -49,7 +53,7 @@ def rows_from_inventories(inventories, require_both=True):
             if not required:continue
             ci_safe=not ('ui' in labels and 'ci-safe' not in labels)
             rows.append(dict(preset=preset,name=test['name'],command=test['command'],labels=labels,
-                             locks=split_property(p.get('RESOURCE_LOCK')),processors=int(p.get('PROCESSORS',1)),
+                             locks=split_property(p.get('RESOURCE_LOCK')),processors=int(p.get('PROCESSORS',1)),timeout=float(p.get('TIMEOUT',0)),
                              requires=split_property(p.get('FIXTURES_REQUIRED')),setup=split_property(p.get('FIXTURES_SETUP')),
                              cleanup=split_property(p.get('FIXTURES_CLEANUP')),depends=split_property(p.get('DEPENDS')),
                              cost=float(p.get('COST',1)),ci_required=ci_safe,classification=classify(test['name'],p),
@@ -70,6 +74,8 @@ def native_partitions(rows):
         bins=[[] for _ in range(3)];loads=[0.0]*3
         # The x86 unit suite and mixed regression share one Cargo compilation.
         cargo=[r for r in remaining if architecture=='x86' and (r['name']=='release.windows-unit.x86' or 'mixed-regression' in r['name'])]
+        if architecture=='x86' and {r['name'] for r in cargo}!={'release.windows-unit.x86', *mixed_regressions('release', 'x86')}:
+            raise ValueError('All x86 mixed-input cases and the Windows unit suite are mandatory')
         bins[0].extend(cargo);loads[0]=sum(map(case_cost,cargo))
         for row in sorted((r for r in remaining if r not in cargo),key=lambda r:(-case_cost(r),r['name'])):
             i=min(range(3),key=lambda j:(loads[j],j));bins[i].append(row);loads[i]+=case_cost(row)
@@ -175,10 +181,10 @@ def actual_inventory_matches(plan, preset, inventory):
     current=rows_from_inventories({preset:inventory},require_both=False)
     actual=[r for r in current if r['preset']==preset]
     expected=[r for r in plan['rows'] if r['preset']==preset]
-    fields=('name','command','labels','locks','processors','requires','setup','cleanup','depends')
+    fields=('name','command','labels','locks','processors','requires','setup','cleanup','depends','timeout')
     def normalize(rows):
         return sorted([{k:r[k] for k in fields} for r in rows],key=lambda r:r['name'])
-    if normalize(actual)!=normalize(expected):raise ValueError('Current CTest parameters, inventory, locks or processor contract differs from the sealed plan')
+    if normalize(actual)!=normalize(expected):raise ValueError('Current CTest parameters, inventory, locks, timeout or processor contract differs from the sealed plan')
 
 def simulate_wave(rows):
     todo=copy.deepcopy(rows);done=set();active=[];clock=0.0
