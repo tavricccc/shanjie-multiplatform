@@ -14,6 +14,9 @@ $profile=if($Release){'release'}else{'test'}
 $cargoProfile=@(if($Release){Get-WindowsCargoReleaseArgs $Architecture})
 $cases=@(Get-Content -LiteralPath "$root/tests/mixed_regression_cases.txt")
 $prefix='mixed_regression::'
+# The shipping F32 forward-pass check needs optimized code even in FULL; its
+# assertions, model and data stay the same as in the other cases.
+$optimizedCases=@('school_word_boost_reaches_windows_models_without_changing_general_phrases')
 if ($Scenario -and $Scenario -ne 'compile' -and $Scenario -cnotin $cases) {
     throw "Unknown mixed-input case: $Scenario"
 }
@@ -31,10 +34,12 @@ try {
         # Keep the direct diagnostic wrapper's previous parallel input arm.
         # The identity assertion still requires its own process.
         $cacheCase="${prefix}sessions_on_one_model_share_the_digit_tables"
-        foreach ($phase in 'input','cache-identity') {
-            $arguments=if($phase -eq 'input'){@('--ignored','mixed_regression','--skip',$cacheCase)}else{@('--ignored','--exact',$cacheCase)}
+        $skipOptimized=@($optimizedCases | ForEach-Object { '--skip',"$prefix$_" })
+        foreach ($phase in @('input','cache-identity') + @($optimizedCases)) {
+            $phaseProfile=if($phase -cin $optimizedCases){@(Get-WindowsCargoReleaseArgs $Architecture)}else{$cargoProfile}
+            $arguments=if($phase -eq 'input'){@('--ignored','mixed_regression','--skip',$cacheCase)+$skipOptimized}elseif($phase -eq 'cache-identity'){@('--ignored','--exact',$cacheCase)}else{@('--ignored','--exact',"$prefix$phase")}
             Invoke-Timed -Name "Mixed-input regression $phase ($Architecture)" -Category 'rust.mixed-regression' -Details @{target=$target;phase=$phase} -Action {
-                & cargo test @cargoProfile --manifest-path "$root/windows/Cargo.toml" --lib --target $target -- @arguments
+                & cargo test @phaseProfile --manifest-path "$root/windows/Cargo.toml" --lib --target $target -- @arguments
                 if($LASTEXITCODE){throw "Mixed-input regression $phase failed for $Architecture."}
             }
         }
@@ -53,14 +58,18 @@ try {
             $actual.Count -ne $registered.Count -or @(Compare-Object $registered $actual -CaseSensitive).Count) {
             throw "Registered mixed-input cases differ from the actual ignored Rust tests for $Architecture. Registered: $registered. Actual: $actual."
         }
+        $optimized = if ($Release) { $executable } else { Build-WindowsTestLibrary -Architecture $Architecture -Release }
         $null = New-Item -ItemType Directory -Path $FixtureRoot -Force
-        @{executable=$executable; sha256=(Get-FileHash -LiteralPath $executable).Hash} |
+        @{executable=$executable; sha256=(Get-FileHash -LiteralPath $executable).Hash
+          optimized_executable=$optimized; optimized_sha256=(Get-FileHash -LiteralPath $optimized).Hash} |
             ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
         return
     }
     $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
-    $executable = $receipt.executable
-    if ((Get-FileHash -LiteralPath $executable).Hash -cne $receipt.sha256) {
+    $executable, $expectedHash = if ($Scenario -cin $optimizedCases) {
+        $receipt.optimized_executable, $receipt.optimized_sha256
+    } else { $receipt.executable, $receipt.sha256 }
+    if (!$executable -or (Get-FileHash -LiteralPath $executable).Hash -cne $expectedHash) {
         throw "The mixed-input test binary changed after compilation for $Architecture."
     }
     # Each case has its own process, including the cache-identity assertion.
