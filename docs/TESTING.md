@@ -108,7 +108,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 
 `submission.candidate-options-local` 與 `submission.candidate-options-pipe` 在私人桌面驗證標準／倚天、兩種排列與「無／下一頁／展開」。案例核對十項分頁、Tab 和方向鍵、Page Up／Page Down、空白翻頁以及主鍵盤與數字鍵盤的 0 選字。原生候選測試另核對跨頁編號、滑鼠命中與詞後 Tab 提示。
 
-`full.submission.candidate-mouse.x64`（Local）與 `release.submission.candidate-mouse.x86`（Named Pipe）使用私人桌面的標準注音案例，核對候選收合／展開的滾輪翻頁、頁緣與翻頁後點選。兩架構 `release.ui.candidate.*` 另驗證配對點擊、畫面更新後的舊點擊與分段滾輪訊號。
+`full.submission.candidate-mouse.x64`（Local）與 `release.submission.candidate-mouse.x86`（Named Pipe）使用私人桌面的標準注音案例，核對直向收合與展開逐項滾動、第 10／11 項往返及點選提交，並驗證橫向翻頁與頁緣。兩種排列均檢查滾輪進入預測列、跨越第五項與 Enter 確認。兩架構 `release.ui.candidate.*` 另驗證待完成的預測、單頁滾動、配對點擊、畫面更新後的舊點擊與分段滾輪訊號。
 
 計時事件含 stage ID、parent ID、原始包含子階段耗時及 `exclusive_duration_ms`。後者扣除子階段區間聯集，避免巢狀重複加總；平行工作的合計仍可能大於 wall-clock。探測程序使用有期限的等待並只清理自己啟動的程序；CTest 另設每項 timeout。
 
