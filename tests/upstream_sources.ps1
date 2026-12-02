@@ -6,6 +6,7 @@ $git=(Get-Command git -CommandType Application | Select-Object -First 1).Source
 # Keep temporary Git internals away from deep CTest report paths on Windows.
 $fixtureRoot=Join-Path ([IO.Path]::GetTempPath()) ('sj-src-'+[guid]::NewGuid().ToString('N').Substring(0,12))
 $seed=Join-Path $fixtureRoot 'source.git'
+try {
 # Source selection and pinning need a real gitlink and commit, without copying upstream history.
 $null=New-Item -ItemType Directory -Path $seed -Force
 & $git -C $seed init --quiet
@@ -47,4 +48,8 @@ foreach($scenario in 'official','mirror','unavailable') {
     if($expectedSuccess -and (git -C "$fixture/upstream/shanjie" rev-parse HEAD).Trim() -ne $commit){throw 'Fallback changed the pinned commit.'}
     $process.Dispose()
     Write-Host "PASS upstream checkout: $scenario"
+}
+} finally {
+    # The fixture lives outside the CTest report tree, so remove it here.
+    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
