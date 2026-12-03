@@ -1,5 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Shanjie_UI.Models;
+using System.Globalization;
+using System.Text.Json;
 namespace Shanjie_UI.ViewModels;
 public partial class SettingsViewModel : ObservableObject
 {
@@ -42,6 +44,28 @@ public partial class SettingsViewModel : ObservableObject
     public bool PredictionShown { get => Prediction || AbbreviationEnabled; set { if (CanChoosePrediction) Prediction = value; } }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RerankLevelEnabled))] public partial bool Demote { get; set; }
     [ObservableProperty] public partial bool AcgPack { get; set; }
+    public string AcgPackDescription { get; } = DescribeAcgPack(Path.Combine(AppContext.BaseDirectory, "..", "data", "packs", "acg.json"));
+
+    internal static string DescribeAcgPack(string metadataPath)
+    {
+        const string description = "約四萬五千個作品名與角色名，來自中文維基百科（CC BY-SA 4.0）。關閉後選字結果與沒有詞包時相同；變更會重新載入核心。";
+        try
+        {
+            using var stream = File.OpenRead(metadataPath);
+            if (stream.Length > 64 * 1024) return description;
+            using var document = JsonDocument.Parse(stream);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("latest_source_revision", out var revision)
+                && revision.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParseExact(revision.GetString(), "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
+            {
+                return description + " 資料更新至 " + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "（維基百科）。";
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        return description;
+    }
+
     [ObservableProperty] public partial bool QuotePack { get; set; }
     [ObservableProperty] public partial bool ItPack { get; set; }
     [ObservableProperty] public partial bool BeautyPack { get; set; }
