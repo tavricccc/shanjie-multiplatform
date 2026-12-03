@@ -1,6 +1,6 @@
 {
-  "version": "0.16.1-beta.4",
-  "prerelease": true,
-  "recommended_stable": "0.16.0",
+  "version": "0.17.0",
+  "prerelease": false,
+  "recommended_stable": "0.17.0",
   "build_linux": false
 }
