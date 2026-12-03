@@ -3,7 +3,7 @@ using Shanjie_UI.Setup;
 using Windows.Graphics;
 namespace Shanjie_UI.Verification;
 
-/// <summary>Offscreen check of the setup pages. Never starts shanjie-manager or touches the install.</summary>
+/// <summary>Offscreen check of the setup pages. Never starts featherkey-manager or touches the install.</summary>
 internal static class SetupVerifier
 {
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidDataException(message); }
@@ -34,8 +34,8 @@ internal static class SetupVerifier
         });
         string Release(string tag, bool pre) => $$"""
             {"draft":false,"tag_name":"v{{tag}}","prerelease":{{(pre ? "true" : "false")}},"body":"","published_at":"2026-01-01T00:00:00Z","html_url":"http://127.0.0.1:{{port}}/r/{{tag}}",
-             "assets":[{"name":"Shanjie-Windows-Setup.exe","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/exe"},
-                       {"name":"Shanjie-Windows-Setup.exe.sha256","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/sha"}]}
+             "assets":[{"name":"Featherkey-Windows-Setup.exe","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/exe"},
+                       {"name":"Featherkey-Windows-Setup.exe.sha256","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/sha"}]}
             """;
         string[] data = [Path.Combine(Path.GetTempPath(), "shanjie-channel-" + Guid.NewGuid().ToString("N")), Path.Combine(Path.GetTempPath(), "shanjie-channel-" + Guid.NewGuid().ToString("N"))];
         var uri = new Uri($"http://127.0.0.1:{port}/");
@@ -43,8 +43,16 @@ internal static class SetupVerifier
         {
             // Stable channel (default for a stable build) hides a newer beta; switching shows it and is remembered.
             body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)}]";
+            // Installers for the running or an older version, under either name, go; a newer download and other files stay.
+            string updates = Path.Combine(data[0], "updates");
+            Directory.CreateDirectory(updates);
+            string[] installed = ["Featherkey-Windows-Setup-0.15.3.exe", "Featherkey-Windows-Setup-0.15.3-beta.2.exe", "Shanjie-Windows-Setup-0.16.0.exe"];
+            string[] untouched = ["Featherkey-Windows-Setup-0.15.4-beta.1.exe", "Other-Windows-Setup-0.1.0.exe", "notes.txt"];
+            foreach (string name in installed.Concat(untouched)) File.WriteAllText(Path.Combine(updates, name), "");
             using (var service = new UpdateService("0.15.3", data[0], uri))
             {
+                Check(installed.All(name => !File.Exists(Path.Combine(updates, name))), "Installers for the installed version were kept");
+                Check(untouched.All(name => File.Exists(Path.Combine(updates, name))), "A newer download or an unrelated file was removed");
                 await service.CheckAsync(CancellationToken.None);
                 Check(service.Channel == UpdateChannel.Stable && service.State == UpdateState.UpToDate && service.Choices.Count == 0, "Stable channel offered a beta");
                 Check(service.SetChannel(UpdateChannel.Prerelease), "Channel could not be switched");
@@ -131,9 +139,9 @@ internal static class SetupVerifier
         }
         finally { File.Delete(invalidNotes); }
 
-        var upgrade = SetupStatus.Parse("""{"installed_version":"0.11.0","keyboards":2,"listed":2,"package_version":"0.12.0","registered32":2,"registered64":2,"target":"C:\\Program Files\\Shanjie"}""");
-        Check(upgrade.Installed && upgrade.SuggestedKeyboard == 2 && upgrade.Target == @"C:\Program Files\Shanjie", "Install status parsing failed");
-        var fresh = SetupStatus.Parse("""{"installed_version":null,"keyboards":null,"listed":0,"package_version":"0.12.0","registered32":0,"registered64":0,"target":"C:\\Program Files\\Shanjie"}""");
+        var upgrade = SetupStatus.Parse("""{"installed_version":"0.11.0","keyboards":2,"listed":2,"package_version":"0.12.0","registered32":2,"registered64":2,"target":"C:\\Program Files\\Featherkey"}""");
+        Check(upgrade.Installed && upgrade.SuggestedKeyboard == 2 && upgrade.Target == @"C:\Program Files\Featherkey", "Install status parsing failed");
+        var fresh = SetupStatus.Parse("""{"installed_version":null,"keyboards":null,"listed":0,"package_version":"0.12.0","registered32":0,"registered64":0,"target":"C:\\Program Files\\Featherkey"}""");
         Check(!fresh.Installed && fresh.SuggestedKeyboard == 1, "Fresh install status parsing failed");
         Check(SetupStatus.Parse("""{"package_version":"0.12.0","listed":1,"registered64":1,"registered32":0}""").KeyboardSummary.Contains("不一致"), "Inconsistent registration was not reported");
         Check(SetupEvent.Parse("""{"stage":"Copy","status":"running","done":25,"total":600}""") is { Done: 25, Total: 600 }, "Progress line parsing failed");
@@ -186,13 +194,13 @@ internal static class SetupVerifier
             install.Apply(SetupEvent.Parse("""{"stage":"Copy","status":"succeeded","message":""}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Validate","status":"failed","message":"x64 安裝註冊校驗失敗。"}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Rollback","status":"started","message":""}""")!);
-            install.Finish(new(SetupOutcome.Failed, "安裝未完成，已回復安裝前狀態：x64 安裝註冊校驗失敗。\n紀錄：C:\\Program Files\\Shanjie\\.installer-recovery\\1"));
+            install.Finish(new(SetupOutcome.Failed, "安裝未完成，已回復安裝前狀態：x64 安裝註冊校驗失敗。\n紀錄：C:\\Program Files\\Featherkey\\.installer-recovery\\1"));
             Check(steps.Any(s => s.Stage == "Rollback" && s.State == StepState.Failed) && install.PrimaryForVerification == "關閉", "Failed install page failed");
             await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-failed-{suffix}.png"));
 
             var done = Open(false, theme);
             done.ShowStatus(fresh);
-            done.Finish(new(SetupOutcome.Succeeded, "已更新善解，並設定登入後啟動常駐核心。"));
+            done.Finish(new(SetupOutcome.Succeeded, "已更新輕羽注音，並設定登入後啟動常駐核心。"));
             Check(done.PrimaryForVerification == "開啟設定" && done.StepsForVerification.All(s => s.State == StepState.Pending), "Completed install page failed");
             await VisualVerifier.Capture(done.CaptureElement, Path.Combine(output, $"setup-done-{suffix}.png"));
 

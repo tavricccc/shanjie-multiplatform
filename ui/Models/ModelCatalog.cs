@@ -110,7 +110,7 @@ public static partial class ModelCatalog
     public static async Task<CatalogResult> Online(CancellationToken token)
     {
         Directory.CreateDirectory(Folder);string cache=Path.Combine(Folder,"catalog-cache.json");
-        List<Release> releases=[];string status="已更新上游公開清單。";
+        List<Release> releases=[];string status="已更新模型清單。";
         try
         {
             foreach(string repository in UpstreamRepositories)
@@ -123,7 +123,7 @@ public static partial class ModelCatalog
                         var batch=JsonSerializer.Deserialize<List<Release>>(await Fetch($"https://api.github.com/repos/{repository}/releases?per_page=100&page={page}",token),Json)??[];
                         releases.AddRange(batch);if(batch.Count<100)break;
                     }
-                    if(repository!=UpstreamRepositories[0])status="上游暫時無法讀取，已更新鏡像公開清單。";
+                    if(repository!=UpstreamRepositories[0])status="主要來源暫時無法讀取，已改用鏡像更新清單。";
                     break;
                 }
                 catch(Exception e) when(repository==UpstreamRepositories[0]&&e is HttpRequestException or IOException or JsonException or OperationCanceledException)
@@ -148,7 +148,7 @@ public static partial class ModelCatalog
         // Optional project-maintained compatibility metadata can add data versions without a binary update.
         try
         {
-            var remote=JsonSerializer.Deserialize<Compatibility>(await Fetch("https://raw.githubusercontent.com/tavricccc/shanjie-multiplatform/main/MODEL-CATALOG.json",token),Json);
+            var remote=JsonSerializer.Deserialize<Compatibility>(await Fetch("https://raw.githubusercontent.com/tavricccc/featherkey/main/MODEL-CATALOG.json",token),Json);
             if(remote is {Format:1,Models:not null}) foreach(var spec in remote.Models.Where(ValidSpec)) if(known.All(x=>x.Id!=spec.Id))known.Add(spec);
         }
         catch(Exception e) when(e is HttpRequestException or IOException or JsonException or OperationCanceledException){token.ThrowIfCancellationRequested();}
@@ -215,7 +215,7 @@ public static partial class ModelCatalog
                 catch(Exception e) when(repository==UpstreamRepositories[0]&&(e is HttpRequestException or OperationCanceledException || e is IOException))
                 {
                     token.ThrowIfCancellationRequested();
-                    progress.Report("上游附件暫時無法讀取，改由鏡像繼續下載…");
+                    progress.Report("主要來源暫時無法讀取，改由鏡像繼續下載…");
                 }
             }
         }

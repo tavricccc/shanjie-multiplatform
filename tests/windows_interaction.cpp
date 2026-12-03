@@ -59,7 +59,7 @@ int wmain(int argc,wchar_t** argv) {
     };
     learn(first,"su3"); learn(second,"cl3");
     wchar_t local[32768]; GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-    auto path = std::filesystem::path(local) / L"Shanjie" / L"learning.tsv";
+    auto path = std::filesystem::path(local) / L"Featherkey" / L"learning.tsv";
     std::ifstream input(path); std::string text((std::istreambuf_iterator<char>(input)),{});
     input.close();
     assert(text.find("ㄋㄧˇ") != std::string::npos); assert(text.find("ㄏㄠˇ") != std::string::npos);
@@ -81,7 +81,7 @@ int wmain(int argc,wchar_t** argv) {
     assert(associated.view().preedit == L"你");
     key.kind = 3; key.modifiers = 0; assert(!associated.handles(key));
     key.kind = 6; assert(associated.key(key).preedit == L"你"); assert(!associated.active());
-    auto dictionary = std::filesystem::path(local) / L"Shanjie" / L"dictionary.tsv";
+    auto dictionary = std::filesystem::path(local) / L"Featherkey" / L"dictionary.tsv";
     std::ofstream(dictionary) << "ㄋㄧˇ-ㄏㄠˇ\t妳郝\t-0.01\n";
     shanjie::Engine personal; assert(personal.open(argv[1],0,0,true));
     shanjie::Snapshot out; key.kind = 1; key.modifiers = 0;

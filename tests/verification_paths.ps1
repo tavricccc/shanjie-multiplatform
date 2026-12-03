@@ -20,7 +20,7 @@ $buildAst=Read-DriverAst "$project/scripts/build.ps1"
 $buildCommand=$buildAst.Find({param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Timed' -and $node.Extent.Text.Contains("-Category 'build.rust.release'")},$true)
 $buildAction=($buildCommand.CommandElements|Where-Object {$_ -is [System.Management.Automation.Language.ScriptBlockExpressionAst]}|Select-Object -First 1).ScriptBlock.GetScriptBlock()
 $targetAssignment=$buildAst.Find({param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$target'},$true)
-$dllCopy=$buildAst.Find({param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Copy-Item' -and $node.CommandElements[2].Extent.Text -ceq '"$output/Shanjie.dll"'},$true)
+$dllCopy=$buildAst.Find({param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Copy-Item' -and $node.CommandElements[2].Extent.Text -ceq '"$output/Featherkey.dll"'},$true)
 # The mock honors Cargo's output precedence. Without --target-dir it writes to
 # CARGO_TARGET_DIR, leaving the old fixed-path products in place for the real copy command.
 function cargo {
@@ -37,7 +37,7 @@ $previousTargetDir=$env:CARGO_TARGET_DIR
 try {
     $root=Join-Path $ResultRoot 'cargo project'
     $env:CARGO_TARGET_DIR=Join-Path $ResultRoot 'redirected-target'
-    $products=@('shanjie_windows.dll','shanjie_windows.lib','shanjie-manager.exe','shanjie-core.exe','shanjie-word-helper.exe','shanjie-setup.exe','shanjie-pack.exe')
+    $products=@('featherkey_windows.dll','featherkey_windows.lib','featherkey-manager.exe','featherkey-core.exe','featherkey-word-helper.exe','featherkey-setup.exe','shanjie-pack.exe')
     $CargoVerbose=$false
     foreach($Architecture in 'x64','x86'){
         . ([scriptblock]::Create($targetAssignment.Extent.Text))
@@ -49,7 +49,7 @@ try {
         foreach($name in $products){[IO.File]::WriteAllText((Join-Path $fixed $name),'stale')}
         & $buildAction
         . ([scriptblock]::Create($dllCopy.Extent.Text))
-        Assert-PathCheck ((Get-Content -LiteralPath "$output/Shanjie.dll" -Raw) -ceq "current:$expected`:shanjie_windows.dll") "Copy current $Architecture DLL with a redirected environment and stale products"
+        Assert-PathCheck ((Get-Content -LiteralPath "$output/Featherkey.dll" -Raw) -ceq "current:$expected`:featherkey_windows.dll") "Copy current $Architecture DLL with a redirected environment and stale products"
         foreach($name in $products){Assert-PathCheck ((Get-Content -LiteralPath (Join-Path $fixed $name) -Raw) -ceq "current:$expected`:$name") "Current $Architecture product at the fixed path: $name"}
         Assert-PathCheck ($buildArguments[[Array]::IndexOf($buildArguments,'--target-dir')+1] -ceq "$root/windows/target") 'Keep the existing incremental target root'
         Assert-PathCheck (('--config' -in $buildArguments) -eq ($Architecture -eq 'x64')) 'Use the optimized profile on x64 only'
@@ -65,7 +65,7 @@ try {
         $PackageTargetsOnly=$false
     }
     Assert-PathCheck (!(Test-Path -LiteralPath $env:CARGO_TARGET_DIR)) 'The ambient target directory was not used'
-    Assert-PathCheck ((Get-Content -LiteralPath "$root/dist/x64/Shanjie.dll" -Raw) -ceq 'current:x86_64-pc-windows-msvc:shanjie_windows.dll') 'The x86 build did not overwrite the x64 DLL'
+    Assert-PathCheck ((Get-Content -LiteralPath "$root/dist/x64/Featherkey.dll" -Raw) -ceq 'current:x86_64-pc-windows-msvc:featherkey_windows.dll') 'The x86 build did not overwrite the x64 DLL'
 } finally {$env:CARGO_TARGET_DIR=$previousTargetDir;Remove-Item Function:cargo}
 
 $cacheDriver="$project/scripts/cargo-input-cache.ps1"

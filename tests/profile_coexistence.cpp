@@ -35,8 +35,8 @@ int wmain(int argc,wchar_t** argv) {
         const auto narrow = [](const wchar_t* text) { return std::string(std::filesystem::path(text).string()); };
         const std::string oldSchema = "schema=" + narrow(argv[4]), newSchema = "schema=" + narrow(argv[5]);
         std::filesystem::path root(argv[3]);
-        std::filesystem::create_directories(root / L"Shanjie");
-        auto path = root / L"Shanjie/profile.ini";
+        std::filesystem::create_directories(root / L"Featherkey");
+        auto path = root / L"Featherkey/profile.ini";
         require(!std::filesystem::exists(path),"Fixture must be new");
         SetEnvironmentVariableW(L"LOCALAPPDATA",argv[3]);
         SetEnvironmentVariableW(L"SHANJIE_TEST_PROFILE",L"1");
@@ -54,7 +54,7 @@ int wmain(int argc,wchar_t** argv) {
         }
         std::puts("PASS: 32 old/new read pairs leave the disk profile unchanged");
         const auto draft=fixed.read();
-        const auto backup=root / (L"Shanjie/profile.ini.schema" + std::wstring(argv[4]) + L".bak");
+        const auto backup=root / (L"Featherkey/profile.ini.schema" + std::wstring(argv[4]) + L".bak");
         const auto expectedBackup=std::filesystem::exists(backup) ? contents(backup) : baseline;
         require(fixed.save(draft.c_str()),"Explicit save failed");
         require(contents(path).find(newSchema)!=std::string::npos,"Explicit save did not persist the new schema");

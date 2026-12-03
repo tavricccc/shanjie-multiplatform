@@ -1,4 +1,4 @@
-use shanjie_windows::broker;
+use featherkey_windows::broker;
 fn main() {
     assert_eq!(
         std::env::var("SHANJIE_TEST_PROFILE").as_deref(),

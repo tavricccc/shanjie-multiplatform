@@ -50,14 +50,14 @@ runs:
           windows/target
           build/native-${{ inputs.architecture }}
           build/cargo-inputs/${{ inputs.architecture }}.json
-        key: ${{ steps.key.outputs.x64_prefix }}-parallel-v3-${{ inputs.role }}-${{ inputs.architecture }}-${{ steps.key.outputs.inputs }}
+        key: ${{ steps.key.outputs.x64_prefix }}-parallel-v4-${{ github.event.repository.name }}-${{ inputs.role }}-${{ inputs.architecture }}-${{ steps.key.outputs.inputs }}
         restore-keys: |
-          ${{ steps.key.outputs.x64_prefix }}-parallel-v3-${{ inputs.role }}-${{ inputs.architecture }}-
+          ${{ steps.key.outputs.x64_prefix }}-parallel-v4-${{ github.event.repository.name }}-${{ inputs.role }}-${{ inputs.architecture }}-
     - name: Restore content-verified Cargo input timestamps
       if: inputs.role == 'build'
       shell: pwsh
       env:
-        SHANJIE_CARGO_CACHE_CONTEXT: ${{ steps.key.outputs.x64_prefix }}-parallel-v3-${{ inputs.role }}-${{ inputs.architecture }}-${{ steps.key.outputs.inputs }}
+        SHANJIE_CARGO_CACHE_CONTEXT: ${{ steps.key.outputs.x64_prefix }}-parallel-v4-${{ github.event.repository.name }}-${{ inputs.role }}-${{ inputs.architecture }}-${{ steps.key.outputs.inputs }}
       run: |
         "SHANJIE_CARGO_CACHE_CONTEXT=$env:SHANJIE_CARGO_CACHE_CONTEXT" >> $env:GITHUB_ENV
         try {
@@ -79,6 +79,7 @@ runs:
           dist/data/models/builtin
         key: windows-models-v1-${{ hashFiles('MODEL-SOURCES.json') }}-${{ steps.key.outputs.toolchain }}-${{ hashFiles('UPSTREAM.json', '.cargo/config.toml', 'platform/**/*', 'scripts/prepare-core.ps1', 'scripts/prepare-models.ps1') }}
         restore-keys: windows-models-v1-${{ hashFiles('MODEL-SOURCES.json') }}-
+    # Test binaries embed CARGO_MANIFEST_DIR at compile time, so caches are per checkout path (repository name).
     - name: Cache core compilation and non-release heavy receipts
       id: cache-core-suite
       if: inputs.role == 'core'
@@ -92,8 +93,8 @@ runs:
           build/test/core/tests
           build/test/core/target
           build/test/passed-heavy
-        key: windows-core-suite-v2-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-${{ hashFiles('UPSTREAM.json', 'MODEL-SOURCES.json', '.cargo/config.toml', 'platform/**/*', 'scripts/prepare-core.ps1', 'scripts/test-core.ps1', 'scripts/test-support.psm1', 'scripts/core-shards.psm1') }}
-        restore-keys: windows-core-suite-v2-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-
+        key: windows-core-suite-v3-${{ github.event.repository.name }}-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-${{ hashFiles('UPSTREAM.json', 'MODEL-SOURCES.json', '.cargo/config.toml', 'platform/**/*', 'scripts/prepare-core.ps1', 'scripts/test-core.ps1', 'scripts/test-support.psm1', 'scripts/core-shards.psm1') }}
+        restore-keys: windows-core-suite-v3-${{ github.event.repository.name }}-${{ steps.key.outputs.toolchain }}-${{ steps.key.outputs.native }}-
     - name: Cache NuGet packages
       if: inputs.role == 'build' && inputs.architecture == 'x64'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

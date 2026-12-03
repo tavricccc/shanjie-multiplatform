@@ -320,7 +320,7 @@ impl Data {
         // Resolve the current registration: old hosts may still hold a retired DLL.
         let binary = crate::installer::current_binaries().ok().flatten()
             .unwrap_or_else(|| self.state.borrow().binary.clone());
-        let path = binary.join("ui/Shanjie.UI.exe");
+        let path = binary.join("ui/Featherkey.UI.exe");
         unsafe {
             let result = ShellExecuteW(
                 None,

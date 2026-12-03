@@ -110,7 +110,7 @@ internal static class QuickSetupVerifier
             var expected = ProfileStore.Defaults(windowsTemplate);
             expected.PreserveFrom(ProfileDocument.Parse(Tuned), QuickSetupDraft.Carried);
             expected.Set("candidates", "right_action", "page"); expected.Set("shortcuts", "shift_toggle", false);
-            Check(Sorted(ProfileStore.Load().ToString()) == Sorted(expected.ToString()), $"the {(windowsTemplate ? "Windows" : "善解")} template file is not template + carried keys + choices");
+            Check(Sorted(ProfileStore.Load().ToString()) == Sorted(expected.ToString()), $"the {(windowsTemplate ? "Windows" : "upstream")} template file is not template + carried keys + choices");
             // Byte for byte what saving that document writes.
             string written = Saved();
             ProfileStore.Save(expected.ToString());
@@ -127,7 +127,7 @@ internal static class QuickSetupVerifier
         // Template values as the questions read them.
         Fixture(Tuned);
         var shanjie = new QuickSetupDraft(); shanjie.Choose(QuickTemplate.Shanjie);
-        Check(shanjie.Space == SpaceChoice.OpenList && shanjie.RightAction == 0 && shanjie.Mix == MixChoice.Automatic && !shanjie.PanelShown && shanjie.ShiftToggle && shanjie.Learning, "the 善解 template values");
+        Check(shanjie.Space == SpaceChoice.OpenList && shanjie.RightAction == 0 && shanjie.Mix == MixChoice.Automatic && !shanjie.PanelShown && shanjie.ShiftToggle && shanjie.Learning, "the upstream template values");
         var windows = new QuickSetupDraft(); windows.Choose(QuickTemplate.Windows);
         Check(windows.Space == SpaceChoice.Insert && windows.RightAction == 2 && windows.Mix == MixChoice.Automatic && !windows.PanelShown && windows.ShiftToggle, "the 微軟注音風格 template values");
         // Another template drops earlier details, but not learning, which is asked the same way under each.
@@ -164,7 +164,7 @@ internal static class QuickSetupVerifier
         settings.OpenQuickSetup(); await Task.Delay(200);
         var view = settings.QuickSetup!;
         Check(File.Exists(QuickSetupGate.MarkerPath), "opening did not write the marker");
-        Check(view.StepForVerification == 0 && view.NextTextForVerification == "開始" && view.TitleForVerification == "善解多了快速設定", "it should open on the welcome");
+        Check(view.StepForVerification == 0 && view.NextTextForVerification == "開始" && view.TitleForVerification == "輕羽注音多了快速設定", "it should open on the welcome");
         Check(view.SkipTextForVerification.Contains("保留"), "an upgrader should be offered keeping");
         view.KeyForVerification(VirtualKey.Enter); await Task.Delay(60);
         Check(view.StepForVerification == 1 && view.KeepOfferedForVerification, "Enter should go on to the template with keeping offered");

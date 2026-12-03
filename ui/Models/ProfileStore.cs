@@ -5,7 +5,7 @@ public static class ProfileStore
     public static string Path => Native.Take(Native.sj_profile_path());
     public static ProfileDocument Defaults(bool windows)
     {
-        using var resource = typeof(ProfileStore).Assembly.GetManifestResourceStream($"Profiles.{(windows ? "windows" : "shanjie")}.ini")!;
+        using var resource = typeof(ProfileStore).Assembly.GetManifestResourceStream($"Profiles.{(windows ? "windows" : "upstream")}.ini")!;
         using var reader = new StreamReader(resource); return ProfileDocument.Parse(reader.ReadToEnd());
     }
     public static ProfileDocument Load() => ProfileDocument.Parse(Native.Take(Native.sj_profile_load_text()));

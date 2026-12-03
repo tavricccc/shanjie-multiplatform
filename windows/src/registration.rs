@@ -73,7 +73,7 @@ pub unsafe fn register(module: HMODULE, remove: bool) -> Result<()> {
         };
         let previous = crate::installation::registered(view)
             .map_err(|_| windows::core::Error::from_hresult(E_FAIL))?;
-        value(&path, PCWSTR::null(), "善解輸入法")?;
+        value(&path, PCWSTR::null(), crate::brand::NAME)?;
         value(&(path.clone() + "\\InprocServer32"), PCWSTR::null(), &file)?;
         value(
             &(path + "\\InprocServer32"),
@@ -82,8 +82,8 @@ pub unsafe fn register(module: HMODULE, remove: bool) -> Result<()> {
         )?;
         profiles.Register(&SERVICE)?;
         for (bit, id, description) in [
-            (1, STANDARD, "善解注音（標準）"),
-            (2, ETEN, "善解注音（倚天）"),
+            (1, STANDARD, "輕羽注音（標準）"),
+            (2, ETEN, "輕羽注音（倚天）"),
         ] {
             if mask & bit == 0 {
                 if previous & bit != 0 {

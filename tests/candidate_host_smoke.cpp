@@ -247,7 +247,7 @@ int wmain(int argc,wchar_t** argv) {
                 frame.candidates = {L"比方",L"彼方",L"比訪"}; frame.selected = 0;
                 presenter.publish(frame,preferences,caret,96,true);
                 captureNative(presenter.window(),output/(L"reference-"+std::to_wstring(theme)+L"-conversion.bmp"));
-                frame.candidates = {L"輸入法",L"候選視窗",L"善解注音",L"微軟注音",L"個人詞庫",L"全形標點",L"倚天鍵盤",L"使用者",L"設定"};
+                frame.candidates = {L"輸入法",L"候選視窗",L"輕羽注音",L"微軟注音",L"個人詞庫",L"全形標點",L"倚天鍵盤",L"使用者",L"設定"};
                 for (auto size : {14u,32u}) {
                     preferences.fontSize = size; presenter.publish(frame,preferences,caret,96,true);
                     captureNative(presenter.window(),output/(L"candidates-"+std::to_wstring(theme)+L"-vertical-"+std::to_wstring(size)+L".bmp"));

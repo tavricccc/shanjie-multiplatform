@@ -28,7 +28,7 @@ public partial class SettingsViewModel
             int previousKeyboard = Keyboard;
             StandardInstalled = (mask & 1) != 0; EtenInstalled = (mask & 2) != 0;
             RefreshHalfPunctKeys();
-            InstalledKeyboardHelp = mask switch { 1 => "本機只安裝標準注音。要改用倚天，請重新執行善解安裝程式並選擇倚天注音。", 2 => "本機只安裝倚天注音。要改用標準注音，請重新執行善解安裝程式並選擇標準注音。", 0 => "鍵盤註冊狀態不一致，請重新執行安裝以修復。", _ => "本機提供標準注音與倚天注音。" };
+            InstalledKeyboardHelp = mask switch { 1 => "本機只安裝標準注音。要改用倚天，請重新執行輕羽注音安裝程式並選擇倚天注音。", 2 => "本機只安裝倚天注音。要改用標準注音，請重新執行輕羽注音安裝程式並選擇標準注音。", 0 => "鍵盤註冊狀態不一致，請重新執行安裝以修復。", _ => "本機提供標準注音與倚天注音。" };
             if (previousKeyboard == 1 && !StandardInstalled || previousKeyboard == 2 && !EtenInstalled) { Keyboard = 0; HasChanges = true; Status = "先前的鍵盤配置尚未安裝，已改為跟隨已安裝配置；按儲存後更新偏好。"; }
         }
         finally { loading = false; }
@@ -220,6 +220,6 @@ public partial class SettingsViewModel
         try { DictionaryText = dictionaryBaseline = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ProfileStore.Path)!, dictionary)); }
         finally { loading = false; }
         HasChanges = false;
-        Status = "已儲存並通知善解立即套用。切換鍵盤或詞庫時會先提交目前組字。";
+        Status = "已儲存並通知輕羽注音立即套用。切換鍵盤或詞庫時會先提交目前組字。";
     }
 }

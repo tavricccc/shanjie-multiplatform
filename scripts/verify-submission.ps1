@@ -11,7 +11,7 @@ $ResultRoot=[IO.Path]::GetFullPath($ResultRoot)
 New-Item -ItemType Directory -Path $ResultRoot -Force | Out-Null
 if($PayloadRoot){
  $DllRoot=[IO.Path]::GetFullPath($PayloadRoot)
- foreach($arch in $Architectures){if(!(Test-Path -LiteralPath "$DllRoot/$arch/Shanjie.dll")){throw "Validated CTest payload is missing $arch/Shanjie.dll."}}
+ foreach($arch in $Architectures){if(!(Test-Path -LiteralPath "$DllRoot/$arch/Featherkey.dll")){throw "Validated CTest payload is missing $arch/Featherkey.dll."}}
  foreach($name in @('data','tools')){if(!(Test-Path -LiteralPath "$DllRoot/$name")){throw "Validated CTest payload is missing $name."}}
  if(!(Test-Path -LiteralPath "$DllRoot/installed.json")){throw 'Validated CTest payload is missing installed.json.'}
 }else{
@@ -20,7 +20,7 @@ if($PayloadRoot){
  $payload = Join-Path $ResultRoot 'payload'
  foreach ($arch in $Architectures) {
   New-Item -ItemType Directory -Path "$payload/$arch" -Force | Out-Null
-  Copy-Item "$DllRoot/$arch/Shanjie.dll" "$payload/$arch" -Force
+  Copy-Item "$DllRoot/$arch/Featherkey.dll" "$payload/$arch" -Force
  }
   New-Item -ItemType Junction -Path "$payload/data" -Target "$DllRoot/data" | Out-Null
   Copy-TestTools -Source "$DllRoot/tools" -Destination "$payload/tools"
@@ -29,7 +29,7 @@ if($PayloadRoot){
  $DllRoot = $payload
 }
 $taskProfileRoot=Join-Path $ResultRoot 'profile'
-New-Item -ItemType Directory -Path "$taskProfileRoot/Shanjie" -Force | Out-Null
+New-Item -ItemType Directory -Path "$taskProfileRoot/Featherkey" -Force | Out-Null
 $content=(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^mixed_input=.*','mixed_input=1' -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^learning=.*','learning=0' -replace '(?m)^prediction=.*','prediction=1' -replace '(?m)^caps_lock_english=.*','caps_lock_english=0' -replace '(?m)^shift_side=.*','shift_side=2' -replace '(?m)^escape=.*','escape=clear'
 $saved=@{};foreach($name in 'LOCALAPPDATA','SHANJIE_HEADLESS','SHANJIE_TEST_PROFILE','SHANJIE_CORE_LOCAL','SHANJIE_TEST_PRED_ASYNC'){$saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $results=@()
@@ -96,22 +96,22 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
     $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
     $taskProfileRoot=Join-Path $out "$name/profile"
-    New-Item -ItemType Directory -Path "$taskProfileRoot/Shanjie" -Force | Out-Null
+    New-Item -ItemType Directory -Path "$taskProfileRoot/Featherkey" -Force | Out-Null
     $env:LOCALAPPDATA=$taskProfileRoot
     if($case[0] -like 'rebuild-*') {
      $testContent=$testContent -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^acg_pack=.*','acg_pack=0' -replace '(?m)^learning=.*','learning=1'
      if($testContent -match '(?m)^dictionary='){$testContent=$testContent -replace '(?m)^dictionary=.*','dictionary=personal.tsv'}else{$testContent=$testContent -replace '(?m)^\[input\]\r?$',"[input]`ndictionary=personal.tsv"}
-     Set-Content "$taskProfileRoot/Shanjie/personal.tsv" 'ㄋㄧˇ 龘 -1' -Encoding utf8NoBOM
-     $personalHash=(Get-FileHash "$taskProfileRoot/Shanjie/personal.tsv").Hash
+     Set-Content "$taskProfileRoot/Featherkey/personal.tsv" 'ㄋㄧˇ 龘 -1' -Encoding utf8NoBOM
+     $personalHash=(Get-FileHash "$taskProfileRoot/Featherkey/personal.tsv").Hash
      $date=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()/86400
      $learnedRow="測試`tㄋㄧˇ`t妳`t3`t$([int][Math]::Floor($date))"
-     [IO.File]::WriteAllText("$taskProfileRoot/Shanjie/learning.tsv","#shanjie-learning v1`n$learnedRow`n")
+     [IO.File]::WriteAllText("$taskProfileRoot/Featherkey/learning.tsv","#shanjie-learning v1`n$learnedRow`n")
     }
-    Set-Content "$taskProfileRoot/Shanjie/profile.ini" $testContent -Encoding utf8NoBOM
+    Set-Content "$taskProfileRoot/Featherkey/profile.ini" $testContent -Encoding utf8NoBOM
     $start=[Diagnostics.ProcessStartInfo]::new($exe);$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
     $start.StandardErrorEncoding=$start.StandardOutputEncoding
-    $start.ArgumentList.Add("$DllRoot/$arch/Shanjie.dll")
+    $start.ArgumentList.Add("$DllRoot/$arch/Featherkey.dll")
     $start.ArgumentList.Add($case[0])
     foreach($entry in $group){$start.ArgumentList.Add($entry[1]);$start.ArgumentList.Add($entry[2])}
     $identity=@{architecture=$arch;keyboard=$keyboard;mode=$case[0];mix=if($case.Count -gt 3){$case[3]}else{1};interaction=$interaction}
@@ -128,7 +128,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
       try {
       if($pipe){
        # The DLL does not auto-start a core from elevated hosts, including CI.
-       $corePath="$DllRoot/tools/shanjie-core.exe"
+       $corePath="$DllRoot/tools/featherkey-core.exe"
        $worker=Invoke-Timed -Name 'Start isolated submission core' -Category 'core.lifecycle' -Action {
         Start-Process $corePath -ArgumentList '--serve' -WindowStyle Hidden -RedirectStandardOutput "$out/$name.core.out.log" -RedirectStandardError "$out/$name.core.err.log" -PassThru
        }
@@ -173,7 +173,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
        if($LASTEXITCODE -or !$worker.WaitForExit(5000)){throw 'Isolated submission core did not stop cleanly.'}
       }
       if($case[0] -like 'rebuild-*') {
-       if((Get-FileHash "$taskProfileRoot/Shanjie/personal.tsv").Hash -ne $personalHash -or $learnedRow -notin (Get-Content "$taskProfileRoot/Shanjie/learning.tsv")) {throw 'Rebuild changed the personal dictionary or lost an existing learning row'}
+       if((Get-FileHash "$taskProfileRoot/Featherkey/personal.tsv").Hash -ne $personalHash -or $learnedRow -notin (Get-Content "$taskProfileRoot/Featherkey/learning.tsv")) {throw 'Rebuild changed the personal dictionary or lost an existing learning row'}
       }
      } finally {
       if($process){$process.Dispose()}

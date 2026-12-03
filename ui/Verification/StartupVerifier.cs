@@ -8,7 +8,7 @@ internal static class StartupVerifier
         {
             try
             {
-                var manager = explicitPath ? new ResourceManager(Path.Combine(AppContext.BaseDirectory, "Shanjie.UI.pri")) : new ResourceManager();
+                var manager = explicitPath ? new ResourceManager(Path.Combine(AppContext.BaseDirectory, "Featherkey.UI.pri")) : new ResourceManager();
                 var map = manager.MainResourceMap;
                 File.AppendAllText(Path.Combine(output, "resources.txt"), $"explicit={explicitPath}; resources={map.ResourceCount}\n");
                 for (uint i = 0; i < Math.Min(3u, map.ResourceCount); i++)

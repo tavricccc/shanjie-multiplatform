@@ -94,19 +94,19 @@ foreach($Level in 'AFFECTED','FULL','RELEASE'){
 $source=Join-Path $ResultRoot 'tools-source'
 $destination=Join-Path $ResultRoot 'tools-copy'
 $null=New-Item -ItemType Directory -Path $source -Force
-[IO.File]::WriteAllText("$source/shanjie-core.exe",'core fixture')
+[IO.File]::WriteAllText("$source/featherkey-core.exe",'core fixture')
 [IO.File]::WriteAllText("$source/old-tool.exe",'retired fixture')
 Copy-TestTools $source $destination
 Check (!((Get-Item $destination).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Fixture tools are real copies'
-Check ((Get-FileHash "$source/shanjie-core.exe").Hash -eq (Get-FileHash "$destination/shanjie-core.exe").Hash) 'Private tool copy preserves bytes'
+Check ((Get-FileHash "$source/featherkey-core.exe").Hash -eq (Get-FileHash "$destination/featherkey-core.exe").Hash) 'Private tool copy preserves bytes'
 $stamp=[datetime]::SpecifyKind([datetime]'2001-01-01',[DateTimeKind]::Utc)
-[IO.File]::SetLastWriteTimeUtc("$destination/shanjie-core.exe",$stamp)
+[IO.File]::SetLastWriteTimeUtc("$destination/featherkey-core.exe",$stamp)
 Copy-TestTools $source $destination
-Check ((Get-Item "$destination/shanjie-core.exe").LastWriteTimeUtc -eq $stamp) 'Identical private tools are not recopied'
-[IO.File]::WriteAllText("$source/shanjie-core.exe",'changed core fixture')
+Check ((Get-Item "$destination/featherkey-core.exe").LastWriteTimeUtc -eq $stamp) 'Identical private tools are not recopied'
+[IO.File]::WriteAllText("$source/featherkey-core.exe",'changed core fixture')
 Move-Item "$source/old-tool.exe" "$ResultRoot/retired-tool.exe"
 Copy-TestTools $source $destination
-Check ((Get-Content "$destination/shanjie-core.exe" -Raw) -eq 'changed core fixture') 'Changed tools invalidate the copy'
+Check ((Get-Content "$destination/featherkey-core.exe" -Raw) -eq 'changed core fixture') 'Changed tools invalidate the copy'
 Check (!(Test-Path "$destination/old-tool.exe")) 'Retired tools leave the active fixture directory'
 
 # A successful core result must invalidate on every input category, including the retained logs.
@@ -210,11 +210,12 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $candidateOptionRows=@('full.submission.candidate-options-local.x64','full.submission.candidate-options-pipe.x64','full.submission.candidate-mouse.x64')
     $extraSubmissionRows=$candidateOptionRows.Count
     $scenarios=@(
-        @('ui','ui/View.xaml.cs',16),@('add-word','windows/src/word_helper.rs',22),
-        @('candidate','windows/src/candidate.rs',51),@('english','tests/english_keys.cpp',(29+$extraMixedRows)),
-        @('submission','tests/submission.cpp',(36+$extraSubmissionRows)),@('platform','platform/input_windows.rs',(63+$extraMixedRows+$extraSubmissionRows)),
+        @('ui','ui/View.xaml.cs',12),@('setup','ui/Setup/UpdateService.cs',1),@('crash-report','windows/src/wer.rs',2),
+        @('add-word','windows/src/word_helper.rs',19),
+        @('candidate','windows/src/candidate.rs',48),@('english','tests/english_keys.cpp',(27+$extraMixedRows)),
+        @('submission','tests/submission.cpp',(31+$extraSubmissionRows)),@('platform','platform/input_windows.rs',(61+$extraMixedRows+$extraSubmissionRows)),
         @('shared','shared/src/lib.rs',(126+$extraMixedRows+$extraSubmissionRows)),@('shared-input','shared/src/input.rs',(128+$extraMixedRows+$extraSubmissionRows)),
-        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows+$extraSubmissionRows)),@('ci-workflow','.github/workflows/ci.yml',5)
+        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows+$extraSubmissionRows)),@('ci-workflow','.github/workflows/ci.yml',1)
     )
     foreach($scenario in $scenarios){
         $policy=Select-VerificationPlan @($scenario[1])
@@ -226,7 +227,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     # Stable behavioral requirements, checked against real selection and fixtures.
     # In particular, profile/template changes must not lose the Shanjie or WinUI
     # branches merely because the fixed FULL label contains neither of them.
-    foreach($path in 'shared/src/input.rs','windows/src/tsf/keys.rs','shared/src/profile.rs','profiles/windows.ini','profiles/shanjie.ini'){
+    foreach($path in 'shared/src/input.rs','windows/src/tsf/keys.rs','shared/src/profile.rs','profiles/windows.ini','profiles/upstream.ini'){
         $policy=Select-VerificationPlan @($path)
         $selected=Get-SelectedTests $inventory @($policy.Labels) 'windows-x64'
         $required=@('fast.rust.shared','fast.rust.windows','full.tsf-smoke.standard.x64','release.tsf-smoke.shanjie.x64','full.english.numpad.x64','full.english.fullwidth.x64','full.english.backquote.x64','full.english.mixed-words.x64','full.english.mixed-words-shanjie.x64')
@@ -236,7 +237,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $fixed=Get-SelectedTests $inventory @('ci') 'windows-x64'
     Assert-FixedCiSelection $fixed.Selected
     $full=Get-SelectedTests $inventory @('full') 'windows-x64'
-    Check ($full.Selected.Count -eq (126+$extraMixedRows+$extraSubmissionRows) -and $inventory.tests.Count -eq (142+$extraMixedRows+$extraSubmissionRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
+    Check ($full.Selected.Count -eq (126+$extraMixedRows+$extraSubmissionRows) -and $inventory.tests.Count -eq (143+$extraMixedRows+$extraSubmissionRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
     foreach($name in $candidateOptionRows){
         Check ($name -in $full.Selected.name) "FULL exercises ten-item candidate navigation in $name"
     }

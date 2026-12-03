@@ -370,7 +370,7 @@ impl Host {
             let created = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 wc.lpszClassName,
-                w!("善解候選"),
+                w!("輕羽注音候選"),
                 WS_POPUP,
                 0,
                 0,
@@ -1245,7 +1245,7 @@ mod appearance_tests {
         CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok().unwrap();
         std::env::set_var("SHANJIE_VERIFY_UI","1");
         let mut host=Host::start(HWND::default(),None).unwrap();
-        let state=Snapshot{candidates:vec!["善解".into(),"候選視窗".into(),"文字輸入".into()],selected:Some(0),total:3,..Default::default()};
+        let state=Snapshot{candidates:vec!["輕羽".into(),"候選視窗".into(),"文字輸入".into()],selected:Some(0),total:3,..Default::default()};
         let caret=RECT{left:100,top:100,right:101,bottom:120};
         let cpu=||{
             let(mut a,mut b,mut c,mut d)=(FILETIME::default(),FILETIME::default(),FILETIME::default(),FILETIME::default());

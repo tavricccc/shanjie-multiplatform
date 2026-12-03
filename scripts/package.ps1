@@ -33,7 +33,7 @@ try {
     }
     $output = Join-Path $candidateRoot 'package'
     $runtimeRoot=if($snapshot){$snapshot.runtime_root}else{Join-Path $root 'dist'}
-    if(!(Test-Path -LiteralPath "$runtimeRoot/tools/shanjie-word-helper.exe")){throw 'Missing per-user add-word helper; refusing an incomplete package.'}
+    if(!(Test-Path -LiteralPath "$runtimeRoot/tools/featherkey-word-helper.exe")){throw 'Missing per-user add-word helper; refusing an incomplete package.'}
     Preserve-Output $output
     if($snapshot){
         Copy-ReleaseFiles $snapshot.runtime_root $output
@@ -48,15 +48,15 @@ try {
     }
     Set-Content "$output/SHA256SUMS.txt" $hashes -Encoding utf8NoBOM
     if (!$SkipVerify) {
-        & "$output/tools/shanjie-manager.exe" verify-package $output
+        & "$output/tools/featherkey-manager.exe" verify-package $output
         if ($LASTEXITCODE) { throw 'Native package verification failed.' }
     }
     # The only distributed form is the single-file installer: the setup stub carrying this same verified package.
-    $setup = Join-Path $candidateRoot 'Shanjie-Windows-Setup.exe'
+    $setup = Join-Path $candidateRoot 'Featherkey-Windows-Setup.exe'
     Preserve-Output $setup
     $packagingRoot=if($snapshot){Join-Path $snapshot.root 'packaging'}else{Join-Path $root 'dist/setup'}
     if($snapshot){Assert-ReleasePackageCopy $snapshot $output}
-    & "$packagingRoot/shanjie-pack.exe" "$packagingRoot/安裝善解.exe" $output $setup
+    & "$packagingRoot/shanjie-pack.exe" "$packagingRoot/安裝輕羽注音.exe" $output $setup
     if ($LASTEXITCODE) { throw 'Single-file installer packing failed.' }
     if($snapshot){
         $null=Get-ReleaseSnapshot $root $snapshot.id $snapshot.sha256 -VerifyFiles
@@ -64,7 +64,7 @@ try {
         $null=Assert-ReleasePackagingPermit $root $PackagingPermitPath $CandidateId $SnapshotHash
     }
     $installerHash=(Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
-    Set-Content "$setup.sha256" "$installerHash  Shanjie-Windows-Setup.exe" -Encoding utf8NoBOM
+    Set-Content "$setup.sha256" "$installerHash  Featherkey-Windows-Setup.exe" -Encoding utf8NoBOM
     $candidate=[ordered]@{schema=2;id=$CandidateId;snapshot_id=$snapshot.id;snapshot_sha256=$snapshot.sha256;packaging_permit_sha256=$permit.sha256;source=(Get-ReleaseIdentity $root);integrity_verified=(!$SkipVerify);installer_sha256=$installerHash;created_utc=[DateTimeOffset]::UtcNow.ToString('O')}
     [IO.File]::WriteAllText((Join-Path $candidateRoot 'candidate.json'),($candidate|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     Write-Host "Candidate only: $setup. Complete local release with scripts/release.ps1."

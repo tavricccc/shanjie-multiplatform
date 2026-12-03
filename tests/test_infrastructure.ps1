@@ -235,13 +235,13 @@ $snapshot=Get-ReleaseSnapshot $guardSource $sealed.Name (Get-FileHash "$($sealed
 $privatePayload=Join-Path $root ('build/cmake/release-guard-payload-'+[guid]::NewGuid().ToString('N'))
 & "$root/scripts/prepare-test-payload.ps1" -Architecture x86 -RuntimeRoot $snapshot.runtime_root -PayloadRoot $privatePayload
 Assert-ReleaseRuntimeFixture $snapshot $privatePayload x86
-$privateDll=Join-Path $privatePayload 'x86/Shanjie.dll'
+$privateDll=Join-Path $privatePayload 'x86/Featherkey.dll'
 (Get-Item -LiteralPath $privateDll).IsReadOnly=$false
 [IO.File]::AppendAllText($privateDll,'different tested DLL')
 $rejected=$false
 try{Assert-ReleaseRuntimeFixture $snapshot $privatePayload x86}catch{$rejected=$true}
 Assert-Check $rejected 'A private runtime copy differing from the sealed package DLL is rejected'
-Copy-ReleaseFiles "$($snapshot.runtime_root)/x86/Shanjie.dll" $privateDll
+Copy-ReleaseFiles "$($snapshot.runtime_root)/x86/Featherkey.dll" $privateDll
 Move-Item -LiteralPath "$privatePayload/data" -Destination "$privatePayload/sealed-data-link"
 $null=New-Item -ItemType Junction -Path "$privatePayload/data" -Target "$guardSource/dist/data"
 $rejected=$false

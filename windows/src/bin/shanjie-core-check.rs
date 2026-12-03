@@ -1,6 +1,6 @@
 //! Isolated integration harness; never registers TSF or sends desktop input.
 use shanjie_core::ffi::ShanjieKey;
-use shanjie_windows::{
+use featherkey_windows::{
     broker::{self, Config, Op},
     engine::Engine,
 };
@@ -27,7 +27,7 @@ fn rerank_step(remote: &mut broker::Client, local: &mut Engine, ch: char) -> boo
     let mut got = (0..4)
         .find_map(|_| {
             let got = remote.perform(op.clone());
-            assert_ne!(remote.failure, Some(shanjie_windows::engine::Failure::Ambiguous));
+            assert_ne!(remote.failure, Some(featherkey_windows::engine::Failure::Ambiguous));
             if got.is_none() {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -79,7 +79,7 @@ fn main() {
             }
             assert_ne!(
                 e.failure(),
-                Some(shanjie_windows::engine::Failure::Ambiguous)
+                Some(featherkey_windows::engine::Failure::Ambiguous)
             );
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -148,7 +148,7 @@ fn main() {
     assert_eq!(status.lexicon_loads, 1);
     assert_eq!(status.model_loads, 1);
     // verify-update.ps1 installs the public model-v6-classes-v4 bundle as a user model.
-    let user_model_path = shanjie_windows::model_store::resolve(&data, "model-v6-classes-v4");
+    let user_model_path = featherkey_windows::model_store::resolve(&data, "model-v6-classes-v4");
     assert_ne!(
         user_model_path,
         shanjie_shell::models::builtin(&data),

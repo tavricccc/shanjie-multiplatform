@@ -70,7 +70,7 @@ target_include_directories(shanjie_candidate_host PRIVATE "${SHANJIE_SUPPORT}" "
 target_compile_definitions(shanjie_candidate_host PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(shanjie_candidate_host PRIVATE /EHsc /O2 /W4 /utf-8)
 target_link_libraries(shanjie_candidate_host PRIVATE
-  "${SHANJIE_NATIVE_DIR}/shanjie_windows.lib"
+  "${SHANJIE_NATIVE_DIR}/featherkey_windows.lib"
   ole32 user32 gdi32 d2d1 dwrite dwmapi windowsapp psapi advapi32 bcrypt ntdll ws2_32 userenv wer)
 
 add_executable(shanjie_mode_smoke EXCLUDE_FROM_ALL
@@ -80,7 +80,7 @@ target_include_directories(shanjie_mode_smoke PRIVATE "${SHANJIE_SUPPORT}")
 target_compile_definitions(shanjie_mode_smoke PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(shanjie_mode_smoke PRIVATE /EHsc /O2 /W4 /utf-8)
 target_link_libraries(shanjie_mode_smoke PRIVATE
-  "${SHANJIE_NATIVE_DIR}/shanjie_windows.lib"
+  "${SHANJIE_NATIVE_DIR}/featherkey_windows.lib"
   ole32 oleaut32 uuid user32 gdi32 d2d1 dwrite dwmapi windowsapp advapi32 bcrypt ntdll ws2_32 userenv wer)
 
 add_executable(shanjie_windows_interaction EXCLUDE_FROM_ALL
@@ -94,7 +94,7 @@ target_include_directories(shanjie_windows_interaction PRIVATE "${SHANJIE_SUPPOR
 target_compile_definitions(shanjie_windows_interaction PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(shanjie_windows_interaction PRIVATE /EHsc /O2 /W4 /utf-8)
 target_link_libraries(shanjie_windows_interaction PRIVATE
-  "${SHANJIE_NATIVE_DIR}/shanjie_windows.lib"
+  "${SHANJIE_NATIVE_DIR}/featherkey_windows.lib"
   ole32 user32 gdi32 d2d1 dwrite dwmapi windowsapp advapi32 bcrypt ntdll ws2_32 userenv wer)
 
 function(shanjie_case name case_id)
@@ -348,6 +348,10 @@ if(SHANJIE_ARCH STREQUAL "x64")
   shanjie_assign_model_lock(model_lock)
   set_tests_properties(release.ui.verify PROPERTIES LABELS "release;ui;settings-ui" RESOURCE_LOCK "interactive-ui;${model_lock}")
   shanjie_set_cost(release.ui.verify 60)
+  # Setup and uninstall pages, update channels and notices: no IME, model or core involved.
+  shanjie_case(release.ui.setup ui-setup)
+  set_tests_properties(release.ui.setup PROPERTIES LABELS "release;ui;settings-ui;ui-setup" RESOURCE_LOCK "interactive-ui")
+  shanjie_set_cost(release.ui.setup 10)
   shanjie_case(release.ui.learning-health core-recovery -Architecture x64 -Scenario learning-status-ui)
   set_tests_properties(release.ui.learning-health PROPERTIES LABELS "release;ui;settings-ui;learning" RESOURCE_LOCK "interactive-ui;model-runtime-0;model-runtime-1" TIMEOUT 300)
   shanjie_set_cost(release.ui.learning-health 30)

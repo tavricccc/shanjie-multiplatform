@@ -18,7 +18,7 @@ public sealed partial class UpdateCard : UserControl
         VersionText.Text = (release.Prerelease ? "測試版 " : "正式版 ") + release.Version;
         DetailText.Text = $"{release.SizeBytes / 1024.0 / 1024:0.#} MB · {release.PublishedAt.LocalDateTime:M 月 d 日}發布";
         Root.RequestedTheme = SavedTheme();
-        Host = new Glass.GlassWindow(this, "善解有新版本", 340, 148, resizable: false, notification: true);
+        Host = new Glass.GlassWindow(this, "輕羽注音有新版本", 340, 148, resizable: false, notification: true);
         timer = DispatcherQueue.CreateTimer();
         timer.Interval = Lifetime; timer.IsRepeating = false;
         timer.Tick += (_, _) => Host.Close();

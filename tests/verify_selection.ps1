@@ -14,40 +14,46 @@ function Expect([string]$Name,[string[]]$Paths,[bool]$Full,[string[]]$Labels=@()
 Expect 'nothing changed' @() $false @() $true
 Expect 'docs only' @('docs/DESIGN.md','Changelog.md','README.md') $false @() $true
 Expect 'windows-style separators' @('docs\ARCHITECTURE.md') $false @() $true
-Expect 'release script' @('scripts/release.py') $false @('fast','test-framework')
-Expect 'release workflow' @('.github/workflows/release.yml') $false @('fast','test-framework')
-Expect 'platform release workflows and composite actions' @('.github/workflows/release-windows.yml','.github/actions/release-setup/action.yml','.github/actions/release-snapshot/action.yml') $false @('fast','test-framework')
-Expect 'parallel release dispatcher' @('scripts/release-pipeline.ps1','scripts/core-shards.psm1') $false @('fast','test-framework')
-Expect 'release artifact transport' @('scripts/release_artifacts.py') $false @('fast','test-framework')
-Expect 'release guard self-tests' @('tests/release_guard.ps1','tests/release_parallel.ps1') $false @('fast','test-framework')
-Expect 'mixed-input case list and runner keep the mixed regression scope' @('tests/mixed_regression_cases.txt','scripts/test-mixed.ps1') $false @('fast','rust','english')
-Expect 'CI-only full Release evidence and sharding' @('scripts/release_evidence.py','scripts/release_ci.py','scripts/release-ci.psm1','scripts/release-costs.json') $false @('fast','test-framework')
-Expect 'Cargo cache keys and content-verified metadata are workflow-only changes' @('scripts/cargo-cache-key.ps1','scripts/cargo-input-cache.ps1') $false @('fast','test-framework')
-Expect 'ui' @('ui/Controls/Switch.cs') $false @('fast','settings-ui','candidate-host')
-Expect 'add-word' @('windows/src/word_helper.rs') $false @('fast','windows','word','popup-lifecycle')
-Expect 'candidate' @('windows/src/candidate.rs') $false @('fast','windows','candidate-host','tsf-compat')
-Expect 'CLI rowstats remains a manually requested special test' @('scripts/verify-rowstats.ps1') $false @('fast','test-framework')
-Expect 'model manager fixture' @('tests/model_sources_fixture.py') $false @('fast','settings-ui','candidate-host')
-Expect 'installer' @('windows/src/installer/progress.rs') $false @('fast','windows')
-Expect 'platform' @('platform/smart_input_windows.rs') $false @('fast','rust','core','english','submission')
-Expect 'FFI adapter retains core checks without the unrelated CLI matrix' @('platform/input_windows_ffi.rs') $false @('fast','rust','core','english','submission')
+Expect 'release script' @('scripts/release.py') $false @('test-framework')
+Expect 'release workflow' @('.github/workflows/release.yml') $false @('test-framework')
+Expect 'platform release workflows and composite actions' @('.github/workflows/release-windows.yml','.github/actions/release-setup/action.yml','.github/actions/release-snapshot/action.yml') $false @('test-framework')
+Expect 'parallel release dispatcher' @('scripts/release-pipeline.ps1','scripts/core-shards.psm1') $false @('test-framework')
+Expect 'release artifact transport' @('scripts/release_artifacts.py') $false @('test-framework')
+Expect 'release guard self-tests' @('tests/release_guard.ps1','tests/release_parallel.ps1') $false @('test-framework')
+Expect 'mixed-input case list and runner keep the mixed regression scope' @('tests/mixed_regression_cases.txt','scripts/test-mixed.ps1') $false @('rust','english')
+Expect 'CI-only full Release evidence and sharding' @('scripts/release_evidence.py','scripts/release_ci.py','scripts/release-ci.psm1','scripts/release-costs.json') $false @('test-framework')
+Expect 'Cargo cache keys and content-verified metadata are workflow-only changes' @('scripts/cargo-cache-key.ps1','scripts/cargo-input-cache.ps1') $false @('test-framework')
+Expect 'ui' @('ui/Controls/Switch.cs') $false @('settings-ui','candidate-host')
+Expect 'add-word' @('windows/src/word_helper.rs') $false @('windows','word','popup-lifecycle')
+Expect 'candidate' @('windows/src/candidate.rs') $false @('windows','candidate-host','tsf-compat')
+Expect 'CLI rowstats remains a manually requested special test' @('scripts/verify-rowstats.ps1') $false @('test-framework')
+Expect 'model manager fixture' @('tests/model_sources_fixture.py') $false @('settings-ui','candidate-host')
+Expect 'installer' @('windows/src/installer/progress.rs') $false @('windows')
+Expect 'platform' @('platform/smart_input_windows.rs') $false @('rust','core','english','submission')
+Expect 'FFI adapter retains core checks without the unrelated CLI matrix' @('platform/input_windows_ffi.rs') $false @('rust','core','english','submission')
 Expect 'unmapped platform input keeps conservative fallback' @('platform/future.rs') $true @('full')
-Expect 'suites merge without duplicates' @('windows/src/word_popup.rs','tests/popup_lifecycle.cpp','tests/english_keys.cpp') $false @('fast','windows','word','popup-lifecycle','rust','english')
+Expect 'suites merge without duplicates' @('windows/src/word_popup.rs','tests/popup_lifecycle.cpp','tests/english_keys.cpp') $false @('windows','word','popup-lifecycle','rust','english')
 Expect 'unlisted Windows service' @('windows/src/tsf/service.rs') $true @('full','windows','tsf','ui','mode')
 Expect 'shared appearance' @('shared/src/appearance.rs') $true @('full','windows','tsf','ui','mode')
-Expect 'profile templates require both interactions and UI' @('profiles/windows.ini','profiles/shanjie.ini') $true @('full','shared','windows','tsf','settings-ui','candidate-host')
+Expect 'profile templates require both interactions and UI' @('profiles/windows.ini','profiles/upstream.ini') $true @('full','shared','windows','tsf','settings-ui','candidate-host')
 Expect 'upstream pin' @('UPSTREAM.json') $true @('full')
 Expect 'build script' @('scripts/build.ps1') $true @('full')
 Expect 'verify script' @('scripts/verify.ps1') $true @('full')
 Expect 'unknown new file' @('tools/something-new.txt') $true @('full')
 Expect 'full expansion retains mapped UI and TSF' @('shared/src/lib.rs','ui/App.xaml.cs','platform/composition_windows.rs','windows/src/word_helper.rs') $true @('full','candidate-host','settings-ui','rust','core','english','submission','windows','word','popup-lifecycle')
 Expect 'renamed file counts both names' @('docs/old.md','windows/src/tsf/service.rs') $true @('full','windows','tsf','ui','mode')
-Expect 'CI workflow is a lightweight framework change' @('.github/workflows/ci.yml') $false @('fast','test-framework')
-Expect 'Runner diagnostics script is a lightweight framework change' @('scripts/runner-diagnostics.ps1') $false @('fast','test-framework')
-Expect 'English preserves mixed regressions' @('tests/english_keys.cpp') $false @('fast','rust','english')
-Expect 'submission stays bounded' @('tests/submission.cpp') $false @('fast','submission')
+Expect 'CI workflow is a lightweight framework change' @('.github/workflows/ci.yml') $false @('test-framework')
+Expect 'Runner diagnostics script is a lightweight framework change' @('scripts/runner-diagnostics.ps1') $false @('test-framework')
+Expect 'English preserves mixed regressions' @('tests/english_keys.cpp') $false @('rust','english')
+Expect 'submission stays bounded' @('tests/submission.cpp') $false @('submission')
 Expect 'shared input retains upstream fallback' @('shared/src/input.rs') $true @('full','shared','windows','tsf','interaction')
-Expect 'prepare-core preserves platform precision' @('scripts/prepare-core.ps1') $false @('fast','rust','core','english','submission')
+Expect 'prepare-core preserves platform precision' @('scripts/prepare-core.ps1') $false @('rust','core','english','submission')
+Expect 'update service runs only the setup verifier' @('ui/Setup/UpdateService.cs') $false @('ui-setup')
+Expect 'setup window runs only the setup verifier' @('ui/SetupWindow.xaml','ui/Verification/SetupVerifier.cs') $false @('ui-setup')
+Expect 'quick setup is not the setup verifier' @('ui/Setup/QuickSetup.cs') $false @('settings-ui','candidate-host')
+Expect 'crash-report exclusions use the Windows unit suite' @('windows/src/wer.rs') $false @('windows')
+Expect 'setup bundle and its stub use the Windows unit suite' @('windows/src/setup_bundle.rs','windows/src/bin/featherkey-setup.rs') $false @('windows')
+Expect 'test planner changes run the selection self-tests' @('scripts/test-plan.psm1','scripts/test.ps1') $false @('test-framework')
 if($failures){throw "$failures selection case(s) failed."}
 Write-Host "PASS verification selection: $selectionCases cases, one CTest policy"
 
@@ -73,6 +79,10 @@ Check-Rule (($ui|Where-Object id -eq 'ui-acceptance').kind -eq 'ctest-planned' -
 Check-Rule (@($ui|Where-Object status -ne 'not-run').Count -eq 0) 'Planning selected coverage never claims a passing result'
 $missing=@(Get-AdditionalVerificationPlan -Paths @('ui/View.xaml.cs') -Labels @('full'))
 Check-Rule (($missing|Where-Object id -eq 'ui-acceptance').kind -eq 'ctest-needed' -and ($missing|Where-Object id -eq 'ui-acceptance').command -like 'ctest *') 'FULL without UI requests missing CTest rows, not the legacy whole suite'
+$setup=@(Get-AdditionalVerificationPlan -Paths @('ui/Setup/UpdateService.cs') -Labels @('ui-setup'))
+Check-Rule (($setup|Where-Object id -eq 'ui-acceptance').kind -eq 'ctest-planned') 'A setup-only change is covered by the setup row alone'
+$setupMissing=@(Get-AdditionalVerificationPlan -Paths @('ui/Setup/UpdateService.cs') -Labels @('windows'))
+Check-Rule (($setupMissing|Where-Object id -eq 'ui-acceptance').command -like '*-L "ui-setup"*') 'A missing setup row requests only that row'
 $safe=@(Get-AdditionalVerificationPlan -Paths @('ui/View.xaml.cs') -Labels @('release') -CiSafe)
 Check-Rule (($safe|Where-Object id -eq 'ui-acceptance').kind -eq 'ctest-needed') 'CI-safe cannot claim the skipped local UI environment'
 $dictionary=@(Get-AdditionalVerificationPlan -Paths @('windows/src/dictionary_store.rs') -Labels @('full'))
@@ -91,7 +101,7 @@ Check-Rule ($docs.Skip -and !$docs.Labels.Count -and $docs.AdditionalVerificatio
 Check-Rule (@(Get-AdditionalVerificationPlan -Paths @('README.md') -Labels @()).Count -eq 0) 'Ordinary documentation has no supplemental test request'
 Check-Rule ((Get-AdditionalVerificationPlan -Paths @('scripts/measure-engine.ps1') -Labels @('full')|Where-Object id -eq 'engine-measurement-tool').kind -eq 'optional') 'Changing the measurement tool alone is an optional sample collection'
 
-$manager=Select-VerificationPlan @('windows/src/bin/shanjie-manager.rs')
+$manager=Select-VerificationPlan @('windows/src/bin/featherkey-manager.rs')
 Check-Rule (@($manager.AdditionalVerification|Where-Object id -eq 'manager-binary-coverage').Count -eq 1) 'Manager command changes expose the --lib and after-update coverage boundary'
 $completion=Get-VerificationCompletion AFFECTED passed $latency $false
 Check-Rule ($completion.status -eq 'follow-up-required' -and $completion.follow_up_required -and @($completion.pending|Where-Object id -eq 'engine-latency').Count -eq 1) 'Passing selected tests cannot hide required latency follow-up'

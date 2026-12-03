@@ -1,11 +1,19 @@
 # Changelog
 
+各版詳細說明見 [docs/releases/](docs/releases/)。0.16.1-beta.4 之後改名為輕羽注音（Featherkey），之前的版本以善解輸入法 Windows 版的名稱發布。
+
 ## 未發布
 
 - 候選每頁最多十項，`0` 選當頁第十項，編號跨頁接續。直向每欄十項，橫向每列五項，Tab 提示顯示在第一個預測詞後。
 - 候選窗支援滑鼠滾輪，直向逐項上下移動，橫向選字清單則翻頁。兩種排列的預測詞都能用滾輪逐項選取。在同一個候選上按下並放開左鍵才會選字。
 
-各版詳細說明見 [docs/releases/](docs/releases/)。
+## 0.17.0（Windows）
+
+詳見 [0.17.0 版本說明](docs/releases/RELEASE-NOTES-0.17.0.md)。
+
+- 改名為輕羽注音（Featherkey），安裝檔改為 `Featherkey-Windows-Setup.exe`，個人資料夾自動搬移。
+- 整合 0.16.1-beta.1 至 beta.4：善解 v0.9.1 核心、會意 SJ-SR-10-31M、預編譯主詞庫與詞庫擴充。
+- 設定選項改依作用命名；關於頁加上非官方移植聲明與貢獻者頭像。
 
 ## 0.16.1-beta.4（Windows pre-release）
 

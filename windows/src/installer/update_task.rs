@@ -8,7 +8,7 @@ use windows::{
     Win32::System::{TaskScheduler::*, Variant::VARIANT},
 };
 
-pub const PATH: &str = "\\ShanjieUpdateCheck";
+pub const PATH: &str = "\\FeatherkeyUpdateCheck";
 const ARGUMENT: &str = "--check-update";
 /// BUILTIN\Users: the check runs in every interactive session, as the signed-in user.
 const USERS: &str = "S-1-5-32-545";
@@ -20,7 +20,7 @@ pub fn definition(ui: &Path) -> String {
     let directory = escape(&ui.parent().unwrap_or(ui).to_string_lossy());
     format!(
         r#"<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Author>善解</Author><Description>檢查善解是否有新版本。</Description><URI>{PATH}</URI></RegistrationInfo>
+  <RegistrationInfo><Author>輕羽注音</Author><Description>檢查輕羽注音是否有新版本。</Description><URI>{PATH}</URI></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled><Delay>PT2M</Delay><Repetition><Interval>PT24H</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></LogonTrigger></Triggers>
   <Principals><Principal id="Users"><GroupId>{USERS}</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -107,8 +107,8 @@ mod tests {
     use super::*;
     #[test]
     fn definition_matches_only_this_install() {
-        let ui = Path::new(r"C:\Program Files\A&B\versions\new\ui\Shanjie.UI.exe");
-        let old = Path::new(r"C:\Program Files\A&B\versions\old\ui\Shanjie.UI.exe");
+        let ui = Path::new(r"C:\Program Files\A&B\versions\new\ui\Featherkey.UI.exe");
+        let old = Path::new(r"C:\Program Files\A&B\versions\old\ui\Featherkey.UI.exe");
         let xml = definition(ui);
         assert!(matches(&xml, ui));
         assert!(!matches(&xml, old));
@@ -117,7 +117,7 @@ mod tests {
     }
     #[test]
     fn task_scheduler_accepts_the_definition_without_registering_it() {
-        let ui = Path::new(r"C:\Program Files\Shanjie\versions\a\ui\Shanjie.UI.exe");
+        let ui = Path::new(r"C:\Program Files\Featherkey\versions\a\ui\Featherkey.UI.exe");
         submit(&definition(ui), TASK_VALIDATE_ONLY).unwrap();
     }
 }

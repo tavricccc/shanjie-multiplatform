@@ -10,15 +10,15 @@ $payload=[IO.Path]::GetFullPath($PayloadRoot)
 if (!$payload.StartsWith($buildRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
     throw "Refusing to prepare a fixture outside build/cmake: $payload"
 }
-$dll=Join-Path $RuntimeRoot "$Architecture/Shanjie.dll"
-foreach($path in @($dll,(Join-Path $RuntimeRoot 'tools/shanjie-core.exe'),(Join-Path $RuntimeRoot 'data'))) {
+$dll=Join-Path $RuntimeRoot "$Architecture/Featherkey.dll"
+foreach($path in @($dll,(Join-Path $RuntimeRoot 'tools/featherkey-core.exe'),(Join-Path $RuntimeRoot 'data'))) {
     if (!(Test-Path -LiteralPath $path)) { throw "Runtime payload input is missing: $path" }
 }
 Invoke-Timed -Name "Prepare isolated CTest runtime payload ($Architecture)" -Category 'test.prepare.payload' -Details @{architecture=$Architecture;root=$payload} -Action {
     $null=New-Item -ItemType Directory -Path $payload -Force
     $archDir=Join-Path $payload $Architecture
     $null=New-Item -ItemType Directory -Path $archDir -Force
-    $destination=Join-Path $archDir 'Shanjie.dll'
+    $destination=Join-Path $archDir 'Featherkey.dll'
     $sourceHash=(Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
     $cacheHit=$false
     if(Test-Path -LiteralPath $destination){

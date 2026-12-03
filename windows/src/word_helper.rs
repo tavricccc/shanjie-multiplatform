@@ -69,7 +69,7 @@ unsafe extern "system" fn route_key(code:i32,message:WPARAM,data:LPARAM)->LRESUL
 pub fn running()->bool{if std::env::var_os("SHANJIE_TEST_PROFILE").is_some(){return false;}unsafe{FindWindowW(CLASS,None).is_ok_and(|w|!w.is_invalid()&&!GetPropW(w,w!("Shanjie.WordHelper.Ready.v1")).is_invalid())}}
 pub(crate) fn start_resident(data:&std::path::Path){
     if std::env::var_os("SHANJIE_TEST_PROFILE").is_some()||std::env::var_os("SHANJIE_NO_WORD_HELPER").is_some(){return;}
-    let executable=data.parent().unwrap_or(data).join("tools/shanjie-word-helper.exe");
+    let executable=data.parent().unwrap_or(data).join("tools/featherkey-word-helper.exe");
     if !executable.is_file(){return;}
     let _=std::thread::Builder::new().name("Shanjie word helper owner".into()).spawn(move||{
         loop{
