@@ -104,9 +104,9 @@ public static partial class ModelCatalog
             bool revised=release.Assets.Any(a=>a.Digest is not null&&known.Any(k=>k.Filename==a.Name&&k.Release==release.TagName)
                 &&known.Where(k=>k.Filename==a.Name&&k.Release==release.TagName).All(k=>a.Digest!="sha256:"+k.Sha256));
             if(!newer&&!revised)continue;
-            rows.Add(new(release.TagName,release.Prerelease?"上游預覽模型・待配套驗證":revised?"上游模型已更新・待配套驗證":"上游新模型・待配套驗證",null,false));pending++;
+            rows.Add(new(release.TagName,release.Prerelease?"預覽模型・待配套驗證":revised?"模型已更新・待配套驗證":"新模型・待配套驗證",null,false));pending++;
         }
-        if(pending>0)status+=$" 另偵測到 {pending} 個上游新模型，配套相容性尚待驗證。";
+        if(pending>0)status+=$" 另偵測到 {pending} 個新模型，配套相容性尚待驗證。";
         return new(rows,status,DateTimeOffset.TryParse(list?.GeneratedAt,CultureInfo.InvariantCulture,DateTimeStyles.None,out var at)?at:null,cached);
     }
     private static async Task<ModelChoice> DownloadBundle(ModelSpec spec,IProgress<string> progress,CancellationToken token)

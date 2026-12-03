@@ -307,7 +307,7 @@ public sealed partial class QuickSetupView : UserControl
         internal Func<bool> Enabled = () => true;
         internal string Shown => Options()[Math.Clamp(Read(), 0, Options().Length - 1)];
     }
-    string TemplateName => draft.Template switch { QuickTemplate.Shanjie => "上游原版", QuickTemplate.Windows => "微軟注音風格", _ => "你現在的設定" };
+    string TemplateName => draft.Template switch { QuickTemplate.Shanjie => "空白選字風格", QuickTemplate.Windows => "微軟注音風格", _ => "你現在的設定" };
     /// Picking a template starts a new settings file from it, so an upgrader is told what stays and what goes back.
     Question TemplateQuestion()
     {
@@ -317,10 +317,10 @@ public sealed partial class QuickSetupView : UserControl
             Key = "template", Topic = "打字方式", Eyebrow = "打字方式",
             Title = () => "你習慣怎麼打字？",
             Lead = () => draft.HadSettings ? "換一種打字方式，或保留現在的設定。" : "先挑一種順手的，接下來每一步都還能微調。",
-            Options = () => templates.Select(t => t switch { QuickTemplate.Shanjie => "上游原版", QuickTemplate.Windows => "微軟注音風格", _ => "保留我現在的設定" }).ToArray(),
+            Options = () => templates.Select(t => t switch { QuickTemplate.Shanjie => "空白選字風格", QuickTemplate.Windows => "微軟注音風格", _ => "保留我現在的設定" }).ToArray(),
             Describe = i => templates[i] switch
             {
-                QuickTemplate.Shanjie => "和上游善解輸入法一樣：按空白打開選字，選好字還能接著打，打字時會預測下一個詞。",
+                QuickTemplate.Shanjie => "按空白打開選字，選好字還能接著打，打字時會預測下一個詞。與善解輸入法的預設相同。",
                 QuickTemplate.Windows => "按鍵跟 Windows 內建注音差不多：按 ↓ 打開選字，選好就送出，打字時不預測。",
                 _ => "不套用範本，只改接下來你動到的項目。",
             },
