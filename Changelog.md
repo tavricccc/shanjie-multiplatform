@@ -1,6 +1,6 @@
 # Changelog
 
-各版詳細說明見 [docs/releases/](docs/releases/)。
+各版詳細說明見 [docs/releases/](docs/releases/)。0.16.1-beta.4 之後改名為輕羽注音（Featherkey），之前的版本以善解輸入法 Windows 版的名稱發布。
 
 ## 0.16.1-beta.4（Windows pre-release）
 

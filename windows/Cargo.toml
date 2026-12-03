@@ -13,7 +13,7 @@ path = "src/bin/shanjie-diagnostics.rs"
 required-features = ["input-diagnostics"]
 
 [lib]
-name = "shanjie_windows"
+name = "featherkey_windows"
 crate-type = ["staticlib", "rlib", "cdylib"]
 
 [dependencies]

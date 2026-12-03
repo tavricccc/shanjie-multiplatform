@@ -23,7 +23,7 @@ pwsh -File scripts/test.ps1 -Level FULL
 pwsh -File scripts/test.ps1 -Level RELEASE
 ```
 
-`FAST` 與 `AFFECTED` 讀取 `origin/main` 到目前 HEAD 的差異，也包含 staged、unstaged 和未追蹤檔案。可以用 `-BaseRef <ref>` 指定比較基準；分支已含廣泛變更時，`-BaseRef HEAD` 可只檢查目前工作樹，正式整合仍須 FULL。只有明確的文件檔可自動略過；程式碼檔不靠行首正則式判斷純註解。FAST 保持快速基線，AFFECTED 才依影響加選或擴大至 FULL。明確指定 FULL／RELEASE 時，一律執行完整集合，不套用文件略過規則。
+`FAST` 與 `AFFECTED` 讀取 `origin/main` 到目前 HEAD 的差異，也包含 staged、unstaged 和未追蹤檔案。可以用 `-BaseRef <ref>` 指定比較基準；分支已含廣泛變更時，`-BaseRef HEAD` 可只檢查目前工作樹，正式整合仍須 FULL。只有明確的文件檔可自動略過；程式碼檔不靠行首正則式判斷純註解。FAST 保持快速基線；AFFECTED 只跑變更對應的項目（含其 fixture），不再附帶 FAST 基線，無法界定影響時才擴大至 FULL。明確指定 FULL／RELEASE 時，一律執行完整集合，不套用文件略過規則。
 
 比較範圍須明確：`-ChangeScope Branch`（預設）使用 `-BaseRef ...HEAD` 的 merge-base 差異，保留上游 `verify-changed` 累積比較；`Commit` 只取 `HEAD^..HEAD`；`Worktree` 不取已提交差異。三者都加上 staged／unstaged／untracked 檔案，報告記錄 `change_scope`／`change_range`，PlanOnly 顯示來源。`-BaseRef` 只用於 Branch，原本 `-BaseRef HEAD` 的用法保留。窄範圍不會自動認列較早的分支提交；找不到基準或無法比較仍保守 FULL。
 
@@ -78,33 +78,35 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | --- | --- | --- |
 | CI | 固定上游資料、core overlay、shared／windows 單元測試與框架自檢 | 自動／手動輕量 CI；永不擴大，不建置產品 |
 | FAST | 快速基線；明確的純文件變更可略過 | 本機日常快速錯誤檢查 |
-| AFFECTED | FAST 加上變更對應的 Cargo／TSF／UI／Harness 回歸 | 功能完成後的相關驗收；無關 WinUI 的變更略過 UI publish |
+| AFFECTED | 只有變更對應的 Cargo／TSF／UI／Harness 回歸與其 fixture | 功能完成後的相關驗收；無關 WinUI 的變更略過 UI publish |
 | FULL | FULL 標籤的全部 x64 測試案例及產品建置 | PR、整合前完整 x64 驗收 |
-| RELEASE | x64 FULL、x86 TSF／混打／Rust 檢查、兩架構候選 host、輸入互動與 mode harness、WinUI 驗收和安裝包校驗 | 正式版發布前；beta 改由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補 `ctest --preset windows-x64|x86 -L ui -LE ci-safe`（`release.ui.*` 共 12 項） |
+| RELEASE | x64 FULL、x86 TSF／混打／Rust 檢查、兩架構候選 host、輸入互動與 mode harness、WinUI 驗收和安裝包校驗 | 正式版發布前；beta 改由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補 `ctest --preset windows-x64|x86 -L ui -LE ci-safe`（`release.ui.*` 共 13 項） |
 
-影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／runtime log 保持 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
+影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host；安裝／解除安裝頁與更新服務（`ui/Setup/Update*`、`SetupRunner` 等、`SetupWindow`、`SetupVerifier`）只選 `release.ui.setup`。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／安裝包 stub／runtime log／WER 排除／registry snapshot／process wait 只選 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
 
 上游未界定影響的 shared／TSF／profile 共用邏輯、模型、資料、依賴與未知路徑仍保守 FULL；保留需要的 UI／interaction 附加集合，避免把原本的未知 fallback 改成漏測。CMake 重構若仍在 Branch 差異內也會合理擴大，不能悄悄忽略；日常用 Worktree 或 Commit 明確限定範圍。CI 固定集合不使用影響規則。
 
-下列是 x64 清冊的 AFFECTED 計畫數，包含固定 FAST 基線與必要 fixture。混打案例數以 `tests/mixed_regression_cases.txt` 為準，表內固定項已包含該組的編譯 fixture。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
+下列是 x64 清冊的 AFFECTED 計畫數，包含必要 fixture，不含 FAST 基線。混打案例數以 `tests/mixed_regression_cases.txt` 為準，表內固定項已包含該組的編譯 fixture。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
 
 | 變更範例 | 上游自動選測 | 本版 CTest 計畫（含 fixture） |
 | --- | --- | --- |
-| `ui/` | Rust＋settings UI／native host | 16 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
-| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 29 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
-| submission harness | Rust＋提交 | 36 項 |
-| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 63 項與全部混打案例。IPC 延遲另行量測 |
-| 加詞／浮層 | Rust＋add-word＋popup lifecycle | 22 項，不把全部 TSF／WinUI 加進來 |
-| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 51 項 |
-| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項善解 TSF／interaction |
+| `ui/` | Rust＋settings UI／native host | 12 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
+| `ui/Setup/UpdateService.cs` 等安裝頁 | settings UI | 1 項，`release.ui.setup` |
+| `windows/src/wer.rs`／installer | Windows 單元測試 | 2 項，`fast.rust.windows` 與 core overlay fixture |
+| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 27 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
+| submission harness | Rust＋提交 | 31 項 |
+| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 61 項與全部混打案例。IPC 延遲另行量測 |
+| 加詞／浮層 | Rust＋add-word＋popup lifecycle | 19 項，不把全部 TSF／WinUI 加進來 |
+| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 48 項 |
+| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項輕羽注音 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
-| CI workflow／交易選測規則 | 對應 Rust／交易或規則自檢 | 固定 FAST 基線 5 項；相較原本只跑 Python／選測的情境會多基線檢查，不聲稱每條路徑都更少 |
+| CI workflow／交易選測規則／test planner | 對應 Rust／交易或規則自檢 | 1 項，`fast.infrastructure` |
 
 `verify-changed` 原本會自動執行 platform 的 `measure` 步驟；現在 AFFECTED 清楚列為 `required-extra`，由開發者／Codex 依 Markdown 完成並保留結果，**不自動執行、不把未量測列為 PASS**。一般 AFFECTED 不自動合併歷史報告；Release Actions 的跨 job 彙整只接受本次共同快照的證據。既有成功證據須按上述身分核對，已完成的相同驗證不額外啟動舊 wrapper。
 
 每次 JSON 都列出 CTest 選中／未選項目的理由，以及各架構英文鍵 37 組與提交流程的實際子案例。原鍵混打的 Shift 英文與 Caps Lock 後接注音各驗證正式拼寫關閉與開啟。WinUI 啟動三情境、停用控制項三種鍵盤各 initial／reopen，另有 9 個具參數的子案例。`results[].attempts` 和子案例的 `attempts` 保留每次執行，重試後通過會標示 `flaky`，首次失敗 JUnit／日誌不被覆寫。CTest fixture 會明列在計畫中；選中卻未執行的項目不能讓整輪通過。CI-safe 略過的互動項目有獨立原因，不列為 PASS。
 
-`ctest --preset windows-x64 -R 'english[.]mixed-words' --output-on-failure` 用同一個英文鍵 harness 驗證 Windows／善解操作及左右錨點。x86 使用 `windows-x86` preset。案例用私人桌面和獨立學習檔，走 TSF、Named Pipe 與出貨資料，涵蓋空白／聲調切分、數字選字、英文補全與 `^en:` 提交。候選窗的 Tab 標籤與英文提示由 native candidate-host harness 驗證。
+`ctest --preset windows-x64 -R 'english[.]mixed-words' --output-on-failure` 用同一個英文鍵 harness 驗證 Windows／上游操作及左右錨點。x86 使用 `windows-x86` preset。案例用私人桌面和獨立學習檔，走 TSF、Named Pipe 與出貨資料，涵蓋空白／聲調切分、數字選字、英文補全與 `^en:` 提交。候選窗的 Tab 標籤與英文提示由 native candidate-host harness 驗證。
 
 計時事件含 stage ID、parent ID、原始包含子階段耗時及 `exclusive_duration_ms`。後者扣除子階段區間聯集，避免巢狀重複加總；平行工作的合計仍可能大於 wall-clock。探測程序使用有期限的等待並只清理自己啟動的程序；CTest 另設每項 timeout。
 
@@ -112,7 +114,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 
 固定 CI 的 `fast.infrastructure` 會從 CMake 已登記的 case ID 與 `ctest-case.ps1` 的實際 script delegate，核對所有 `scripts/verify*`、`test*`、`measure*` PowerShell 入口。未直接由 CTest 管理者沿用 `test-plan.psm1` 的唯一例外表，說明 dispatcher、舊 wrapper、fixture helper、必要額外量測或條件式專用驗證。新增入口未分類、刪除 delegate 的 CTest 登記或留下過期例外都使框架自檢失敗；不新增另一份測試排程或額外 CI job。
 
-在 Windows 已 configure 時，自檢另以實際 inventory／同一選測函式確認：按鍵與 profile 變更保留標準／善解 TSF、shared 單元及既有九宮格／全半形／反引號案例；profile 邏輯／範本還包含 WinUI。純範本變更不再只落入缺少善解／WinUI 的 FULL。這是已知驗證規則的回歸保護，不能證明任意函式分支都有測試；新行為仍需加入合適斷言。
+在 Windows 已 configure 時，自檢另以實際 inventory／同一選測函式確認：按鍵與 profile 變更保留標準／輕羽注音 TSF、shared 單元及既有九宮格／全半形／反引號案例；profile 邏輯／範本還包含 WinUI。純範本變更不再只落入缺少輕羽注音／WinUI 的 FULL。這是已知驗證規則的回歸保護，不能證明任意函式分支都有測試；新行為仍需加入合適斷言。
 
 `report.json` 的 `verification_summary` 區分 CI／FAST 基線、選定集合通過、計畫與失敗；必要額外量測、未選中的必要 CTest 及已知 binary 覆蓋待審會列為 `pending`／`follow-up-required`，不能被選定集合的 `status=passed` 混作全部驗收完成。其他條件式專用工具列在 `conditional_reviews`，依實際差集判斷，不自動全跑。manager 的 `after-update` 通知失敗／日誌不由 `cargo test --lib` 或 package 的 `verify-package` 模式涵蓋，修改該 binary 會提示補針對性回歸。這份摘要不取代既有 RELEASE 的清冊、快照與產物雜湊防護。
 
@@ -135,7 +137,7 @@ FULL 保留舊 `verify.ps1` 的 x64 驗收內容，並包含原 CI 的 shared／
 | `verify-interaction.ps1`、`verify-mode.ps1` | `release.interaction.x64`、`release.mode.x64`、`release.mode.x86` | 隔離 profile 的引擎互動回歸、兩架構離屏模式列／圖示 smoke；不送出桌面輸入 |
 | Release profiles／x86 | `release.tsf-smoke.shanjie.x64`, `release.*.x86` | 額外 Shanjie profile TSF smoke，以及 x86 Rust／混打與上述 TSF、提交、私人桌面矩陣 |
 | `verify-ui.ps1`、WinUI compile、`package.ps1` | `release.ui.*`, `release.package` | WinUI 工作流程、候選 host x64／x86 與安裝包校驗；不安裝到實機 |
-| 上游 WinUI 啟動／停用控制項回歸 | `release.ui.startup.{clean,reopen,different-directory,glass-fallback}`、`release.ui.disabled.keyboard{1,3,2}` | 獨立啟動路徑、已有 profile、不同工作目錄、無法建立玻璃時的純色備援；標準／善解／倚天停用設定的初次與重開檢查，保留非標準鍵盤的鄰鍵列斷言 |
+| 上游 WinUI 啟動／停用控制項回歸 | `release.ui.startup.{clean,reopen,different-directory,glass-fallback}`、`release.ui.disabled.keyboard{1,3,2}` | 獨立啟動路徑、已有 profile、不同工作目錄、無法建立玻璃時的純色備援；標準／輕羽注音／倚天停用設定的初次與重開檢查，保留非標準鍵盤的鄰鍵列斷言 |
 
 FULL 的 x64 清冊可用 `ctest --preset windows-x64 -L full --show-only` 查看；RELEASE 另選兩個 preset 的 release 案例。實際執行與通過的數量以該輪 JSON／JUnit 及參數子案例為準。WinUI publish 屬於產品建置，另有計時，不重複註冊成測試。混打回歸依 `tests/mixed_regression_cases.txt` 登記，每項上限 300 秒，逐項持有模型與 Cargo 資源鎖。編譯設定步驟與 Windows Rust 單元測試共用 Cargo 快取，並核對所有 ignored 測試恰好登記一次。每項使用同一個已核對的執行檔與獨立程序，保留快取身分斷言的隔離。FULL 保留 Debug，RELEASE 保留原最佳化設定。私人桌面每案明確啟動自己的核心，使用相同隔離 profile 探測就緒並在 finally 回收該 Process，不掃描或停止使用者的核心。發布驗收另含 x86、WinUI、離屏互動與單檔安裝包校驗；離屏或私人桌面不等於實際安裝、前景 App、高對比、多螢幕或讀屏驗收。
 
@@ -143,7 +145,7 @@ FULL 的 x64 清冊可用 `ctest --preset windows-x64 -L full --show-only` 查�
 
 `punctuation-mcbopomofo` 以標準注音和 Named Pipe 驗證麥注音排列的十個映射、Apple 表的其餘按鍵與一次提交。核心測試涵蓋兩種鍵規則、逐鍵開關及倚天注音鍵。`release.ui.verify` 檢查選項、按鍵標籤和操作預設匯出／匯入。
 
-`ctest --preset windows-x64 -R 'submission[.]async-keys' --output-on-failure` 可單跑編輯鎖回歸，x86 使用 `windows-x86` preset。每架構涵蓋標準／倚天搭配 Windows／善解互動。案例記錄外層 HRESULT、`phrSession`、非同步回呼次數、宿主收到的 Tab、候選選取與文件結果，並驗證前文查詢失敗後首個寫入回呼仍開始組字，失焦或停用後舊回呼不寫入。這些案例在私人桌面的 TSF 模擬宿主執行。
+`ctest --preset windows-x64 -R 'submission[.]async-keys' --output-on-failure` 可單跑編輯鎖回歸，x86 使用 `windows-x86` preset。每架構涵蓋標準／倚天搭配 Windows／上游互動。案例記錄外層 HRESULT、`phrSession`、非同步回呼次數、宿主收到的 Tab、候選選取與文件結果，並驗證前文查詢失敗後首個寫入回呼仍開始組字，失焦或停用後舊回呼不寫入。這些案例在私人桌面的 TSF 模擬宿主執行。
 
 ### 專用驗收與實際差集
 
@@ -263,7 +265,7 @@ x64、x86 的所有非封裝測試與參數子案例均通過後，才建立 `pa
 
 本機正式入口先要求工作樹乾淨、Cargo／lock／WinUI／channel 四處版本一致。驗收紀錄必須是相同 commit、版本及兩架構的完整 RELEASE：逐項對照目前 CTest 清冊與原始 JUnit、JSON 結果和全部英文／提交子案例，不能只有 `status=passed`。CI-safe、跳過、未完成或缺少架構都會被拒絕。
 
-RELEASE 收據 schema 4 保存驗收前後原始碼身分、固定快照、雙架構封裝許可、候選封裝內容／安裝包、候選 metadata 和 JUnit 的 SHA-256。提升前重新核對，任一架構失敗、缺少必要證據或更動來源、版本、快照／候選產物均失效；schema 3 等沒有快照的舊收據必須重新驗收。後續一般建置改寫 `dist/` 不會取代快照裡已測過的檔案。有效紀錄可重用，不重跑整套。`package.ps1 -Promote -ReportPath <report.json>` 也會執行同一防護，不能直接繞過；它把已驗證的候選包複製至 `dist/Shanjie-Windows-Setup.exe`，確認複製後雜湊，再寫 `dist/release.json` 的本機完整驗收標記。
+RELEASE 收據 schema 4 保存驗收前後原始碼身分、固定快照、雙架構封裝許可、候選封裝內容／安裝包、候選 metadata 和 JUnit 的 SHA-256。提升前重新核對，任一架構失敗、缺少必要證據或更動來源、版本、快照／候選產物均失效；schema 3 等沒有快照的舊收據必須重新驗收。後續一般建置改寫 `dist/` 不會取代快照裡已測過的檔案。有效紀錄可重用，不重跑整套。`package.ps1 -Promote -ReportPath <report.json>` 也會執行同一防護，不能直接繞過；它把已驗證的候選包複製至 `dist/Featherkey-Windows-Setup.exe`，確認複製後雜湊，再寫 `dist/release.json` 的本機完整驗收標記。
 
 GitHub Actions 的 Release job 跑 `RELEASE -CiSafe` 並匯出 CI artifact。x64 和 x86 的 Cargo 產物各有獨立的鍵與路徑，兩個架構共用 registry 與 host 套件。產物依 Rust、MSVC、Windows SDK、編譯設定及來源選擇快取，registry 可跨工具鏈版本還原。Cargo 指紋、core overlay 收據及模型雜湊會核對還原內容。NuGet 及內建模型轉換產物也有快取。x64 的發布建置與測試使用 Thin LTO 與 8 個 codegen units，x86 沿用 Fat LTO 與 1 個 codegen unit。Windows Rust 單元與混打回歸共用各自架構的測試執行檔，快取身分斷言仍在獨立程序執行。互動驗收另依本機 RELEASE 清冊執行。
 

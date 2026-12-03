@@ -30,7 +30,7 @@ internal sealed class SettingsInstance : IDisposable
     }
     public static async Task<SettingsInstance?> Open(string verb = "SHOW")
     {
-        // Some independently released 0.9.x builds have no forwarding protocol. Preserve their draft and bring
+        // Some independently released 0.9.x builds (installed as Shanjie, before the rename) have no forwarding protocol. Preserve their draft and bring
         // that window back until the user closes it; do not create a second one.
         if (Environment.GetEnvironmentVariable("SHANJIE_TEST_PROFILE") != "1")
         {

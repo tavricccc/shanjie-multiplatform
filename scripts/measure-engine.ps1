@@ -12,7 +12,7 @@ $target = if ($Architecture -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686
 $nativeDir = "$root/build/native-$Architecture"
 $harnessName = if ($Architecture -eq 'x64') { 'engine-perf.exe' } else { "engine-perf-$Architecture.exe" }
 $harnessExe = "$root/build/$harnessName"
-$coreExe = Join-Path $runtime 'tools/shanjie-core.exe'
+$coreExe = Join-Path $runtime 'tools/featherkey-core.exe'
 $dataDir = Join-Path $runtime 'data'
 if (!(Test-Path -LiteralPath $coreExe)) { throw "Measurement runtime is missing core executable: $coreExe" }
 if (!(Test-Path -LiteralPath $dataDir)) { throw "Measurement runtime is missing data directory: $dataDir" }
@@ -22,7 +22,7 @@ $command = @"
 $(Get-MsvcSetup $Architecture)
 if errorlevel 1 exit /b 1
 cd /d "$nativeDir"
-cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$root/tests/support" /I"$root/upstream/shanjie/core/include" "$root/tests/engine_perf.cpp" "$root/tests/support/engine.cpp" "$root/windows/target/$target/release/shanjie_windows.lib" /link /OUT:"$harnessExe" user32.lib shell32.lib advapi32.lib bcrypt.lib ntdll.lib ws2_32.lib userenv.lib psapi.lib ole32.lib oleaut32.lib gdi32.lib d2d1.lib dwrite.lib dwmapi.lib windowsapp.lib wer.lib
+cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$root/tests/support" /I"$root/upstream/shanjie/core/include" "$root/tests/engine_perf.cpp" "$root/tests/support/engine.cpp" "$root/windows/target/$target/release/featherkey_windows.lib" /link /OUT:"$harnessExe" user32.lib shell32.lib advapi32.lib bcrypt.lib ntdll.lib ws2_32.lib userenv.lib psapi.lib ole32.lib oleaut32.lib gdi32.lib d2d1.lib dwrite.lib dwmapi.lib windowsapp.lib wer.lib
 "@
 Invoke-HarnessBuild $command "$nativeDir/engine-perf.cmd" $harnessExe
 if ($LASTEXITCODE) { throw 'Engine benchmark build failed.' }
@@ -77,11 +77,11 @@ try {
     $env:LOCALAPPDATA = [IO.Path]::GetFullPath($measurementProfile)
     New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
     if ($Learning) {
-        New-Item -ItemType Directory -Path "$env:LOCALAPPDATA/Shanjie" -Force | Out-Null
+        New-Item -ItemType Directory -Path "$env:LOCALAPPDATA/Featherkey" -Force | Out-Null
         $day = [int][Math]::Floor(([DateTime]::Today - [DateTime]::new(1970,1,1)).TotalDays)
         $rows = [Text.StringBuilder]::new("#shanjie-learning v1`n")
         foreach ($index in 0..7999) { [void]$rows.Append("字$([char](0x4e00+$index))`tㄋㄧˇ`t妳`t1`t$day`n") }
-        [IO.File]::WriteAllText("$env:LOCALAPPDATA/Shanjie/learning.tsv",$rows.ToString())
+        [IO.File]::WriteAllText("$env:LOCALAPPDATA/Featherkey/learning.tsv",$rows.ToString())
     }
     $arguments = @($dataDir)
     if ($Learning) { $arguments += '--learning' }

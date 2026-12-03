@@ -61,6 +61,7 @@ jobs:
           architecture: x64
       - name: Build x64, WinUI and shared data
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           CARGO_LOG: ${{ inputs.cargo_diagnostics && 'cargo::compiler::fingerprint=trace' || '' }}
         run: pwsh -NoProfile -File scripts/release-pipeline.ps1 -Phase Build -Architecture x64 ${{ inputs.cargo_diagnostics && '-CargoVerbose' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -345,6 +346,8 @@ jobs:
         with:
           name: windows-package-parallel-${{ github.run_attempt }}
           path: |
+            dist/Featherkey-Windows-Setup.exe
+            dist/Featherkey-Windows-Setup.exe.sha256
             dist/Shanjie-Windows-Setup.exe
             dist/Shanjie-Windows-Setup.exe.sha256
             dist/release-source.json

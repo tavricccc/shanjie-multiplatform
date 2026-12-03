@@ -152,14 +152,18 @@ internal static class VisualVerifier
         // GitHub's account type alone does not exclude automation accounts using a regular User account.
         var catalog = Models.Contributors.Catalog;
         var sample = catalog.Contributors.Take(2).Reverse().Concat(new[] {
-            new Models.Contributor("Claude", "Automation", 10000, "User", "", ""),
-            new Models.Contributor("github", "Automation", 10000, "User", "", ""),
-            new Models.Contributor("example[bot]", "Automation", 10000, "User", "", ""),
-            new Models.Contributor("automation", "Automation", 10000, "Bot", "", "") }).ToList();
+            new Models.Contributor("Claude", "Automation", 10000, "User", ""),
+            new Models.Contributor("github", "Automation", 10000, "User", ""),
+            new Models.Contributor("example[bot]", "Automation", 10000, "User", ""),
+            new Models.Contributor("automation", "Automation", 10000, "Bot", "") }).ToList();
         var filtered = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = sample }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
         if (!filtered.Contributors.SequenceEqual(catalog.Contributors.Take(2))) throw new InvalidDataException("Contributor sorting or bot exclusion failed");
+        // The maintainer stays first even with fewer commits; everyone else, the upstream author included, follows by commit count.
+        var ranked = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = catalog.Contributors.Select(p => p.Maintainer ? p with { Contributions = 1 } : p).Reverse().ToList() }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        if (!ranked.Contributors[0].Maintainer || ranked.Contributors.Skip(1).Zip(ranked.Contributors.Skip(2)).Any(pair => pair.First.Contributions < pair.Second.Contributions)
+            || !ranked.Contributors.Any(p => p.Login == "Nanako0129" && p.Role == "原作者")) throw new InvalidDataException("Contributor order or upstream author credit failed");
         var credits = (Controls.ContributorsView)settings.FindName("ContributorsList");
-        if (credits.Profiles.Count != catalog.Contributors.Count) throw new InvalidDataException("Contributor list is incomplete");
+        if (credits.Faces.Count != catalog.Contributors.Count) throw new InvalidDataException("Contributor list is incomplete");
         var picker = (Controls.ModelPicker)settings.FindName("ModelSelector");
         var installed = settings.Vm.AvailableModels.ToList();
         string chosen = settings.Vm.ModelId;
@@ -170,28 +174,12 @@ internal static class VisualVerifier
         {
             settings.Vm.Theme = theme;
             settings.ShowSection(MainWindow.Pages.About); await Task.Delay(250);
-            for (int i = 0; i < (feature == "model-picker" ? 0 : credits.Profiles.Count); i++)
+            for (int i = 0; i < (feature == "model-picker" ? 0 : credits.Faces.Count); i++)
             {
-                var (link, preview) = credits.Profiles[i];
-                if (link.NavigateUri != catalog.Contributors[i].Profile) throw new InvalidDataException("Contributor profile link changed");
-                preview.ShowAt(link); await Task.Delay(200);
-                var details = (Microsoft.UI.Xaml.Controls.StackPanel)preview.Content;
-                var identity = (Microsoft.UI.Xaml.Controls.Grid)details.Children[0];
-                var brush = (Microsoft.UI.Xaml.Media.ImageBrush)((Microsoft.UI.Xaml.Shapes.Ellipse)identity.Children[0]).Fill;
-                for (int attempt = 0; ((BitmapImage)brush.ImageSource).PixelWidth == 0 && attempt < 100; attempt++) await Task.Delay(100);
-                var portrait = (BitmapImage)brush.ImageSource;
-                if (portrait.PixelWidth == 0 || details.ActualTheme != settings.CaptureElement.ActualTheme)
-                    throw new InvalidDataException("Contributor portrait or flyout theme failed: " + catalog.Contributors[i].Login);
-                if (i == 0 && theme == 1 && portrait.UriSource.Scheme == "https")
-                {
-                    // Exercise the real ImageFailed route after a successful online load.
-                    portrait.UriSource = new Uri("ms-appx:///Assets/Contributors/missing.png");
-                    for (int attempt = 0; (ReferenceEquals(brush.ImageSource, portrait) || ((BitmapImage)brush.ImageSource).PixelWidth == 0) && attempt < 50; attempt++) await Task.Delay(100);
-                    if (ReferenceEquals(brush.ImageSource, portrait) || ((BitmapImage)brush.ImageSource).UriSource != catalog.Contributors[i].Portrait || ((BitmapImage)brush.ImageSource).PixelWidth == 0)
-                        throw new InvalidDataException("Failed online portrait did not fall back to the local image");
-                }
-                if (i == 0) await Capture(details, Path.Combine(output, $"contributor-card-{theme}.png"));
-                preview.Hide();
+                var portrait = (BitmapImage)((Microsoft.UI.Xaml.Media.ImageBrush)credits.Faces[i].Fill).ImageSource;
+                for (int attempt = 0; portrait.PixelWidth == 0 && attempt < 50; attempt++) await Task.Delay(100);
+                if (portrait.PixelWidth == 0 || portrait.UriSource != catalog.Contributors[i].Portrait)
+                    throw new InvalidDataException("Bundled contributor portrait failed: " + catalog.Contributors[i].Login);
             }
             if (feature != "model-picker") await Capture(settings.CaptureElement, Path.Combine(output, $"contributors-{theme}.png"));
             foreach (int width in feature == "contributors" ? Array.Empty<int>() : new[] { 840, 1000 })
@@ -603,7 +591,7 @@ internal static class VisualVerifier
             // The status bar in each severity; the app has no warning message yet, so that one is sample text.
             foreach (var (severity, name, text) in new[] {
                 (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, "success", "快速設定已套用。"),
-                (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational, "info", "已載入「Windows／微軟注音按鍵」操作預設，按儲存後才套用。"),
+                (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational, "info", "已載入「微軟注音按鍵」操作預設，按儲存後才套用。"),
                 (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning, "warning", "驗證用的警告訊息：這一行測試換行時圖示、文字與關閉按鈕的對齊，所以刻意寫得比較長一些，好讓它在設定視窗裡折成兩行。"),
                 (Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error, "error", "無法儲存設定：存取被拒。") })
             {

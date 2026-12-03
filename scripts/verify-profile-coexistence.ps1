@@ -19,8 +19,8 @@ $architectures = if ($Architecture -eq 'all') { @('x64','x86') } else { @($Archi
 foreach ($arch in $architectures) {
     $output = Join-Path $Evidence $arch
     New-Item -ItemType Directory -Path $output | Out-Null
-    $oldDll = [IO.Path]::GetFullPath((Join-Path $OldPackage "$arch/Shanjie.dll"))
-    $newDll = Join-Path $root "dist/$arch/Shanjie.dll"
+    $oldDll = [IO.Path]::GetFullPath((Join-Path $OldPackage "$arch/Featherkey.dll"))
+    $newDll = Join-Path $root "dist/$arch/Featherkey.dll"
     if (!(Test-Path -LiteralPath $oldDll) -or !(Test-Path -LiteralPath $newDll)) { throw 'Both DLL releases are required.' }
     $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvarsall.bat'
     $command = @"

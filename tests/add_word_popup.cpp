@@ -91,7 +91,7 @@ int wmain(int argc,wchar_t** argv) {
     require(store->text==L"回家"&&store->selection.acpStart==0&&store->selection.acpEnd==2,746);
     wchar_t local[32768];
     GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-    auto folder=(std::filesystem::path(local)/L"Shanjie").make_preferred();
+    auto folder=(std::filesystem::path(local)/L"Featherkey").make_preferred();
     // The isolated result directory plus a hashed dictionary name can exceed MAX_PATH.
     const auto& path=folder.native();
     if(!path.starts_with(LR"(\\?\)")){

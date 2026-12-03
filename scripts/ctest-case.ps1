@@ -1,6 +1,6 @@
 #Requires -Version 7
 param(
-    [Parameter(Mandatory)][ValidateSet('infrastructure','upstream-data','prepare-core','shared-unit','windows-unit','core-suite','core-rowstats','core-recovery','mixed-regression','dist-data','runtime-payload','tsf-smoke-standard','tsf-smoke-cold','add-word','english-keys','submission','private-tsf','private-popup','candidate-host','mode-smoke','interaction','ui-verify','ui-startup','ui-disabled','ui-models','package')][string]$CaseId,
+    [Parameter(Mandatory)][ValidateSet('infrastructure','upstream-data','prepare-core','shared-unit','windows-unit','core-suite','core-rowstats','core-recovery','mixed-regression','dist-data','runtime-payload','tsf-smoke-standard','tsf-smoke-cold','add-word','english-keys','submission','private-tsf','private-popup','candidate-host','mode-smoke','interaction','ui-verify','ui-setup','ui-startup','ui-disabled','ui-models','package')][string]$CaseId,
     [ValidateSet('x64','x86')][string]$Architecture='x64',
     [ValidateSet('windows','shanjie')][string]$Interaction='windows',
     [string]$Scenario,
@@ -19,6 +19,14 @@ $runId = if ($env:SHANJIE_TEST_RUN_ID) { $env:SHANJIE_TEST_RUN_ID } else { [guid
 $caseToken = (($CaseId,$Architecture,$Scenario,$Mode) -join '-') -replace '[^A-Za-z0-9_.-]','_'
 $resultRoot = Join-Path $root "build/reports/ctest-$runId/cases/$caseToken-$([guid]::NewGuid().ToString('N').Substring(0,8))"
 New-Item -ItemType Directory -Path $resultRoot -Force | Out-Null
+# Tests (ours and upstream's) leave fixture folders in the temp directory; give each case its own
+# and remove it afterwards. A folder a crashed run left behind goes once it is a day old.
+$tempRoot=Join-Path $root 'build/tmp'
+Get-ChildItem -LiteralPath $tempRoot -Directory -ErrorAction SilentlyContinue | Where-Object LastWriteTime -lt (Get-Date).AddDays(-1) | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+$caseTemp=Join-Path $tempRoot ([guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $caseTemp -Force | Out-Null
+$previousTemp=$env:TEMP;$previousTmp=$env:TMP
+$env:TEMP=$caseTemp;$env:TMP=$caseTemp
 $stage = Start-TestStage -Name "CTest $CaseId $Scenario $Mode" -Category "ctest.$CaseId"
 $previousParent=$env:SHANJIE_TEST_PARENT_STAGE_ID
 $env:SHANJIE_TEST_PARENT_STAGE_ID=$stage.Id
@@ -33,7 +41,7 @@ try {
         $snapshot=Get-ReleaseSnapshot $root $env:SHANJIE_RELEASE_SNAPSHOT_ID $env:SHANJIE_RELEASE_SNAPSHOT_SHA256
         $runtimeRoot=$snapshot.runtime_root
         if($PayloadRoot){$PayloadRoot="$PayloadRoot-$($snapshot.id)"}
-        if($CaseId -in 'ui-verify','ui-startup','ui-disabled','ui-models' -or ($CaseId -eq 'core-recovery' -and $Scenario -eq 'learning-status-ui')){
+        if($CaseId -in 'ui-verify','ui-setup','ui-startup','ui-disabled','ui-models' -or ($CaseId -eq 'core-recovery' -and $Scenario -eq 'learning-status-ui')){
             # WinUI temporarily changes installed.json; only a private fixture may
             # be mutable. Its DLL/tools/UI bytes are checked against the seal.
             $uiRuntimeRoot=Join-Path $resultRoot 'runtime'
@@ -132,6 +140,7 @@ try {
             }
             'core-recovery' { & "$PSScriptRoot/verify-core-recovery.ps1" -Architectures $Architecture -Cases $Scenario -RuntimeRoot $uiArguments.RuntimeRoot -ResultRoot (Join-Path $resultRoot 'fixture') }
             'ui-verify' { & "$PSScriptRoot/verify-ui.ps1" @uiArguments -SkipCandidateHost -Scenario general -OutputRoot (Join-Path $resultRoot 'ui') }
+            'ui-setup' { & "$PSScriptRoot/verify-ui.ps1" @uiArguments -SkipCandidateHost -Scenario setup -OutputRoot (Join-Path $resultRoot 'ui') }
             'ui-startup' { & "$PSScriptRoot/verify-ui.ps1" @uiArguments -SkipCandidateHost -Scenario startup -Phases $Scenario -OutputRoot (Join-Path $resultRoot 'ui') }
             'ui-disabled' { & "$PSScriptRoot/verify-ui.ps1" @uiArguments -SkipCandidateHost -Scenario disabled -Keyboards $Keyboards -OutputRoot (Join-Path $resultRoot 'ui') }
             'package' {
@@ -145,7 +154,7 @@ try {
                 $output=Join-Path $resultRoot 'ui-models'
                 $profile=Join-Path $output 'profile'
                 $null=New-Item -ItemType Directory -Path $profile -Force
-                $start=[Diagnostics.ProcessStartInfo]::new("$($uiArguments.RuntimeRoot)/ui/Shanjie.UI.exe")
+                $start=[Diagnostics.ProcessStartInfo]::new("$($uiArguments.RuntimeRoot)/ui/Featherkey.UI.exe")
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
                 $start.WorkingDirectory="$($uiArguments.RuntimeRoot)/ui"
                 $start.Environment['LOCALAPPDATA']=$profile
@@ -168,5 +177,8 @@ try {
     throw
 } finally {
     $env:SHANJIE_TEST_PARENT_STAGE_ID=$previousParent
+    $env:TEMP=$previousTemp;$env:TMP=$previousTmp
+    try { Remove-Item -LiteralPath $caseTemp -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Case temp folder stays until a later run removes it: $caseTemp ($($_.Exception.Message))" }
     Complete-TestStage -Stage $stage -Status $status -Details @{ architecture=$Architecture; scenario=$Scenario; mode=$Mode; result_root=$resultRoot } -ErrorMessage $failure
 }

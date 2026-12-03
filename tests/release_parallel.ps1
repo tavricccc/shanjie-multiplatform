@@ -69,7 +69,7 @@ $root=$FixtureRoot;$parallel=Join-Path $FixtureRoot 'build/parallel'
 $null=New-Item -ItemType Directory -Path $parallel -Force
 foreach($Architecture in 'x64','x86'){
     $triple=if($Architecture -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
-    $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/shanjie_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
+    $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/featherkey_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
     [IO.File]::WriteAllText("$parallel/build-$Architecture.json",'synthetic build receipt')
     & $packAction
     if($LASTEXITCODE){throw "Actual $Architecture archive command failed."}

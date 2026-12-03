@@ -145,7 +145,7 @@ int wmain(int argc,wchar_t**argv) {
                 wait([&]{return !IsWindowVisible(popup);});
                 wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
                 bool found=false;
-                WIN32_FIND_DATAW file{};auto pattern=std::wstring(local)+L"\\Shanjie\\dictionary-*.tsv";
+                WIN32_FIND_DATAW file{};auto pattern=std::wstring(local)+L"\\Featherkey\\dictionary-*.tsv";
                 auto search=FindFirstFileW(pattern.c_str(),&file);if(search!=INVALID_HANDLE_VALUE){found=true;FindClose(search);}require(found,998);
             } else if(scenario==L"cancel-stale-notify") {
                 SendMessageW(popup,WM_COMMAND,MAKEWPARAM(11,BN_CLICKED),(LPARAM)cancel);
@@ -164,7 +164,7 @@ int wmain(int argc,wchar_t**argv) {
             if(scenario==L"cancel-late"){Sleep(700);pump();require(!panel(),1000);}
             if(scenario!=L"cancel-save") {
                 wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);WIN32_FIND_DATAW file{};
-                auto pattern=std::wstring(local)+L"\\Shanjie\\dictionary-*.tsv";auto search=FindFirstFileW(pattern.c_str(),&file);
+                auto pattern=std::wstring(local)+L"\\Featherkey\\dictionary-*.tsv";auto search=FindFirstFileW(pattern.c_str(),&file);
                 require(search==INVALID_HANDLE_VALUE,1001);if(search!=INVALID_HANDLE_VALUE)FindClose(search);
             }
             std::printf("LIFECYCLE completed, reentries=%d\n",reentries);

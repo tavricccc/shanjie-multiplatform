@@ -244,9 +244,9 @@ def make_bindings(root, snapshot_root, plan, row, env, invocation, binary=None):
     exact=['payload/UPSTREAM.json','payload/MODEL-SOURCES.json','payload/MODEL-CATALOG.json']
     if not data_only and name!='fast.rust.shared':
         prefixes+=['payload/tools/']
-        exact += [f'payload/{architecture}/Shanjie.dll']
+        exact += [f'payload/{architecture}/Featherkey.dll']
         if any(t in name for t in ('.mode.','.interaction.','.ui.candidate.')):
-            exact += [f'native/{architecture}/shanjie_windows.lib']
+            exact += [f'native/{architecture}/featherkey_windows.lib']
         if '.core.' in name:exact += [f'native/{architecture}/shanjie-reliability-check.exe']
         if name.startswith('release.ui.'):prefixes+=['payload/ui/']
     selected={p:h for p,h in files.items() if p in exact or any(p.startswith(prefix) for prefix in prefixes)}

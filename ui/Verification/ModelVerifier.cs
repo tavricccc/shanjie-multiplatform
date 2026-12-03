@@ -95,7 +95,7 @@ internal static class ModelVerifier
             staleIndex=true;newRelease=true;revisedRelease=true;requests.Clear();
             var stale=await ModelCatalog.Online(CancellationToken.None);
             Check(stale.Rows.Any(r=>r.Spec?.Id==complete.Id&&r.Available&&r.State.Contains("與內建相同")),"a stale compatibility index retains the verified full installed model");
-            Check(stale.Rows.Any(r=>r.Name==futureRelease&&r.State.Contains("上游新模型")&&!r.Available),"new upstream model releases remain visible before compatibility metadata catches up");
+            Check(stale.Rows.Any(r=>r.Name==futureRelease&&r.State.Contains("新模型・待配套驗證")&&!r.Available),"new upstream model releases remain visible before compatibility metadata catches up");
             Check(stale.Rows.Any(r=>r.Name==main.Release)==false&&stale.Rows.Any(r=>r.Name==selected.Assets.Single(a=>a.Role=="semantic").Release&&r.State.Contains("已更新")),"same-tag upstream weight updates are detected while the existing model remains downloaded");
             Check(!requests.Any(url=>url.Contains("/tavricccc/shanjie-upstream-backup/")),"a stale compatibility index does not trigger the mirror while upstream is reachable");
             string indexCache=Path.Combine(ModelCatalog.Folder,"catalog-v2-cache.json");

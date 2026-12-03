@@ -5,19 +5,19 @@ fn main() {
         println!("cargo:rustc-link-arg-bin=shanjie-diagnostics=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
     }
     // TaskDialogIndirect only exists in comctl32 v6, which needs a manifest dependency.
-    println!("cargo:rustc-link-arg-bin=shanjie-manager=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bin=featherkey-manager=/MANIFEST:EMBED");
     println!(
-        "cargo:rustc-link-arg-bin=shanjie-manager=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        "cargo:rustc-link-arg-bin=featherkey-manager=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
     );
     // The setup stub's extraction progress is a TaskDialog too.
-    println!("cargo:rustc-link-arg-bin=shanjie-setup=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bin=featherkey-setup=/MANIFEST:EMBED");
     println!(
-        "cargo:rustc-link-arg-bin=shanjie-setup=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        "cargo:rustc-link-arg-bin=featherkey-setup=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
     );
     println!("cargo:rerun-if-env-changed=SHANJIE_SETUP_RESOURCE");
     if let Ok(resource) = std::env::var("SHANJIE_SETUP_RESOURCE") {
         println!("cargo:rerun-if-changed={resource}");
-        println!("cargo:rustc-link-arg-bin=shanjie-setup={resource}");
+        println!("cargo:rustc-link-arg-bin=featherkey-setup={resource}");
     }
     println!("cargo:rerun-if-env-changed=SHANJIE_ICON_RESOURCE");
     if let Ok(resource) = std::env::var("SHANJIE_ICON_RESOURCE") {

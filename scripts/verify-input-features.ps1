@@ -9,7 +9,7 @@ $payload=Join-Path $ResultRoot 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
 foreach($arch in $Architectures){
  New-Item -ItemType Directory -Path "$payload/$arch" -Force | Out-Null
- Copy-Item "$root/dist/$arch/Shanjie.dll" "$payload/$arch" -Force
+ Copy-Item "$root/dist/$arch/Featherkey.dll" "$payload/$arch" -Force
 }
 Copy-Item "$root/dist/data","$root/dist/tools" $payload -Recurse -Force
 # Portable fixture exposes both layouts without changing real TSF registration.
@@ -65,21 +65,21 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
    if($null -ne $CaseIndices -and $CaseIndices.Count -gt 0 -and $index -notin $CaseIndices){continue}
    $case=$cases[$index];$fixture=Join-Path $out "case$index"
    $env:SHANJIE_TEST_ETEN=if($case.keyboard -eq 2){'1'}else{$null}
-   New-Item -ItemType Directory -Path "$fixture/Shanjie" -Force | Out-Null
+   New-Item -ItemType Directory -Path "$fixture/Featherkey" -Force | Out-Null
    $text=(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^punctuation_keeps_reading=.*','punctuation_keeps_reading=1'
    foreach($pair in @(@('keyboard',$case.keyboard),@('mixed_input',$case.mixed),@('space_inputs_zhuyin',$case.symbols),@('space_commits',$case.space),@('learning',0),@('upstream_english',[int]$case.upstream),@('standalone_tones',[int]$case.standalone))) {
     $text=$text -replace ('(?m)^'+$pair[0]+'=.*'),($pair[0]+'='+$pair[1])
    }
-   Set-Content "$fixture/Shanjie/profile.ini" $text -Encoding utf8NoBOM
+   Set-Content "$fixture/Featherkey/profile.ini" $text -Encoding utf8NoBOM
    $env:LOCALAPPDATA=$fixture
    $mode=if($case.space){'input-space-commit'}else{'input-retain'}
    $start=[Diagnostics.ProcessStartInfo]::new($exe);$start.UseShellExecute=$false;$start.CreateNoWindow=$true
    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true;$start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
-   foreach($arg in @("$payload/$arch/Shanjie.dll",$mode,$case.keys,$case.expected)){$start.ArgumentList.Add($arg)}
+   foreach($arg in @("$payload/$arch/Featherkey.dll",$mode,$case.keys,$case.expected)){$start.ArgumentList.Add($arg)}
    $process=[Diagnostics.Process]::Start($start);$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
    if(!$process.WaitForExit(45000)){$process.Kill();throw "Owned feature harness timed out: $arch $index"}
    $log=$stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult();$code=$process.ExitCode;$process.Dispose()
-   if($ResidentCore){& "$payload/tools/shanjie-core.exe" --stop *> "$out/core-stop$index.log"}
+   if($ResidentCore){& "$payload/tools/featherkey-core.exe" --stop *> "$out/core-stop$index.log"}
    Set-Content "$out/case$index.log" $log -Encoding utf8NoBOM
    if($code){throw "Feature check failed: $arch $index ($code), $($case.keys): $log"}
    $results += [pscustomobject]@{architecture=$arch;case=$index;configuration=$case;status='PASS'}

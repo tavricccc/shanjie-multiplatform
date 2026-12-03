@@ -256,7 +256,7 @@ impl Document {
         let defaults = Self::parse(if windows {
             include_str!("../../profiles/windows.ini")
         } else {
-            include_str!("../../profiles/shanjie.ini")
+            include_str!("../../profiles/upstream.ini")
         })
         .unwrap();
         for (s, fields) in defaults.0 {
@@ -413,7 +413,7 @@ pub fn preset(content: &str, windows: bool) -> Result<String> {
     let preset = Document::parse(if windows {
         include_str!("../../profiles/windows.ini")
     } else {
-        include_str!("../../profiles/shanjie.ini")
+        include_str!("../../profiles/upstream.ini")
     })?;
     Ok(merge_preset(&Document::parse(content)?, preset))
 }
@@ -425,7 +425,7 @@ fn shared_preset(text: &str) -> Result<Document> {
     let defaults = Document::parse(if windows {
         include_str!("../../profiles/windows.ini")
     } else {
-        include_str!("../../profiles/shanjie.ini")
+        include_str!("../../profiles/upstream.ini")
     })?;
     let mut out = defaults.clone();
     for (section, fields) in &defaults.0 {
@@ -512,7 +512,7 @@ mod tests {
     }
     #[test]
     fn one_symbol_fuzzy_defaults_off_and_preserves_the_older_five_bits() {
-        for profile in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/shanjie.ini"), "[profile]\nschema=9\n"] {
+        for profile in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini"), "[profile]\nschema=9\n"] {
             let mut doc = Document::parse(profile).unwrap();
             doc.migrate();
             assert_eq!(doc.fuzzy() & 32, 0);
@@ -558,7 +558,7 @@ mod tests {
     }
     use super::*;
     fn template(windows: bool) -> Document {
-        Document::parse(if windows { include_str!("../../profiles/windows.ini") } else { include_str!("../../profiles/shanjie.ini") }).unwrap()
+        Document::parse(if windows { include_str!("../../profiles/windows.ini") } else { include_str!("../../profiles/upstream.ini") }).unwrap()
     }
     #[test]
     fn templates_default_to_upstream_mixing_without_the_reading_panel() {
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn zhuyin_only_defaults_and_preset_round_trip() {
         assert!(REBUILD.contains(&("input", "zhuyin_only")));
-        for preset in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/shanjie.ini")] {
+        for preset in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let mut doc = Document::parse(preset).unwrap();
             assert!(!doc.zhuyin_only());
             doc.set("input", "zhuyin_only", 1);
@@ -903,7 +903,7 @@ mod tests {
         assert!(old.flag("input", "space_inputs_zhuyin", false));
         assert_eq!(old.input_options() & (1 << 20),0);
         assert_ne!(old.input_options() & (1 << 22),0,"an existing profile keeps its punctuation behavior");
-        for preset in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/shanjie.ini")] {
+        for preset in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             assert_eq!(Document::parse(preset).unwrap().input_options() & (1 << 22),0,"new profiles follow upstream");
         }
         old.set("input", "space_inputs_zhuyin",0);
@@ -940,7 +940,7 @@ mod tests {
     }
     #[test]
     fn mixed_english_writing_defaults_on_and_round_trips_in_presets() {
-        for template in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/shanjie.ini")] {
+        for template in [include_str!("../../profiles/windows.ini"), include_str!("../../profiles/upstream.ini")] {
             let doc = Document::parse(template).unwrap();
             assert!(doc.flag("input", "mixed_english_writing", false));
         }

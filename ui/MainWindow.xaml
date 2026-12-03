@@ -8,7 +8,7 @@
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <StackPanel x:Name="AppTitleBar" Orientation="Horizontal" Spacing="10" Padding="8,0,8,16" Background="Transparent">
                     <Image Source="ms-appx:///Assets/Square44x44Logo.targetsize-48_altform-lightunplated.png" Width="26" Height="26"/>
-                    <TextBlock x:Name="TitleText" Text="善解設定" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}"/>
+                    <TextBlock x:Name="TitleText" Text="輕羽注音設定" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource SjText1Brush}"/>
                 </StackPanel>
                 <Grid Grid.Row="1">
                     <Canvas x:Name="NavLayer" IsHitTestVisible="False"/>
@@ -82,16 +82,16 @@
                         </controls:SettingCard>
                         <TextBlock Text="中英混打" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow Label="中英混打方式" IsEnabled="{x:Bind Vm.CanUseEnglishMixing, Mode=OneWay}"><ComboBox x:Name="MixedModeSelector" SelectedIndex="{x:Bind Vm.MixedMode, Mode=TwoWay}"><ComboBoxItem Content="關閉"/><ComboBoxItem Content="{x:Bind Vm.RawKeyMixingLabel, Mode=OneTime}"/><ComboBoxItem Content="上游判斷（僅標準注音）" IsEnabled="{x:Bind Vm.SupportsUpstreamEnglish, Mode=OneWay}"/></ComboBox></controls:SettingRow>
+                            <controls:SettingRow Label="中英混打方式" IsEnabled="{x:Bind Vm.CanUseEnglishMixing, Mode=OneWay}"><ComboBox x:Name="MixedModeSelector" SelectedIndex="{x:Bind Vm.MixedMode, Mode=TwoWay}"><ComboBoxItem Content="關閉"/><ComboBoxItem Content="{x:Bind Vm.RawKeyMixingLabel, Mode=OneTime}"/><ComboBoxItem Content="事後判斷（僅標準注音）" IsEnabled="{x:Bind Vm.SupportsUpstreamEnglish, Mode=OneWay}"/></ComboBox></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Style="{StaticResource SjNote}" Text="{x:Bind Vm.MixedModeNote, Mode=OneTime}"/>
                         <controls:SettingCard>
-                            <controls:SettingToggle Label="重打同一個位置算英文" Description="只對上游判斷有效：ok、rust、gta6 這類字要靠它。開了之後，用重打同一個位置來改錯的注音也會變成英文（馬上按 Esc 變回注音）。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishOverwrite, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="依按鍵順序判斷英文" Description="只對上游判斷有效：打了聲調鍵才發現音節不存在時，整段變成英文（馬上按 Esc 變回注音）；「快打時鍵序顛倒不當英文」關著時，注音鍵沒照順序也會變成英文。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishKeyOrder, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="快打時鍵序顛倒不當英文" Description="只對上游判斷有效：同一個字的注音鍵先後顛倒（例如 ㄍㄜˋ 打成 ㄜㄍˋ）照注音處理。關掉而且「依按鍵順序判斷英文」開著時，ls、mv 這類字不用按 Shift，但快打容易誤觸。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishReversalGuard, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="重打同一個位置算英文" Description="只對事後判斷有效：ok、rust、gta6 這類字要靠它。開了之後，用重打同一個位置來改錯的注音也會變成英文（馬上按 Esc 變回注音）。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishOverwrite, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="依按鍵順序判斷英文" Description="只對事後判斷有效：打了聲調鍵才發現音節不存在時，整段變成英文（馬上按 Esc 變回注音）；「快打時鍵序顛倒不當英文」關著時，注音鍵沒照順序也會變成英文。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishKeyOrder, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="快打時鍵序顛倒不當英文" Description="只對事後判斷有效：同一個字的注音鍵先後顛倒（例如 ㄍㄜˋ 打成 ㄜㄍˋ）照注音處理。關掉而且「依按鍵順序判斷英文」開著時，ls、mv 這類字不用按 Shift，但快打容易誤觸。" IsEnabled="{x:Bind Vm.UsesUpstreamEnglish, Mode=OneWay}" IsOn="{x:Bind Vm.EnglishReversalGuard, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="混打相鄰重複鍵容錯" Description="{x:Bind Vm.MixedToleranceHelp, Mode=OneTime}" IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.MixedTolerance, Mode=TwoWay}"/>
                             <controls:SettingToggle x:Name="MixedEnglishWritingToggle" Label="原鍵混打套用英文正式拼寫" Description="{x:Bind Vm.MixedEnglishWritingHelp, Mode=OneTime}" IsEnabled="{x:Bind Vm.UsesRawKeyMixing, Mode=OneWay}" IsOn="{x:Bind Vm.MixedEnglishWriting, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="中英文之間自動加空格" Description="在漢字和半形英文、數字之間自動加一個空格（俗稱「盤古之白」）。只改善解送出的文字，不受中英混打方式影響；開頭會參考游標前一個字。" IsOn="{x:Bind Vm.CjkSpacing, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="中英文之間自動加空格" Description="在漢字和半形英文、數字之間自動加一個空格（俗稱「盤古之白」）。只改輕羽注音送出的文字，不受中英混打方式影響；開頭會參考游標前一個字。" IsOn="{x:Bind Vm.CjkSpacing, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="無法轉換的注音／拼音序列輸出英數" IsOn="{x:Bind Vm.Alphanumeric, Mode=TwoWay}"/>
                         </controls:SettingCard>
                     </StackPanel>
@@ -107,7 +107,7 @@
                             <controls:SettingRow Label="雙按使用的 Ctrl 鍵" IsEnabled="{x:Bind Vm.AddWord, Mode=OneWay}"><ComboBox SelectedIndex="{x:Bind Vm.AddWordSide, Mode=TwoWay}"><ComboBoxItem Content="左右均可（兩次須同一側）"/><ComboBoxItem Content="僅左 Ctrl"/><ComboBoxItem Content="僅右 Ctrl"/></ComboBox></controls:SettingRow>
                             <controls:SettingRow Label="雙按間隔（毫秒）" IsEnabled="{x:Bind Vm.AddWord, Mode=OneWay}"><NumberBox Minimum="200" Maximum="1000" SmallChange="50" SpinButtonPlacementMode="Inline" Value="{x:Bind Vm.AddWordInterval, Mode=TwoWay}"/></controls:SettingRow>
                             <controls:SettingToggle Label="Ctrl＋標點輸入全形標點" Description="例如 Ctrl＋逗號輸入 ，；需要 Shift 的符號，仍要一起按 Shift。" IsOn="{x:Bind Vm.CtrlPunctuation, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="Ctrl＋反斜線輸入頓號" Description="善解原有操作；Ctrl 標點開啟時也能輸入頓號。" IsOn="{x:Bind Vm.CtrlBackslash, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="Ctrl＋反斜線輸入頓號" Description="Ctrl 標點開啟時也能輸入頓號。" IsOn="{x:Bind Vm.CtrlBackslash, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="反引號＋標點輸入全形標點" IsOn="{x:Bind Vm.BackquoteSymbols, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="反引號＋U 輸入 Unicode" IsOn="{x:Bind Vm.CodeInput, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="Ctrl＋Alt＋逗號開啟符號鍵盤" IsOn="{x:Bind Vm.SymbolKeyboard, Mode=TwoWay}"/>
@@ -117,7 +117,7 @@
                     <StackPanel x:Name="Punctuation" Visibility="Collapsed">
                         <TextBlock x:Name="PunctuationStyleHeading" Text="標點樣式" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard x:Name="PunctuationStyleCard">
-                            <controls:SettingRow Label="標點排列"><controls:Segmented Options="善解／Apple|麥注音" SelectedIndex="{x:Bind Vm.PunctuationLayout, Mode=TwoWay}" MinWidth="200"/></controls:SettingRow>
+                            <controls:SettingRow Label="標點排列"><controls:Segmented Options="Apple|麥注音" SelectedIndex="{x:Bind Vm.PunctuationLayout, Mode=TwoWay}" MinWidth="200"/></controls:SettingRow>
                             <controls:SettingToggle x:Name="HalfPunctuationToggle" Label="部分符號使用半形" Description="在中文模式輸入選定的半形符號。倚天的 ' 與 = 仍是注音鍵。反引號快捷鍵優先。"
                                                     IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.HalfPunct, Mode=TwoWay}"/>
                             <Expander x:Name="HalfPunctuationOptions" Header="自訂半形符號" Margin="14,0,14,12"
@@ -159,8 +159,8 @@
                         <controls:SettingCard>
                             <controls:SettingToggle x:Name="ReadingPanelToggle" Label="組字面板" Description="{x:Bind Vm.ReadingPanelHelp, Mode=OneWay}" IsEnabled="{x:Bind Vm.CanChooseReadingPanel, Mode=OneWay}" IsOn="{x:Bind Vm.ReadingPanelShown, Mode=TwoWay}"/>
                             <controls:SettingToggle x:Name="EnglishHintToggle" Label="英文段提示" Description="英文段沒有候選時，面板顯示「空白：英文斷開」。" IsOn="{x:Bind Vm.EnglishHint, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="沒有組字時，聲調鍵輸入聲調符號" Description="善解特有操作：例如標準鍵盤 3 輸入 ˇ，留在組字區，Enter 才提交。關閉時輸入原本的數字。" IsOn="{x:Bind Vm.StandaloneTones, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="標點保留未完成的注音" Description="關閉時與上游相同：讀音還沒打完就按標點，未完成的注音會丟掉，標點直接進組字。開啟時注音留著，標點排在後面，補完聲調才一起轉換。" IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.PunctuationKeepsReading, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="沒有組字時，聲調鍵輸入聲調符號" Description="例如標準鍵盤 3 輸入 ˇ，留在組字區，Enter 才提交。關閉時輸入原本的數字。" IsOn="{x:Bind Vm.StandaloneTones, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="標點保留未完成的注音" Description="關閉時：讀音還沒打完就按標點，未完成的注音會丟掉，標點直接進組字。開啟時注音留著，標點排在後面，補完聲調才一起轉換。" IsEnabled="{x:Bind Vm.IsZhuyin, Mode=OneWay}" IsOn="{x:Bind Vm.PunctuationKeepsReading, Mode=TwoWay}"/>
                         </controls:SettingCard>
                         <TextBlock Text="Esc" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
@@ -188,7 +188,7 @@
                         <TextBlock Style="{StaticResource SjNote}" Text="ㄇ ㄊ → 明天　　ㄇ ㄅ ㄈ → 沒辦法　　ㄗㄨㄟ ㄐㄧㄣ → 最近"/>
                         <TextBlock Text="選字操作" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow Label="方向鍵操作"><controls:Segmented Options="Windows／微軟注音 ↑↓|善解上游 ←→" SelectedIndex="{x:Bind Vm.Interaction, Mode=TwoWay}" MinWidth="180"/></controls:SettingRow>
+                            <controls:SettingRow Label="方向鍵操作"><controls:Segmented Options="上下選字 ↑↓|左右選字 ←→" SelectedIndex="{x:Bind Vm.Interaction, Mode=TwoWay}" MinWidth="180"/></controls:SettingRow>
                             <controls:SettingRow Label="選字位置"><controls:Segmented Options="游標右側的字／詞|游標左側的字／詞" SelectedIndex="{x:Bind Vm.Anchor, Mode=TwoWay}" MinWidth="180"/></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Style="{StaticResource SjNote}" Text="{x:Bind Vm.CandidateHelp, Mode=OneWay}"/>
@@ -199,13 +199,13 @@
                         </controls:SettingCard>
                         <TextBlock Text="翻頁" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow Label="{x:Bind Vm.RightActionLabel, Mode=OneWay}" Description="無：維持原方向鍵操作；下一頁：翻頁；展開：三欄多列，數字選字以反白所在的九項為一組，↑／↓ 逐項移動，頂列 ↑ 收回。Windows 操作預設的 Tab 跟 → 同一個動作，並預設展開，與微軟注音相同；善解操作預設的 Tab 與上游相同，關閉候選並交給 App。">
+                            <controls:SettingRow Label="{x:Bind Vm.RightActionLabel, Mode=OneWay}" Description="無：維持原方向鍵操作；下一頁：翻頁；展開：三欄多列，數字選字以反白所在的九項為一組，↑／↓ 逐項移動，頂列 ↑ 收回。微軟注音按鍵預設的 Tab 跟 → 同一個動作，並預設展開，與微軟注音相同；空白選字按鍵預設的 Tab 關閉候選並交給 App。">
                                 <ComboBox x:Name="CandidateRightAction" SelectedIndex="{x:Bind Vm.RightAction, Mode=TwoWay}" MinWidth="140"><ComboBoxItem Content="無"/><ComboBoxItem Content="下一頁"/><ComboBoxItem Content="展開"/></ComboBox>
                             </controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Text="空白鍵操作候選" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingToggle x:Name="SpaceOperatesToggle" Label="空白鍵操作候選字" Description="關閉時用 ↓ 開啟選字，空白不開啟或翻動候選（Windows 範本的預設）。開啟後依下方設定操作（善解範本的預設，與上游相同）；候選操作優先於空白提交。" IsOn="{x:Bind Vm.SpaceOperates, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="SpaceOperatesToggle" Label="空白鍵操作候選字" Description="關閉時用 ↓ 開啟選字，空白不開啟或翻動候選（微軟注音按鍵的預設）。開啟後依下方設定操作（空白選字按鍵的預設）；候選操作優先於空白提交。" IsOn="{x:Bind Vm.SpaceOperates, Mode=TwoWay}"/>
                             <controls:SettingRow Label="完整組字後開啟選字" IsEnabled="{x:Bind Vm.SpaceOperates, Mode=OneWay}"><controls:Segmented Options="↓ 下鍵|空白鍵|↓ 或空白鍵" SelectedIndex="{x:Bind Vm.Trigger, Mode=TwoWay}" MinWidth="220"/></controls:SettingRow>
                             <controls:SettingToggle Label="空白換下一頁候選" IsEnabled="{x:Bind Vm.SpaceOperates, Mode=OneWay}" IsOn="{x:Bind Vm.SpacePages, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="最後一頁再換頁時回到第一頁" Description="適用於空白鍵與設為「下一頁」的右方向鍵。" IsEnabled="{x:Bind Vm.CanWrapSpacePages, Mode=OneWay}" IsOn="{x:Bind Vm.WrapPages, Mode=TwoWay}"/>
@@ -225,7 +225,7 @@
                         <TextBlock Text="主題與提示" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
                             <controls:SettingRow Label="介面與選字框主題"><controls:Segmented Options="跟隨 Windows|淺色|深色" SelectedIndex="{x:Bind Vm.Theme, Mode=TwoWay}" MinWidth="220"/></controls:SettingRow>
-                            <controls:SettingRow Label="強調色" Description="選字框、設定與加詞浮層共用；高對比模式優先使用系統色。" Stacked="True"><controls:Segmented Options="善解預設藍|跟隨 Windows|自訂顏色" SelectedIndex="{x:Bind Vm.AccentMode, Mode=TwoWay}"/></controls:SettingRow>
+                            <controls:SettingRow Label="強調色" Description="選字框、設定與加詞浮層共用；高對比模式優先使用系統色。" Stacked="True"><controls:Segmented Options="預設藍|跟隨 Windows|自訂顏色" SelectedIndex="{x:Bind Vm.AccentMode, Mode=TwoWay}"/></controls:SettingRow>
                             <controls:SettingRow Label="自訂顏色" Description="六位 HEX（例如 #5874C9），也可以用色盤挑選。" Stacked="True">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBox Text="{x:Bind Vm.AccentColor, Mode=TwoWay}" Width="130" MaxLength="7" IsEnabled="{x:Bind Vm.CustomAccent, Mode=OneWay}" AutomationProperties.Name="自訂強調色 HEX"/>
@@ -233,7 +233,7 @@
                                 </StackPanel>
                             </controls:SettingRow>
                             <controls:SettingToggle Label="深色使用純黑背景" Description="深色模式改用不透明的 #000000，保留控制項與邊框；淺色及高對比模式維持原有政策。" IsOn="{x:Bind Vm.PureBlack, Mode=TwoWay}"/>
-                            <controls:SettingRow Label="動畫" Description="強制開啟可在 Windows 關閉動畫時繼續播放善解動畫，不變更系統設定。" Stacked="True"><controls:Segmented Options="跟隨系統|強制開啟|關閉" SelectedIndex="{x:Bind Vm.AnimationMode, Mode=TwoWay}"/></controls:SettingRow>
+                            <controls:SettingRow Label="動畫" Description="強制開啟可在 Windows 關閉動畫時繼續播放輕羽注音動畫，不變更系統設定。" Stacked="True"><controls:Segmented Options="跟隨系統|強制開啟|關閉" SelectedIndex="{x:Bind Vm.AnimationMode, Mode=TwoWay}"/></controls:SettingRow>
                             <controls:SettingToggle Label="切換中英時顯示游標旁提示" IsOn="{x:Bind Vm.ModeIndicator, Mode=TwoWay}"/>
                             <controls:SettingRow Label="玻璃濃度" Description="越高越不透，背後的桌布越淡；套用到設定、安裝程式與選字框。Windows 關閉透明效果時改用不透明背景。"><controls:RangeSlider x:Name="GlassTintSlider" Minimum="0" Maximum="100" Step="1" Value="{x:Bind Vm.GlassTint, Mode=TwoWay}"/></controls:SettingRow>
                         </controls:SettingCard>
@@ -244,17 +244,17 @@
                             <controls:SettingToggle x:Name="PredictionToggle" Label="未完成讀音的即時預測" Description="第一個注音鍵就提示可能的完整詞。Tab 進入，數字／Enter 選詞；Shift＋Tab 或 Esc 退出。Windows 預設關閉，可省略韻母啟用時固定開啟。" IsEnabled="{x:Bind Vm.CanChoosePrediction, Mode=OneWay}" IsOn="{x:Bind Vm.PredictionShown, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="選字後的聯想詞" Description="數字或滑鼠選字後提示尚未輸入的後續詞，以 Shift＋數字或滑鼠選取。Windows 預設關閉。" IsOn="{x:Bind Vm.Associations, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="使用游標前文改善選字" Description="只使用游標前的少量文字作為本機選字與學習的前文，不傳送到網路。" IsOn="{x:Bind Vm.UseContext, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="避免敏感詞排在第一名" Description="套用上游的特定詞降權表；詞仍可選取，並非刪除詞庫。" IsOn="{x:Bind Vm.Demote, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="避免敏感詞排在第一名" Description="套用內建的特定詞降權表；詞仍可選取，並非刪除詞庫。" IsOn="{x:Bind Vm.Demote, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="語意校正" Description="組字時用小型語意模型再檢查整句，把不通順的選字換成更合理的寫法。需要開啟上一項；變更會重新載入核心。" IsEnabled="{x:Bind Vm.Demote, Mode=OneWay}" IsOn="{x:Bind Vm.Rerank, Mode=TwoWay}"/>
                             <controls:SettingRow Label="語意校正強度" IsEnabled="{x:Bind Vm.RerankLevelEnabled, Mode=OneWay}"><controls:Segmented Options="保守|標準|積極" SelectedIndex="{x:Bind Vm.RerankLevel, Mode=TwoWay}" MinWidth="220"/></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock Text="詞包" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
                             <controls:SettingToggle Label="動漫與遊戲詞" Description="約四萬五千個作品名與角色名，來自中文維基百科（CC BY-SA 4.0）。關閉後選字結果與沒有詞包時相同；變更會重新載入核心。" IsOn="{x:Bind Vm.AcgPack, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="經典台詞" Description="經典電影台詞，與上游相同，預設關閉；變更會重新載入核心。" IsOn="{x:Bind Vm.QuotePack, Mode=TwoWay}"/>
-                            <controls:SettingToggle Label="資訊與 AI 詞" Description="約一千個程式、軟體與 AI 相關的詞，與上游相同；變更會重新載入核心。" IsOn="{x:Bind Vm.ItPack, Mode=TwoWay}"/>
-                            <controls:SettingToggle x:Name="BeautyPackToggle" Label="美妝與保養詞" Description="539 個保養、彩妝、香水與美髮相關詞，與上游相同，預設開啟；變更會重新載入核心。" IsOn="{x:Bind Vm.BeautyPack, Mode=TwoWay}"/>
-                            <controls:SettingToggle x:Name="MemePackToggle" Label="迷因與直播用語" Description="139 個迷因、網路及直播用語，與上游相同，預設開啟；變更會重新載入核心。" IsOn="{x:Bind Vm.MemePack, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="經典台詞" Description="經典電影台詞，預設關閉；變更會重新載入核心。" IsOn="{x:Bind Vm.QuotePack, Mode=TwoWay}"/>
+                            <controls:SettingToggle Label="資訊與 AI 詞" Description="約一千個程式、軟體與 AI 相關的詞；變更會重新載入核心。" IsOn="{x:Bind Vm.ItPack, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="BeautyPackToggle" Label="美妝與保養詞" Description="539 個保養、彩妝、香水與美髮相關詞，預設開啟；變更會重新載入核心。" IsOn="{x:Bind Vm.BeautyPack, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="MemePackToggle" Label="迷因與直播用語" Description="139 個迷因、網路及直播用語，預設開啟；變更會重新載入核心。" IsOn="{x:Bind Vm.MemePack, Mode=TwoWay}"/>
                         </controls:SettingCard>
                         <TextBlock Text="模糊輸入" Style="{StaticResource SjGroupTitle}"/>
                         <TextBlock Style="{StaticResource SjNote}" Text="勾選的注音互相通用，例如開啟 ㄣ／ㄥ 後打 ㄅㄣ 也找得到 ㄅㄥ 的詞。變調與口語讀音預設開啟，其餘預設關閉；變更會重新載入核心。"/>
@@ -277,13 +277,15 @@
                             </controls:SettingRow>
                             <controls:SettingRow Label="個人詞庫" Stacked="True"><TextBox x:Name="PersonalDictionaryEditor" AcceptsReturn="True" MinHeight="160" MaxHeight="300" TextWrapping="Wrap" Text="{x:Bind Vm.DictionaryText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></controls:SettingRow>
                         </controls:SettingCard>
-                        <TextBlock Style="{StaticResource SjNote}" Text="每行填「注音 字詞」，例如：ㄕㄢˋ-ㄐㄧㄝˇ 善解。可在第三欄指定非正數分數，預設 -0.01。儲存後先提交組字再載入。"/>
+                        <TextBlock Style="{StaticResource SjNote}" Text="每行填「注音 字詞」，例如：ㄑㄧㄥ-ㄩˇ 輕羽。可在第三欄指定非正數分數，預設 -0.01。儲存後先提交組字再載入。"/>
                     </StackPanel>
                     <StackPanel x:Name="About" Visibility="Collapsed">
-                        <TextBlock Text="善解輸入法" Style="{StaticResource SjGroupTitle}"/>
+                        <TextBlock Text="輕羽注音" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard Padding="14,12,14,12" Spacing="6">
                             <TextBlock Text="原生 Windows 候選 · 本機注音引擎" FontSize="14" Foreground="{ThemeResource SjText1Brush}" TextWrapping="Wrap"/>
                             <TextBlock Text="輸入內容、詞庫、學習及設定都留在電腦上。操作預設調整按鍵與候選；鍵盤配置決定標準／倚天或拼音。" Style="{StaticResource SjBody}"/>
+                            <TextBlock x:Name="Disclaimer" Text="非官方移植，與善解輸入法（BopoMola）及其作者無關。輸入核心、詞庫與模型來自善解輸入法，依 Apache-2.0 授權使用。" Style="{StaticResource SjBody}"/>
+                            <HyperlinkButton Content="問題回報" NavigateUri="https://github.com/tavricccc/featherkey/issues" Padding="0,4,0,0"/>
                         </controls:SettingCard>
                         <TextBlock Text="貢獻者" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard Padding="14,8,14,12"><controls:ContributorsView x:Name="ContributorsList"/></controls:SettingCard>
@@ -291,18 +293,18 @@
                         <controls:SettingCard Padding="14,12,14,12" Spacing="4">
                             <TextBlock x:Name="Differences" Style="{StaticResource SjBody}"/>
                             <HyperlinkButton Content="微軟注音官方操作說明" NavigateUri="https://support.microsoft.com/en-us/windows/hardware/input-devices/microsoft-traditional-chinese-ime" Padding="0,4,0,0"/>
-                            <HyperlinkButton Content="上游模型與詞類表說明" NavigateUri="https://github.com/Nanako0129/BopoMola/blob/main/data/models.tsv" Padding="0"/>
+                            <HyperlinkButton Content="模型與詞類表說明" NavigateUri="https://github.com/Nanako0129/BopoMola/blob/main/data/models.tsv" Padding="0"/>
                         </controls:SettingCard>
                         <TextBlock Text="更新" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow x:Name="UpdateRow" Label="善解 Windows 版"><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="UpdateDetails" Content="查看說明" Visibility="Collapsed" Click="OpenRelease"/><Button x:Name="UpdateSwitch" Visibility="Collapsed" Click="SwitchUpdate"/><Button x:Name="UpdateButton" Content="檢查更新" Click="UpdateAction"/></StackPanel></controls:SettingRow>
+                            <controls:SettingRow x:Name="UpdateRow" Label="輕羽注音"><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="UpdateDetails" Content="查看說明" Visibility="Collapsed" Click="OpenRelease"/><Button x:Name="UpdateSwitch" Visibility="Collapsed" Click="SwitchUpdate"/><Button x:Name="UpdateButton" Content="檢查更新" Click="UpdateAction"/></StackPanel></controls:SettingRow>
                             <controls:SettingToggle x:Name="AutoUpdateToggle" Label="自動檢查更新" Description="登入時與之後每天向 GitHub 查一次，有新版時在螢幕右下角通知，不會自動下載。輸入內容不會傳送。"/>
                             <controls:SettingRow Label="更新通道" Description="測試版可能不穩定，選測試版也會收到正式版。沒有手動切換時，跟隨目前安裝的版本。"><controls:Segmented x:Name="UpdateChannelChoice" Options="正式版|測試版" MinWidth="160"/></controls:SettingRow>
                         </controls:SettingCard>
                         <TextBlock x:Name="UpdateNotes" Style="{StaticResource SjNote}" Visibility="Collapsed" MaxLines="8" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="解除安裝" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingRow Label="解除安裝善解" Description="移除輸入法、設定程式與登入啟動排程，可選擇保留個人詞庫與選字學習。也可以從 Windows 的「已安裝的應用程式」移除。"><Button Content="解除安裝…" Click="Uninstall"/></controls:SettingRow>
+                            <controls:SettingRow Label="解除安裝輕羽注音" Description="移除輸入法、設定程式與登入啟動排程，可選擇保留個人詞庫與選字學習。也可以從 Windows 的「已安裝的應用程式」移除。"><Button Content="解除安裝…" Click="Uninstall"/></controls:SettingRow>
                         </controls:SettingCard>
                     </StackPanel>
                 </StackPanel>
@@ -311,7 +313,7 @@
             <Grid Grid.Row="3" Padding="24,12,24,16" BorderBrush="{ThemeResource SjStrokeBrush}" BorderThickness="0,1,0,0" ColumnSpacing="8">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Button Content="重新載入已儲存設定" Click="Reload" MinHeight="32"/>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"><Button Content="重新啟動輸入法" Click="Restart" MinHeight="32" ToolTipService.ToolTip="儲存設定、提交目前組字並重載善解核心"/><Button Content="取消" Click="Cancel" MinHeight="32"/><Button Content="儲存" Style="{StaticResource SjAccentButton}" Click="Save" MinHeight="32"/></StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"><Button Content="重新啟動輸入法" Click="Restart" MinHeight="32" ToolTipService.ToolTip="儲存設定、提交目前組字並重載輕羽注音核心"/><Button Content="取消" Click="Cancel" MinHeight="32"/><Button Content="儲存" Style="{StaticResource SjAccentButton}" Click="Save" MinHeight="32"/></StackPanel>
             </Grid>
         </Grid>
         <Grid x:Name="QuickSetupLayer" Grid.ColumnSpan="2" Visibility="Collapsed"/>

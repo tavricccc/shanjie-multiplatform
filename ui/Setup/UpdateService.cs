@@ -27,8 +27,8 @@ internal sealed record UpdateRelease(string Version, string Notes, DateTimeOffse
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
-    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/tavricccc/shanjie-multiplatform/releases?per_page=30");
-    internal const string Package = "Shanjie-Windows-Setup.exe";
+    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/tavricccc/featherkey/releases?per_page=30");
+    internal const string Package = "Featherkey-Windows-Setup.exe";
     readonly HttpClient http;
     readonly Uri source;
     readonly string directory;
@@ -59,6 +59,7 @@ internal sealed class UpdateService : IDisposable
         if (testSource != null && (testSource.Scheme != "http" || testSource.Host != "127.0.0.1"))
             throw new ArgumentException("測試來源必須是本機 HTTP 服務");
         Channel = LoadChannel();
+        RemoveInstalledDownloads();
         http = new(new HttpClientHandler { UseCookies = false, UseDefaultCredentials = false, AllowAutoRedirect = false });
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Shanjie-Windows/" + version);
         http.Timeout = TimeSpan.FromMinutes(10);
@@ -104,8 +105,8 @@ internal sealed class UpdateService : IDisposable
     /// <summary>X.Y.Z，或測試版的 X.Y.Z-beta.N。</summary>
     static readonly Regex VersionFormat = new(@"^\d+\.\d+\.\d+(-beta\.\d+)?$", RegexOptions.CultureInvariant);
 
-    internal static string DataFolder() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shanjie");
+    /// <summary>The user data folder as the native side resolves it, which also moves one from before the rename.</summary>
+    internal static string DataFolder() => Path.GetDirectoryName(Models.ProfileStore.Path)!;
 
     /// <summary>
     /// 依 semver 比較；a 比 b 新回傳正數。先逐段比 X.Y.Z；數字相同時，沒有後綴的正式版比有後綴的測試版新，
@@ -199,7 +200,7 @@ internal sealed class UpdateService : IDisposable
     async Task DownloadCore(CancellationToken token)
     {
         Directory.CreateDirectory(directory);
-        string target = Path.Combine(directory, $"Shanjie-Windows-Setup-{Latest!.Version}.exe"), partial = target + ".partial";
+        string target = Path.Combine(directory, $"Featherkey-Windows-Setup-{Latest!.Version}.exe"), partial = target + ".partial";
         readyPath = null; DownloadProgress = 0; Set(UpdateState.Downloading);
         try
         {
@@ -236,10 +237,30 @@ internal sealed class UpdateService : IDisposable
         return Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).Equals(hash, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 已經裝好的版本（或更舊）的安裝程式，包括更名前的 Shanjie-Windows-Setup-*.exe：更新完成後就用不到。
+    /// 比目前新、還沒安裝的下載留著。
+    /// </summary>
+    void RemoveInstalledDownloads()
+    {
+        if (!Directory.Exists(directory)) return;
+        foreach (string file in Directory.EnumerateFiles(directory, "*-Windows-Setup-*.exe"))
+        {
+            string name = Path.GetFileNameWithoutExtension(file);
+            int at = name.IndexOf("-Windows-Setup-", StringComparison.Ordinal);
+            string product = name[..at], version = name[(at + "-Windows-Setup-".Length)..];
+            if (product is not ("Featherkey" or "Shanjie") || !VersionFormat.IsMatch(version)) continue;
+            if (product == "Featherkey" && Compare(version, CurrentVersion) > 0) continue;
+            // 剛完成的更新可能仍在執行那個安裝程式；下次開啟再刪。
+            try { File.Delete(file); } catch (IOException) { }
+        }
+    }
+
     void Ready(string path)
     {
         // 只留這次下載的安裝程式。
-        foreach (string old in Directory.EnumerateFiles(directory, "Shanjie-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
+        foreach (string old in Directory.EnumerateFiles(directory, "Featherkey-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
+        RemoveInstalledDownloads();
         readyPath = path; DownloadProgress = 1; Set(UpdateState.Ready);
     }
 

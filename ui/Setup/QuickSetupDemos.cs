@@ -36,7 +36,7 @@ internal static class QuickSetupDemos
     static List<DemoFrame> TypeShi() => [Stroke("ㄕ", "ㄕ"), Stroke("ˋ", "是")];
     static string[] Fit(string[] items) => items[..5];
 
-    /// 善解: Space opens, → steps, Enter keeps composing. 微軟注音風格: ↓ opens and steps, Enter sends.
+    /// Upstream: Space opens, → steps, Enter keeps composing. 微軟注音風格: ↓ opens and steps, Enter sends.
     internal static DemoScript Template(bool windows)
     {
         var frames = TypeNihao(); int key = frames.Count;

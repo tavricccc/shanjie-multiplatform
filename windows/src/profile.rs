@@ -18,7 +18,7 @@ pub(crate) const RESTART_MESSAGE: &str = "Shanjie.Restart.v2";
 pub fn folder() -> PathBuf {
     // Only explicit, owned test fixtures can redirect user data via environment.
     if std::env::var("SHANJIE_TEST_PROFILE").as_deref()==Ok("1") {
-        return PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("test LOCALAPPDATA")).join("Shanjie");
+        return PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("test LOCALAPPDATA")).join(crate::brand::FOLDER);
     }
     static USER:std::sync::OnceLock<PathBuf>=std::sync::OnceLock::new();
     USER.get_or_init(user_folder).clone()
@@ -38,7 +38,7 @@ pub(crate) fn user_folder()->PathBuf {
             Ok(value)=>{
                 let path=PathBuf::from(value.to_string().expect("known folder UTF-16"));
                 CoTaskMemFree(Some(value.0.cast()));
-                path.join("Shanjie")
+                adopt_legacy(&path)
             },
             Err(e)=>{
                 crate::runtime_log::io("profile.known_folder",&std::io::Error::from_raw_os_error(e.code().0));
@@ -47,10 +47,45 @@ pub(crate) fn user_folder()->PathBuf {
                 let value=SHGetKnownFolderPath(&FOLDERID_Profile,flags,Some(token)).expect("Windows user profile unavailable");
                 let path=PathBuf::from(value.to_string().expect("profile UTF-16"));
                 CoTaskMemFree(Some(value.0.cast()));
-                path.join("AppData/Local/Shanjie")
+                path.join("AppData/Local").join(crate::brand::FOLDER)
             }
         }
     }
+}
+/// Moves the data folder of a build from before the rename (`Shanjie`) to `Featherkey` under `local`.
+/// The whole folder moves when it can, keeping everything together. While an old process still holds
+/// a file in it, this process keeps using the old folder and a later start tries again. When the new
+/// folder already exists, each entry it does not have yet moves on its own.
+pub(crate) fn adopt_legacy(local: &Path) -> PathBuf {
+    use std::os::windows::fs::MetadataExt;
+    let new = local.join(crate::brand::FOLDER);
+    let old = local.join(crate::brand::LEGACY_FOLDER);
+    let Ok(metadata) = std::fs::symlink_metadata(&old) else { return new };
+    // Never follow a reparse point; a link is not ours to move.
+    if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+        return new;
+    }
+    if !new.exists() {
+        return match std::fs::rename(&old, &new) {
+            Ok(()) => new,
+            Err(error) => {
+                crate::runtime_log::io("profile.adopt_legacy", &error);
+                old
+            }
+        };
+    }
+    if let Ok(entries) = std::fs::read_dir(&old) {
+        for entry in entries.flatten() {
+            let destination = new.join(entry.file_name());
+            if !destination.exists() {
+                if let Err(error) = std::fs::rename(entry.path(), &destination) {
+                    crate::runtime_log::io("profile.adopt_legacy", &error);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(&old);
+    new
 }
 pub fn path() -> PathBuf {
     folder().join("profile.ini")
@@ -84,7 +119,7 @@ pub fn load(path: &Path) -> Result<Document> {
 fn write_profile(path: &Path, text: &str) -> Result<()> {
     let mut doc = Document::parse(text)?;
     if doc.number("profile", "schema", 1) > SCHEMA {
-        return Err("設定檔由較新版本建立，請更新善解後再儲存。".into());
+        return Err("設定檔由較新版本建立，請更新輕羽注音後再儲存。".into());
     }
     if path.exists() {
         let original = fs::read_to_string(path)?;
@@ -92,7 +127,7 @@ fn write_profile(path: &Path, text: &str) -> Result<()> {
             .map(|d| d.number("profile", "schema", 1))
             .unwrap_or(0);
         if schema > SCHEMA {
-            return Err("設定檔已由較新版本更新，請更新善解後再儲存。".into());
+            return Err("設定檔已由較新版本更新，請更新輕羽注音後再儲存。".into());
         }
         // Back up the on-disk legacy settings only when the user saves.
         if schema < SCHEMA {
@@ -292,5 +327,30 @@ mod tests {
         assert!(write_profile(&path, future).is_err());
         assert!(write_profile(&path, "[profile]\nschema=6\n").is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), future);
+    }
+
+    #[test]
+    fn legacy_data_folder_moves_whole_or_merges_into_an_existing_one() {
+        let local = std::env::temp_dir().join(format!("shanjie-adopt-{}", std::process::id()));
+        let (old, new) = (local.join("Shanjie"), local.join("Featherkey"));
+        fs::create_dir_all(old.join("Models/m")).unwrap();
+        fs::write(old.join("learning.tsv"), "learned").unwrap();
+        assert_eq!(adopt_legacy(&local), new);
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(new.join("learning.tsv")).unwrap(), "learned");
+        assert!(new.join("Models/m").is_dir());
+
+        // Another process created the new folder first: what it lacks moves, what it has stays.
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("learning.tsv"), "stale").unwrap();
+        fs::write(old.join("personal.tsv"), "words").unwrap();
+        assert_eq!(adopt_legacy(&local), new);
+        assert_eq!(fs::read_to_string(new.join("learning.tsv")).unwrap(), "learned");
+        assert_eq!(fs::read_to_string(new.join("personal.tsv")).unwrap(), "words");
+        assert!(old.join("learning.tsv").exists());
+
+        fs::remove_dir_all(&local).unwrap();
+        assert_eq!(adopt_legacy(&local), new);
+        assert!(!new.exists());
     }
 }
