@@ -19,6 +19,14 @@ $runId = if ($env:SHANJIE_TEST_RUN_ID) { $env:SHANJIE_TEST_RUN_ID } else { [guid
 $caseToken = (($CaseId,$Architecture,$Scenario,$Mode) -join '-') -replace '[^A-Za-z0-9_.-]','_'
 $resultRoot = Join-Path $root "build/reports/ctest-$runId/cases/$caseToken-$([guid]::NewGuid().ToString('N').Substring(0,8))"
 New-Item -ItemType Directory -Path $resultRoot -Force | Out-Null
+# Tests (ours and upstream's) leave fixture folders in the temp directory; give each case its own
+# and remove it afterwards. A folder a crashed run left behind goes once it is a day old.
+$tempRoot=Join-Path $root 'build/tmp'
+Get-ChildItem -LiteralPath $tempRoot -Directory -ErrorAction SilentlyContinue | Where-Object LastWriteTime -lt (Get-Date).AddDays(-1) | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+$caseTemp=Join-Path $tempRoot ([guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $caseTemp -Force | Out-Null
+$previousTemp=$env:TEMP;$previousTmp=$env:TMP
+$env:TEMP=$caseTemp;$env:TMP=$caseTemp
 $stage = Start-TestStage -Name "CTest $CaseId $Scenario $Mode" -Category "ctest.$CaseId"
 $previousParent=$env:SHANJIE_TEST_PARENT_STAGE_ID
 $env:SHANJIE_TEST_PARENT_STAGE_ID=$stage.Id
@@ -169,5 +177,8 @@ try {
     throw
 } finally {
     $env:SHANJIE_TEST_PARENT_STAGE_ID=$previousParent
+    $env:TEMP=$previousTemp;$env:TMP=$previousTmp
+    try { Remove-Item -LiteralPath $caseTemp -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Case temp folder stays until a later run removes it: $caseTemp ($($_.Exception.Message))" }
     Complete-TestStage -Stage $stage -Status $status -Details @{ architecture=$Architecture; scenario=$Scenario; mode=$Mode; result_root=$resultRoot } -ErrorMessage $failure
 }
