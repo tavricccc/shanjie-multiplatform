@@ -50,7 +50,7 @@ fn run() -> Result<()> {
     unsafe {
         CreateMutexW(None, false, w!("Local\\ShanjieSetupBundle"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            message("善解安裝程式已經在執行。", MB_ICONINFORMATION);
+            message("輕羽注音安裝程式已經在執行。", MB_ICONINFORMATION);
             return Ok(());
         }
     }
@@ -161,6 +161,6 @@ fn remove(folder: &Path) {
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
     unsafe {
-        MessageBoxW(None, PCWSTR(wide(text).as_ptr()), w!("安裝善解"), MB_OK | icon);
+        MessageBoxW(None, PCWSTR(wide(text).as_ptr()), w!("安裝輕羽注音"), MB_OK | icon);
     }
 }

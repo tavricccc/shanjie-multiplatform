@@ -91,7 +91,7 @@ fn run() -> Result<()> {
     let config=TASKDIALOGCONFIG{
         cbSize:std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags:TDF_CALLBACK_TIMER|TDF_ALLOW_DIALOG_CANCELLATION|TDF_SIZE_TO_CONTENT,
-        dwCommonButtons:TDCBF_CLOSE_BUTTON,pszWindowTitle:w!("善解 0.12.1 診斷控制台（第三版）"),
+        dwCommonButtons:TDCBF_CLOSE_BUTTON,pszWindowTitle:w!("輕羽注音 0.12.1 診斷控制台（第三版）"),
         pszMainInstruction:w!("選擇測試，再到目標程式操作"),
         pszContent:w!("目前未開始紀錄。\n\n加詞浮層：在 AyuGram／Win+R／Excel 編輯欄位／記事本，反白已提交的中文字，連按兩下左 Ctrl。\n本輪只需加詞測試；右 Shift／Excel 首鍵模式仍保留。\n\n每次最多 5 分鐘；不按 Enter 送出訊息或執行指令，不按「加入」保存詞條。"),
         pszFooter:w!("僅保存測試按鍵名稱、事件、範圍與長度；不保存文字、剪貼簿、私人詞庫或學習資料。關閉控制台會停止紀錄。"),
@@ -267,7 +267,7 @@ unsafe extern "system" fn callback(
                     let label=if p["inspection_error"].is_number(){"無法檢查（可能以管理員權限開啟）"}
                         else if p["modules"].as_array().is_some_and(|m|m.iter().any(|m|m["diagnostic"]==true)){"已載入診斷 DLL"}
                         else if p["modules"].as_array().is_some_and(|m|!m.is_empty()){"仍載入舊 DLL，請重新開啟／登出登入"}
-                        else{"尚未載入善解，請點進輸入欄位並選善解"};
+                        else{"尚未載入輕羽注音，請點進輸入欄位並選輕羽注音"};
                     text.push_str(&format!("\n{}：{label}",p["process"].as_str().unwrap_or("")));
                 }text}),
             _=>return S_OK,
@@ -306,7 +306,7 @@ fn message(text: &str) {
         MessageBoxW(
             None,
             PCWSTR(wide(text).as_ptr()),
-            w!("善解輸入診斷"),
+            w!("輕羽注音輸入診斷"),
             MB_OK | MB_ICONERROR,
         );
     }

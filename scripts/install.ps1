@@ -6,4 +6,4 @@ $arguments=@('install')
 if($Keyboard){$arguments+=@('--keyboard',$Keyboard)}
 if($ChooseKeyboard){$arguments+='--choose-keyboard'}
 & (Join-Path $PSScriptRoot '../tools/featherkey-manager.exe') @arguments
-if ($LASTEXITCODE) { throw '善解安裝未完成。' }
+if ($LASTEXITCODE) { throw '輕羽注音安裝未完成。' }

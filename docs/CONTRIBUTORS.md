@@ -13,4 +13,4 @@
 
 目前快照為 2026-11-09、`85843a42551574925f99f78f44f701a8efd7264a`。程式不會自動更新提交數。
 
-互動參考 NitLink HolyBear Edition 的貢獻者預覽方式，使用善解的字體、配色與圓角，以及 WinUI 3 Desktop Acrylic 彈出層。滑入姓名停留 200 ms 後顯示卡片，離開姓名與卡片後延遲 180 ms 關閉，避免快速經過或移向卡片時反覆開關。姓名左側的 GitHub Mark 取自 [Primer Octicons](https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg)，MIT 授權全文在 `LICENSES/octicons.txt`。
+互動參考 NitLink HolyBear Edition 的貢獻者預覽方式，使用輕羽注音的字體、配色與圓角，以及 WinUI 3 Desktop Acrylic 彈出層。滑入姓名停留 200 ms 後顯示卡片，離開姓名與卡片後延遲 180 ms 關閉，避免快速經過或移向卡片時反覆開關。姓名左側的 GitHub Mark 取自 [Primer Octicons](https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg)，MIT 授權全文在 `LICENSES/octicons.txt`。

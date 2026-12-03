@@ -22,7 +22,7 @@ public sealed partial class SetupWindow : UserControl
     {
         uninstalling = uninstall;
         InitializeComponent();
-        string title = uninstall ? "解除安裝善解" : "安裝善解";
+        string title = uninstall ? "解除安裝輕羽注音" : "安裝輕羽注音";
         Host = new Glass.GlassWindow(this, title, 520, 600, resizable: false); TitleText.Text = title;
         Host.SetCaption(AppTitleBar);
         Steps.ItemsSource = steps;
@@ -62,14 +62,14 @@ public sealed partial class SetupWindow : UserControl
     internal void ShowStatus(SetupStatus value)
     {
         status = value; StatusError.IsOpen = false;
-        WelcomeTitle.Text = $"安裝善解輸入法 {value.PackageVersion}";
-        WelcomeText.Text = !value.Installed ? "這台電腦還沒有安裝善解，將進行全新安裝。"
+        WelcomeTitle.Text = $"安裝輕羽注音 {value.PackageVersion}";
+        WelcomeText.Text = !value.Installed ? "這台電腦還沒有安裝輕羽注音，將進行全新安裝。"
             : value.InstalledVersion == value.PackageVersion ? $"已安裝相同版本 {value.InstalledVersion}，將重新安裝並修復註冊。"
             : $"已安裝 {value.InstalledVersion}，將更新到 {value.PackageVersion}。個人詞庫、選字學習與設定都會保留。";
         WelcomeTarget.Text = value.Target.Length == 0 ? "" : $"安裝位置：{value.Target}";
         KeyboardSummary.Text = value.KeyboardSummary;
         KeyboardChoice.SelectedIndex = value.SuggestedKeyboard == 2 ? 1 : 0;
-        if (value.InstalledVersion is { } installed) UninstallTitle.Text = $"解除安裝善解輸入法 {installed}";
+        if (value.InstalledVersion is { } installed) UninstallTitle.Text = $"解除安裝輕羽注音 {installed}";
         PrimaryButton.IsEnabled = true;
     }
 
@@ -172,8 +172,8 @@ public sealed partial class SetupWindow : UserControl
             step.State = outcome.Outcome == SetupOutcome.Succeeded ? StepState.Succeeded : StepState.Failed;
         (DoneTitle.Text, DoneSummary.Text) = (outcome.Outcome, uninstalling) switch
         {
-            (SetupOutcome.Succeeded, false) => ("安裝完成", "善解已可使用"),
-            (SetupOutcome.Succeeded, true) => ("已解除安裝", "善解已移除"),
+            (SetupOutcome.Succeeded, false) => ("安裝完成", "輕羽注音已可使用"),
+            (SetupOutcome.Succeeded, true) => ("已解除安裝", "輕羽注音已移除"),
             (SetupOutcome.Cancelled, _) => ("已取消", "沒有進行任何變更"),
             (_, false) => ("安裝未完成", "安裝失敗"),
             (_, true) => ("解除安裝未完成", "解除安裝失敗"),

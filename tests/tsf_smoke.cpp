@@ -135,7 +135,7 @@ LRESULT CALLBACK testProcedure(HWND window, UINT message, WPARAM key, LPARAM fla
     if (message == WM_PAINT && visibleStore) {
         PAINTSTRUCT paint{}; HDC dc = BeginPaint(window,&paint);
         SetBkMode(dc,TRANSPARENT);
-        const wchar_t* label = L"善解原生 TSF 測試：方向鍵、數字、空白、Enter、Esc";
+        const wchar_t* label = L"輕羽注音原生 TSF 測試：方向鍵、數字、空白、Enter、Esc";
         TextOutW(dc,24,24,label,(int)wcslen(label));
         TextOutW(dc,24,80,visibleStore->text.data(),(int)visibleStore->text.size());
         EndPaint(window,&paint); return 0;
@@ -171,7 +171,7 @@ int wmain(int argc, wchar_t** argv) {
         WNDCLASSW wc{}; wc.lpfnWndProc = testProcedure; wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = L"ShanjieVisualTest"; wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
         RegisterClassW(&wc); visibleStore = store.Get();
-        store->window = CreateWindowW(wc.lpszClassName,L"善解候選窗測試",WS_OVERLAPPEDWINDOW,120,120,1000,400,nullptr,nullptr,wc.hInstance,nullptr);
+        store->window = CreateWindowW(wc.lpszClassName,L"輕羽注音候選窗測試",WS_OVERLAPPEDWINDOW,120,120,1000,400,nullptr,nullptr,wc.hInstance,nullptr);
         require(store->window != nullptr,60); ShowWindow(store->window,SW_SHOW);
     }
     ComPtr<ITfContext> context; TfEditCookie cookie;

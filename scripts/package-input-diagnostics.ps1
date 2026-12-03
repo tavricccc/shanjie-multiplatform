@@ -49,7 +49,7 @@ $provenance=[ordered]@{build=$BuildId;source_head=(& git -C $root rev-parse HEAD
 foreach($source in $sources){$provenance.source_files+=@{file=$source;sha256=(Get-FileHash "$root/$source" -Algorithm SHA256).Hash.ToLowerInvariant()}}
 $provenance|ConvertTo-Json -Depth 5|Set-Content "$diagnostic/DIAGNOSTICS-BUILD.json" -Encoding utf8NoBOM
 $readme=@'
-善解 0.12.1 輸入診斷包（第三版：加詞浮層）
+輕羽注音 0.12.1 輸入診斷包（第三版：加詞浮層）
 
 這是診斷版，沒有套用 Shift／Excel／加詞浮層的修法。一般正式建置不啟用紀錄功能。
 診斷識別：0.12.1-diag.20261023.3-a9767ab。控制台標題應顯示「第三版」。

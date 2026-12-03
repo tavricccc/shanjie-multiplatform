@@ -143,7 +143,7 @@ public partial class App : Application
                 var setup = new SetupWindow(uninstall); window = setup; setup.Host.Show(); await setup.LoadStatus();
                 if (arguments.Length == 3) await setup.InstallUpdate();
             }
-            catch (Exception error) { StartupDiagnostics.Report(error, uninstall ? "uninstall" : "setup", uninstall ? "解除安裝善解未能開始" : "安裝善解未能開始"); Exit(); }
+            catch (Exception error) { StartupDiagnostics.Report(error, uninstall ? "uninstall" : "setup", uninstall ? "解除安裝輕羽注音未能開始" : "安裝輕羽注音未能開始"); Exit(); }
         }
         else if (arguments.Length is 2 or 3 && arguments[1] == "--check-update")
         {
@@ -167,7 +167,7 @@ public partial class App : Application
                 main.Host.Show();
                 if (!about) Setup.UpdateNotice.CheckInBackground();
             }
-            catch (Exception error) { StartupDiagnostics.Report(error,"settings","善解設定未能開啟"); instance?.Dispose(); Exit(); }
+            catch (Exception error) { StartupDiagnostics.Report(error,"settings","輕羽注音設定未能開啟"); instance?.Dispose(); Exit(); }
         }
     }
 }

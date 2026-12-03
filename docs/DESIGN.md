@@ -1,5 +1,5 @@
 ---
-name: 善解 Windows
+name: 輕羽注音 Windows
 description: WinUI 3 玻璃設定與 Rust 同程序候選窗；個人外觀可選系統／自訂強調色、深色純黑與動畫政策
 colors:
   candidate-selected-background: "#5874C9"
@@ -71,7 +71,7 @@ components:
 ---
 
 
-# 善解 Windows 設計系統
+# 輕羽注音 Windows 設計系統
 
 ## Overview
 

@@ -134,7 +134,7 @@ impl Popup {
         };
         let raw=Rc::into_raw(state.clone());
         let style=WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW;
-        let created=CreateWindowExW(style,class.lpszClassName,w!("善解：新增詞條"),WS_POPUP|WS_BORDER,x,y,width,height,Some(owner),None,Some(module),Some(raw.cast()));
+        let created=CreateWindowExW(style,class.lpszClassName,w!("輕羽注音：新增詞條"),WS_POPUP|WS_BORDER,x,y,width,height,Some(owner),None,Some(module),Some(raw.cast()));
         let window=match created {Ok(w)=>w,Err(e)=>{if control.window_reference.replace(false){drop(Rc::from_raw(raw));}return Err(e);}};
         let handle=Box::new(Self{control});
         {let mut panel=state.panel.borrow_mut();panel.init_controls(window)?;panel.relayout()?;panel.inspect(true);}

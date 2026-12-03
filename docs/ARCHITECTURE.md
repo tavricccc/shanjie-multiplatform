@@ -32,11 +32,11 @@ Rust DLL 使用靜態 CRT，x64 與 x86 各一份（x86 供 32 位元 App 載入
 
 PowerPoint 等宿主可拒絕同步編輯鎖。TSF 分開處理 `RequestEditSession` 回傳值與 `phrSession`；`TF_S_ASYNC` 表示回呼已排程。同步鎖未執行且因鎖定被拒絕時，輸入法負責的鍵可改請求非同步鎖，由同一次回呼處理，後續輸入按原順序排隊。視圖沒有 HWND 時改用有效的螢幕座標；位置無法確認就隱藏浮層，文字寫入不受影響。
 
-空組字時 Tab 交給宿主。Windows 候選清單、預測列等已確認由輸入法操作的 Tab 可等待非同步鎖；善解模式的一般候選 Tab 保留同步「送出組字後將原鍵交給宿主」的行為。若無法立即取得同步鎖，或前一筆尚未完成的編輯可能改變 Tab 的用途，原鍵交給宿主，輸入法不排程或回放那個 Tab。隔離測試記錄鎖結果、宿主收到的原鍵與文件內容；實際 PowerPoint 文字方塊另行驗收。
+空組字時 Tab 交給宿主。Windows 候選清單、預測列等已確認由輸入法操作的 Tab 可等待非同步鎖；上游模式的一般候選 Tab 保留同步「送出組字後將原鍵交給宿主」的行為。若無法立即取得同步鎖，或前一筆尚未完成的編輯可能改變 Tab 的用途，原鍵交給宿主，輸入法不排程或回放那個 Tab。隔離測試記錄鎖結果、宿主收到的原鍵與文件內容；實際 PowerPoint 文字方塊另行驗收。
 
 ## 候選窗
 
-Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及善解範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。收合清單的 ↑↓ 映射為逐項移動，展開後沿三欄的直排移動；候選、聯想與符號表開著時 PageUp／PageDown 以 `shanjie_windows_page_candidates` 整頁翻（兩端循環跟 `wrap_pages`），其餘情況交給 App；空白或 `right_action=page` 也可換頁。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
+Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及上游範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。收合清單的 ↑↓ 映射為逐項移動，展開後沿三欄的直排移動；候選、聯想與符號表開著時 PageUp／PageDown 以 `shanjie_windows_page_candidates` 整頁翻（兩端循環跟 `wrap_pages`），其餘情況交給 App；空白或 `right_action=page` 也可換頁。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
 
 Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在一般核心輸入之前分流 Alt、AltGr／Ctrl+Alt 及 Windows 鍵；`Ctrl+Alt+,` 保留符號鍵盤入口。這不表示 macOS Option 與 Windows Alt 的操作契約相同；核心 `engine_option` 只驗證抽象鍵，Windows harness 的 `SetKeyboardState` 也只代表合成鍵盤狀態。
 
@@ -92,7 +92,7 @@ WinUI 3 self-contained unpackaged 程式（x64，.NET 10／Windows App SDK），
 
 DLL、設定程式、工具與內建模型放在唯一的 `versions/<DLL hash>-<stamp>/`。Rust 安裝管理程式 `featherkey-manager.exe` 驗證檔案、註冊、核對 COM 路徑與雜湊後才清除舊版。舊版任一架構的 `Featherkey.dll` 仍被 App 載入時，保留該版目錄中的核心、模型與其他配套，讓仍在執行的舊 DLL 可繼續使用自己的資源（`installer.rs::Leftover::retire_version`）；將舊版目錄交給一次性的 SYSTEM 排程 `FeatherkeyCleanup`（`installer/cleanup_task.rs`），待下次登入或開機清理，完成後排程自行移除。沒有使用中 DLL 的舊版則立即清除；安裝程式的清理是直接刪除，不另留回收副本。
 
-輸入法清單只經 Windows 的 `InstallLayoutOrTip` 加入或移除善解自己的 TIP（由 Windows 加在最後，缺少中文（台灣）時一併加入），不改寫其他語言與輸入法；之後從 `HKCU\Control Panel\International\User Profile` 讀回，只核對善解的配置。某個語言只剩善解時拒絕解除安裝，因為移除最後一個輸入法會讓 Windows 連語言一起拿掉。變更前保存註冊（含上述清單）、啟動檔案、登入啟動與更新檢查排程，失敗時嘗試完整回復。常駐核心由工作排程器根目錄的隱藏工作 `ShanjieCore` 在任一使用者登入時啟動；安裝時移除舊版的 `Run` 啟動值，解除安裝時一併移除這個排程與 `FeatherkeyUpdateCheck`。安裝紀錄格式見 [README](../README.md#疑難排解)。
+輸入法清單只經 Windows 的 `InstallLayoutOrTip` 加入或移除輕羽注音自己的 TIP（由 Windows 加在最後，缺少中文（台灣）時一併加入），不改寫其他語言與輸入法；之後從 `HKCU\Control Panel\International\User Profile` 讀回，只核對輕羽注音的配置。某個語言只剩輕羽注音時拒絕解除安裝，因為移除最後一個輸入法會讓 Windows 連語言一起拿掉。變更前保存註冊（含上述清單）、啟動檔案、登入啟動與更新檢查排程，失敗時嘗試完整回復。常駐核心由工作排程器根目錄的隱藏工作 `ShanjieCore` 在任一使用者登入時啟動；安裝時移除舊版的 `Run` 啟動值，解除安裝時一併移除這個排程與 `FeatherkeyUpdateCheck`。安裝紀錄格式見 [README](../README.md#疑難排解)。
 
 安裝與解除安裝畫面是設定程式的 `--setup`／`--uninstall` 模式。安裝包根目錄的 `安裝輕羽注音.exe`（`featherkey-setup`）在解壓後的安裝包旁只負責開啟 `ui\Featherkey.UI.exe --setup`；Release 的 `Featherkey-Windows-Setup.exe` 是同一個 stub 在檔尾附上整個安裝包（`setup_bundle.rs`：檔案依序寫成「路徑、大小、內容」串流，`ui\` 與 `tools\` 排在最前面，每 16 MiB 以系統 cabinet.dll 的 LZMS 壓縮，檔尾記錄長度、這兩個資料夾的大小與 SHA-256）。它先校驗整段內容，不顯示任何對話框，把 `ui\`、`tools\` 解開到 `%TEMP%\ShanjieSetup-<隨機>`，隨即從那裡開啟同一個安裝畫面；其餘檔案等使用者按下安裝（畫面寫出 `setup-extract-go`）才解開，進度寫在同資料夾的 `setup-extract.txt`（`running <已寫> <總量>`、`done` 或 `failed <訊息>`，整檔替換）。按下安裝後先顯示解開進度再開始安裝；畫面關閉後停止解開並刪除暫存；manager 安裝時仍會依 `SHA256SUMS.txt` 再校驗一次。打包由建置用的 `shanjie-pack` 完成，不放進安裝包。畫面不提權，只是 `featherkey-manager` 的外殼：它以一般權限呼叫 `--elevate install`／`uninstall`，由 manager 自己要求 UAC，安裝後也由 manager 的未提權那一半啟動使用者的核心。提權後的 manager 經 `--progress \.\pipe\ShanjieSetup-<隨機>` 把每個階段寫成一行 JSON，最後一行是結果；管道由畫面建立、只開一個實例，manager 以 SECURITY_IDENTIFICATION 連線，不讓管道端冒用提權身分。`install-status` 唯讀回報已安裝版本與鍵盤配置。「已安裝的應用程式」的解除安裝指向 `Featherkey.UI.exe --uninstall`，它先把 `ui` 與 manager 複製到 `%TEMP%\ShanjieUninstall-<隨機>` 再從那裡執行，結束後刪掉這份暫存。解除安裝直接刪除安裝目錄，剩下的使用中檔案交給 `FeatherkeyCleanup`，也清掉 0.12.1 以前留在 `.deleted_files\<時間戳>-<名稱>` 的副本；選擇移除時個人資料直接刪除。命令列腳本放在安裝包的 `scripts\`，`settings.cmd` 與 `uninstall.cmd` 安裝時複製到安裝目錄。
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-10-11T14:07:49.252Z",
-  "title": "Design System: 善解 Windows",
+  "title": "Design System: 輕羽注音 Windows",
   "extensions": {
     "colorMeta": {
       "candidate-selected-background": {
@@ -254,7 +254,7 @@
       "update": "清除舊版本、舊模型與退役 payload；鎖定檔案可延至重開機刪除。",
       "uninstallPrompt": {
         "control": "MessageBoxW／MB_YESNOCANCEL／MB_DEFBUTTON3",
-        "yes": "完整刪除所有善解資料。",
+        "yes": "完整刪除所有輕羽注音資料。",
         "no": "移除程式與設定，保留詞庫和學習供重新安裝使用。",
         "cancel": "不進行解除安裝。"
       },
@@ -321,8 +321,8 @@
     }
   ],
   "narrative": {
-    "northStar": "原生設定，善解橫向膠囊候選",
-    "overview": "設定維持使用者核准的 WinUI 3 原生幾何與操作；候選沿用使用者提供的 macOS 善解照片與上游 `CandidateCells.swift`／`InputController.swift` 的橫向膠囊比例，依最新指定共用設定窗的淺／深色主題偏好，保留不透明背景、很細的邊線、小型序號與藍色選取面。中英混打依 ASUS 參考的呈現方式，在正文保留英文原始按鍵，下方用藍底白字提示注音。兩者服務日常輸入，以辨讀、低資源與不中斷文件焦點為主。候選方向契約見 `docs/candidate-surface.md`。\n\nWindows 產品邏輯由 Rust 實作，包含 TSF、候選、模式提示、設定保存、安裝與解除安裝。C#／XAML 保留 WinUI 3 控制項與繫結；C++ 僅在 tests/support 供測試使用，CMD／PowerShell 為薄啟動入口。上游引擎仍由固定子模組與平台覆蓋提供，不將此架構變更描述為上游演算法重寫。",
+    "northStar": "原生設定，輕羽注音橫向膠囊候選",
+    "overview": "設定維持使用者核准的 WinUI 3 原生幾何與操作；候選沿用使用者提供的 macOS 善解輸入法照片與上游 `CandidateCells.swift`／`InputController.swift` 的橫向膠囊比例，依最新指定共用設定窗的淺／深色主題偏好，保留不透明背景、很細的邊線、小型序號與藍色選取面。中英混打依 ASUS 參考的呈現方式，在正文保留英文原始按鍵，下方用藍底白字提示注音。兩者服務日常輸入，以辨讀、低資源與不中斷文件焦點為主。候選方向契約見 `docs/candidate-surface.md`。\n\nWindows 產品邏輯由 Rust 實作，包含 TSF、候選、模式提示、設定保存、安裝與解除安裝。C#／XAML 保留 WinUI 3 控制項與繫結；C++ 僅在 tests/support 供測試使用，CMD／PowerShell 為薄啟動入口。上游引擎仍由固定子模組與平台覆蓋提供，不將此架構變更描述為上游演算法重寫。",
     "keyCharacteristics": [
       "WinUI 3 原生設定、固定儲存回饋與共用草稿。",
       "候選只保留橫向膠囊，字詞按自然寬度排列。",

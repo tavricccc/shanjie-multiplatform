@@ -316,7 +316,7 @@ impl Effects for Native<'_> {
                     }
                 }
                 if listed != self.keyboards {
-                    return Err(format!("Windows 輸入法清單校驗失敗：預期善解配置 {}，實際 {listed}。",self.keyboards).into());
+                    return Err(format!("Windows 輸入法清單校驗失敗：預期輕羽注音配置 {}，實際 {listed}。",self.keyboards).into());
                 }
                 let state = crate::installation::load(self.target)?.ok_or("安裝配置尚未保存。")?;
                 if state.version != self.version || state.keyboards != Some(self.keyboards) {

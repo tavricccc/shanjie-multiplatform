@@ -96,7 +96,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 63 項與全部混打案例。IPC 延遲另行量測 |
 | 加詞／浮層 | Rust＋add-word＋popup lifecycle | 22 項，不把全部 TSF／WinUI 加進來 |
 | 原生候選 | Rust＋native candidate-host＋TSF compatibility | 51 項 |
-| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項善解 TSF／interaction |
+| `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項輕羽注音 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
 | CI workflow／交易選測規則 | 對應 Rust／交易或規則自檢 | 固定 FAST 基線 5 項；相較原本只跑 Python／選測的情境會多基線檢查，不聲稱每條路徑都更少 |
 
@@ -104,7 +104,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 
 每次 JSON 都列出 CTest 選中／未選項目的理由，以及各架構英文鍵 37 組與提交流程的實際子案例。原鍵混打的 Shift 英文與 Caps Lock 後接注音各驗證正式拼寫關閉與開啟。WinUI 啟動三情境、停用控制項三種鍵盤各 initial／reopen，另有 9 個具參數的子案例。`results[].attempts` 和子案例的 `attempts` 保留每次執行，重試後通過會標示 `flaky`，首次失敗 JUnit／日誌不被覆寫。CTest fixture 會明列在計畫中；選中卻未執行的項目不能讓整輪通過。CI-safe 略過的互動項目有獨立原因，不列為 PASS。
 
-`ctest --preset windows-x64 -R 'english[.]mixed-words' --output-on-failure` 用同一個英文鍵 harness 驗證 Windows／善解操作及左右錨點。x86 使用 `windows-x86` preset。案例用私人桌面和獨立學習檔，走 TSF、Named Pipe 與出貨資料，涵蓋空白／聲調切分、數字選字、英文補全與 `^en:` 提交。候選窗的 Tab 標籤與英文提示由 native candidate-host harness 驗證。
+`ctest --preset windows-x64 -R 'english[.]mixed-words' --output-on-failure` 用同一個英文鍵 harness 驗證 Windows／上游操作及左右錨點。x86 使用 `windows-x86` preset。案例用私人桌面和獨立學習檔，走 TSF、Named Pipe 與出貨資料，涵蓋空白／聲調切分、數字選字、英文補全與 `^en:` 提交。候選窗的 Tab 標籤與英文提示由 native candidate-host harness 驗證。
 
 計時事件含 stage ID、parent ID、原始包含子階段耗時及 `exclusive_duration_ms`。後者扣除子階段區間聯集，避免巢狀重複加總；平行工作的合計仍可能大於 wall-clock。探測程序使用有期限的等待並只清理自己啟動的程序；CTest 另設每項 timeout。
 
@@ -112,7 +112,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 
 固定 CI 的 `fast.infrastructure` 會從 CMake 已登記的 case ID 與 `ctest-case.ps1` 的實際 script delegate，核對所有 `scripts/verify*`、`test*`、`measure*` PowerShell 入口。未直接由 CTest 管理者沿用 `test-plan.psm1` 的唯一例外表，說明 dispatcher、舊 wrapper、fixture helper、必要額外量測或條件式專用驗證。新增入口未分類、刪除 delegate 的 CTest 登記或留下過期例外都使框架自檢失敗；不新增另一份測試排程或額外 CI job。
 
-在 Windows 已 configure 時，自檢另以實際 inventory／同一選測函式確認：按鍵與 profile 變更保留標準／善解 TSF、shared 單元及既有九宮格／全半形／反引號案例；profile 邏輯／範本還包含 WinUI。純範本變更不再只落入缺少善解／WinUI 的 FULL。這是已知驗證規則的回歸保護，不能證明任意函式分支都有測試；新行為仍需加入合適斷言。
+在 Windows 已 configure 時，自檢另以實際 inventory／同一選測函式確認：按鍵與 profile 變更保留標準／輕羽注音 TSF、shared 單元及既有九宮格／全半形／反引號案例；profile 邏輯／範本還包含 WinUI。純範本變更不再只落入缺少輕羽注音／WinUI 的 FULL。這是已知驗證規則的回歸保護，不能證明任意函式分支都有測試；新行為仍需加入合適斷言。
 
 `report.json` 的 `verification_summary` 區分 CI／FAST 基線、選定集合通過、計畫與失敗；必要額外量測、未選中的必要 CTest 及已知 binary 覆蓋待審會列為 `pending`／`follow-up-required`，不能被選定集合的 `status=passed` 混作全部驗收完成。其他條件式專用工具列在 `conditional_reviews`，依實際差集判斷，不自動全跑。manager 的 `after-update` 通知失敗／日誌不由 `cargo test --lib` 或 package 的 `verify-package` 模式涵蓋，修改該 binary 會提示補針對性回歸。這份摘要不取代既有 RELEASE 的清冊、快照與產物雜湊防護。
 
@@ -135,7 +135,7 @@ FULL 保留舊 `verify.ps1` 的 x64 驗收內容，並包含原 CI 的 shared／
 | `verify-interaction.ps1`、`verify-mode.ps1` | `release.interaction.x64`、`release.mode.x64`、`release.mode.x86` | 隔離 profile 的引擎互動回歸、兩架構離屏模式列／圖示 smoke；不送出桌面輸入 |
 | Release profiles／x86 | `release.tsf-smoke.shanjie.x64`, `release.*.x86` | 額外 Shanjie profile TSF smoke，以及 x86 Rust／混打與上述 TSF、提交、私人桌面矩陣 |
 | `verify-ui.ps1`、WinUI compile、`package.ps1` | `release.ui.*`, `release.package` | WinUI 工作流程、候選 host x64／x86 與安裝包校驗；不安裝到實機 |
-| 上游 WinUI 啟動／停用控制項回歸 | `release.ui.startup.{clean,reopen,different-directory,glass-fallback}`、`release.ui.disabled.keyboard{1,3,2}` | 獨立啟動路徑、已有 profile、不同工作目錄、無法建立玻璃時的純色備援；標準／善解／倚天停用設定的初次與重開檢查，保留非標準鍵盤的鄰鍵列斷言 |
+| 上游 WinUI 啟動／停用控制項回歸 | `release.ui.startup.{clean,reopen,different-directory,glass-fallback}`、`release.ui.disabled.keyboard{1,3,2}` | 獨立啟動路徑、已有 profile、不同工作目錄、無法建立玻璃時的純色備援；標準／輕羽注音／倚天停用設定的初次與重開檢查，保留非標準鍵盤的鄰鍵列斷言 |
 
 FULL 的 x64 清冊可用 `ctest --preset windows-x64 -L full --show-only` 查看；RELEASE 另選兩個 preset 的 release 案例。實際執行與通過的數量以該輪 JSON／JUnit 及參數子案例為準。WinUI publish 屬於產品建置，另有計時，不重複註冊成測試。混打回歸依 `tests/mixed_regression_cases.txt` 登記，每項上限 300 秒，逐項持有模型與 Cargo 資源鎖。編譯設定步驟與 Windows Rust 單元測試共用 Cargo 快取，並核對所有 ignored 測試恰好登記一次。每項使用同一個已核對的執行檔與獨立程序，保留快取身分斷言的隔離。FULL 保留 Debug，RELEASE 保留原最佳化設定。私人桌面每案明確啟動自己的核心，使用相同隔離 profile 探測就緒並在 finally 回收該 Process，不掃描或停止使用者的核心。發布驗收另含 x86、WinUI、離屏互動與單檔安裝包校驗；離屏或私人桌面不等於實際安裝、前景 App、高對比、多螢幕或讀屏驗收。
 
@@ -143,7 +143,7 @@ FULL 的 x64 清冊可用 `ctest --preset windows-x64 -L full --show-only` 查�
 
 `punctuation-mcbopomofo` 以標準注音和 Named Pipe 驗證麥注音排列的十個映射、Apple 表的其餘按鍵與一次提交。核心測試涵蓋兩種鍵規則、逐鍵開關及倚天注音鍵。`release.ui.verify` 檢查選項、按鍵標籤和操作預設匯出／匯入。
 
-`ctest --preset windows-x64 -R 'submission[.]async-keys' --output-on-failure` 可單跑編輯鎖回歸，x86 使用 `windows-x86` preset。每架構涵蓋標準／倚天搭配 Windows／善解互動。案例記錄外層 HRESULT、`phrSession`、非同步回呼次數、宿主收到的 Tab、候選選取與文件結果，並驗證前文查詢失敗後首個寫入回呼仍開始組字，失焦或停用後舊回呼不寫入。這些案例在私人桌面的 TSF 模擬宿主執行。
+`ctest --preset windows-x64 -R 'submission[.]async-keys' --output-on-failure` 可單跑編輯鎖回歸，x86 使用 `windows-x86` preset。每架構涵蓋標準／倚天搭配 Windows／上游互動。案例記錄外層 HRESULT、`phrSession`、非同步回呼次數、宿主收到的 Tab、候選選取與文件結果，並驗證前文查詢失敗後首個寫入回呼仍開始組字，失焦或停用後舊回呼不寫入。這些案例在私人桌面的 TSF 模擬宿主執行。
 
 ### 專用驗收與實際差集
 

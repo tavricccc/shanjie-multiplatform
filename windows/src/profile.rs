@@ -119,7 +119,7 @@ pub fn load(path: &Path) -> Result<Document> {
 fn write_profile(path: &Path, text: &str) -> Result<()> {
     let mut doc = Document::parse(text)?;
     if doc.number("profile", "schema", 1) > SCHEMA {
-        return Err("設定檔由較新版本建立，請更新善解後再儲存。".into());
+        return Err("設定檔由較新版本建立，請更新輕羽注音後再儲存。".into());
     }
     if path.exists() {
         let original = fs::read_to_string(path)?;
@@ -127,7 +127,7 @@ fn write_profile(path: &Path, text: &str) -> Result<()> {
             .map(|d| d.number("profile", "schema", 1))
             .unwrap_or(0);
         if schema > SCHEMA {
-            return Err("設定檔已由較新版本更新，請更新善解後再儲存。".into());
+            return Err("設定檔已由較新版本更新，請更新輕羽注音後再儲存。".into());
         }
         // Back up the on-disk legacy settings only when the user saves.
         if schema < SCHEMA {

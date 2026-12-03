@@ -269,7 +269,7 @@ pub fn check_removable() -> Result<()> {
     if let Some(tag) = language_list::sole_language(&language_list::read()?) {
         let name = if tag.eq_ignore_ascii_case("zh-Hant-TW") { "中文（台灣）" } else { tag };
         return Err(format!(
-            "{name}目前只有善解一種輸入法，移除後 Windows 會把這個語言一併拿掉。\n請先到「設定 > 時間與語言 > 語言與地區」為{name}加入其他輸入法（例如微軟注音），再解除安裝。沒有修改任何設定。"
+            "{name}目前只有輕羽注音一種輸入法，移除後 Windows 會把這個語言一併拿掉。\n請先到「設定 > 時間與語言 > 語言與地區」為{name}加入其他輸入法（例如微軟注音），再解除安裝。沒有修改任何設定。"
         )
         .into());
     }
@@ -297,7 +297,7 @@ fn set_listed(mask: u32) -> Result<()> {
     profiles_selected(mask, false)?;
     let listed = language_list::mask(&language_list::read()?);
     if listed != mask {
-        return Err(format!("Windows 輸入法清單未更新：預期善解配置 {mask}，實際 {listed}。").into());
+        return Err(format!("Windows 輸入法清單未更新：預期輕羽注音配置 {mask}，實際 {listed}。").into());
     }
     Ok(())
 }
@@ -322,7 +322,7 @@ fn profiles_selected(mask: u32, remove: bool) -> Result<()> {
         );
         FreeLibrary(module)?;
         if !result.as_bool() {
-            return Err("Windows 無法更新善解輸入法清單。".into());
+            return Err("Windows 無法更新輕羽注音清單。".into());
         }
     }
     Ok(())
@@ -462,7 +462,7 @@ pub fn choose_keyboard(target: &Path, explicit: Option<u32>, choose: bool) -> Re
         cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags: TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION,
         dwCommonButtons: TDCBF_CANCEL_BUTTON,
-        pszWindowTitle: w!("安裝善解"),
+        pszWindowTitle: w!("安裝輕羽注音"),
         pszMainInstruction: w!("選擇要安裝的鍵盤配置"),
         pszContent: PCWSTR(content.as_ptr()),
         cButtons: buttons.len() as u32,
@@ -518,7 +518,7 @@ pub fn install(
 ) -> Result<Option<usize>> {
     reject_live_test_mutation()?;
     if !unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() } {
-        return Err("請以系統管理員身分安裝善解。".into());
+        return Err("請以系統管理員身分安裝輕羽注音。".into());
     }
     let _owner = install_owner()?;
     progress::step("Verify", "started", "");
@@ -535,7 +535,7 @@ pub fn install(
             .as_ref()
             .is_some_and(|path| !owned_dll(path, target))
         {
-            return Err("既有善解 DLL 路徑超出安裝目錄。".into());
+            return Err("既有輕羽注音 DLL 路徑超出安裝目錄。".into());
         }
     }
     fs::create_dir_all(target)?;
@@ -763,7 +763,7 @@ fn install_owner() -> Result<InstallOwner> {
         unsafe {
             CloseHandle(handle)?;
         }
-        return Err("另一個善解安裝或移除作業正在進行，請稍後重試。".into());
+        return Err("另一個輕羽注音安裝或移除作業正在進行，請稍後重試。".into());
     }
     Ok(InstallOwner(handle))
 }
@@ -786,7 +786,7 @@ fn choose_data(policy: UserData) -> Option<bool> {
         UserData::Keep => Some(false),
         UserData::Delete => Some(true),
         UserData::Ask => unsafe {
-            match MessageBoxW(None,w!("要一併移除個人詞庫、選字學習與設定嗎？\n\n是：移除程式與全部個人資料。\n否：移除程式與設定，保留詞庫和學習供重新安裝使用。\n取消：不進行解除安裝。"),w!("解除安裝善解"),MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3){IDYES=>Some(true),IDNO=>Some(false),_=>None}
+            match MessageBoxW(None,w!("要一併移除個人詞庫、選字學習與設定嗎？\n\n是：移除程式與全部個人資料。\n否：移除程式與設定，保留詞庫和學習供重新安裝使用。\n取消：不進行解除安裝。"),w!("解除安裝輕羽注音"),MB_YESNOCANCEL|MB_ICONQUESTION|MB_DEFBUTTON3){IDYES=>Some(true),IDNO=>Some(false),_=>None}
         },
     }
 }
@@ -978,7 +978,7 @@ unsafe fn holds_retired(pid: u32, current: &Path) -> bool {
 pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
     reject_live_test_mutation()?;
     if !unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() } {
-        return Err("請以系統管理員身分解除安裝善解。".into());
+        return Err("請以系統管理員身分解除安裝輕羽注音。".into());
     }
     let _owner = install_owner()?;
     check_removable()?;

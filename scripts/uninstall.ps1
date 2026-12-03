@@ -7,4 +7,4 @@ $arguments = @('uninstall')
 if ($KeepUserData) { $arguments += '--keep-user-data' }
 if ($DeleteUserData) { $arguments += '--delete-user-data' }
 & (Join-Path $PSScriptRoot '../tools/featherkey-manager.exe') @arguments
-if ($LASTEXITCODE) { throw '善解解除安裝未完成。' }
+if ($LASTEXITCODE) { throw '輕羽注音解除安裝未完成。' }

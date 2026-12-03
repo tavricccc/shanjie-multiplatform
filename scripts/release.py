@@ -334,6 +334,10 @@ def plan(api, config, verify, event_name='workflow_dispatch', before=None, targe
         api, config, verify=verify, event_name=event_name, before=before, target_branch=target_branch
     )['publish']
 
+# Builds from before the rename look for this name when they check for updates; the same installer is
+# also published under it, with its own checksum file, until those builds have updated.
+LEGACY_PACKAGE = 'Shanjie-Windows-Setup.exe'
+
 def manifest(config, platform, folder):
     pattern = 'Featherkey-Windows-Setup.exe'
     packages = list(folder.glob(pattern))
@@ -343,8 +347,13 @@ def manifest(config, platform, folder):
     checksum = package.with_name(package.name + '.sha256')
     if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(package)}  {package.name}':
         raise ValueError('Package checksum does not match')
+    legacy = package.with_name(LEGACY_PACKAGE)
+    legacy.write_bytes(package.read_bytes())
+    legacy_checksum = legacy.with_name(LEGACY_PACKAGE + '.sha256')
+    legacy_checksum.write_text(f'{filehash(legacy)}  {LEGACY_PACKAGE}\n', encoding='utf-8')
     data = {'sha': config['sha'], 'tag': config['tag'], 'platform': platform,
-            'assets': [{'name': p.name, 'size': p.stat().st_size, 'sha256': filehash(p)} for p in [package, checksum]]}
+            'assets': [{'name': p.name, 'size': p.stat().st_size, 'sha256': filehash(p)}
+                       for p in [package, checksum, legacy, legacy_checksum]]}
     (folder / 'release-source.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
 
 def assets_for(config, folder, platform=None):
@@ -355,8 +364,8 @@ def assets_for(config, folder, platform=None):
         if data['sha'] != config['sha'] or data['tag'] != config['tag'] or data['platform'] in platforms:
             raise ValueError('Artifact source, version or platform differs')
         platforms.add(data['platform'])
-        if len(data['assets']) != 2:
-            raise ValueError('Artifact must contain package and checksum')
+        if len(data['assets']) != 4:
+            raise ValueError('Artifact must contain package and checksum under the current and legacy names')
         for asset in data['assets']:
             name = asset['name']
             if name in files or pathlib.Path(name).name != name or '/' in name or '\\' in name:
@@ -368,11 +377,15 @@ def assets_for(config, folder, platform=None):
         # Recheck the relationship, not just two independently valid hashes.
         pattern = 'Featherkey-Windows-Setup.exe'
         packages = list(path.parent.glob(pattern))
-        if len(packages) != 1 or set(a['name'] for a in data['assets']) != {packages[0].name, packages[0].name + '.sha256'}:
+        names = {packages[0].name, packages[0].name + '.sha256', LEGACY_PACKAGE, LEGACY_PACKAGE + '.sha256'} if len(packages) == 1 else set()
+        if not names or set(a['name'] for a in data['assets']) != names:
             raise ValueError('Unexpected release asset names')
-        checksum = packages[0].with_name(packages[0].name + '.sha256')
-        if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(packages[0])}  {packages[0].name}':
-            raise ValueError('Artifact checksum does not match its package')
+        for package in [packages[0], path.parent / LEGACY_PACKAGE]:
+            checksum = package.with_name(package.name + '.sha256')
+            if checksum.read_text(encoding='utf-8-sig').strip() != f'{filehash(package)}  {package.name}':
+                raise ValueError('Artifact checksum does not match its package')
+        if filehash(path.parent / LEGACY_PACKAGE) != filehash(packages[0]):
+            raise ValueError('Legacy-named installer differs from the package')
     expected = {platform} if platform else {'windows'}
     if platforms != expected:
         raise ValueError('Missing or unexpected platform artifacts')
@@ -391,7 +404,7 @@ def publish(api, config, folder):
     if not release:
         release = api.request('POST', '/releases', {
             'tag_name': config['tag'], 'target_commitish': config['sha'],
-            'name': '善解輸入法 ' + config['version'], 'body': config['notes'] + '\n\n' + marker(config),
+            'name': '輕羽注音 ' + config['version'], 'body': config['notes'] + '\n\n' + marker(config),
             'draft': True, 'prerelease': config['prerelease'], 'make_latest': 'false'})
     route = f'/releases/{release["id"]}'
     def remote_assets():

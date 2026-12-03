@@ -10,7 +10,7 @@ public sealed partial class MainWindow : UserControl
     {
         InitializeComponent(); Bindings.Initialize();
         ContentScroll.ViewChanged += (_, _) => ContributorsList.ClosePreviews();
-        Host = new Glass.GlassWindow(this, "善解設定", 840, 680, resizable: true);
+        Host = new Glass.GlassWindow(this, "輕羽注音設定", 840, 680, resizable: true);
         appearance = new(this, Host, Vm); Host.Closed += (_, _) => appearance.Dispose();
         Host.SetCaption(AppTitleBar, Head);
         navHighlight = new Controls.SlidingHighlight(NavLayer, 12); ShowSection(0); ApplyTheme();
@@ -24,7 +24,7 @@ public sealed partial class MainWindow : UserControl
             // An open bar with no message is an empty strip that eats the bottom of the page.
             if (e.PropertyName == nameof(Vm.Status) && string.IsNullOrWhiteSpace(Vm.Status)) StatusBar.IsOpen = false;
         };
-        Differences.Text = "Windows 操作預設採微軟注音的常用鍵位，Tab 與 → 展開表格，關閉即時預測、選字後聯想及善解的額外標點／聲調操作；Esc、候選讀音項與符號鍵盤等仍有差異，見專案文件。載入預設後可逐項調整，再按儲存套用。\n候選順序仍由善解的詞庫、模型與學習決定。微軟的手寫／部首辨識、雲端功能、舊版引擎與私有詞庫格式不包含在善解中。";
+        Differences.Text = "Windows 操作預設採微軟注音的常用鍵位，Tab 與 → 展開表格，關閉即時預測、選字後聯想及上游的額外標點／聲調操作；Esc、候選讀音項與符號鍵盤等仍有差異，見專案文件。載入預設後可逐項調整，再按儲存套用。\n候選順序仍由輕羽注音的詞庫、模型與學習決定。微軟的手寫／部首辨識、雲端功能、舊版引擎與私有詞庫格式不包含在輕羽注音中。";
         RefreshPresets(); ShowLoadFeedback();
         Root.Loaded+=InitializeModels;
         Closed+=(_,_)=>{modelsClosed=true;modelScan?.Cancel();modelOperation?.Cancel();modelWatcher?.Dispose();};
@@ -121,7 +121,7 @@ public sealed partial class MainWindow : UserControl
         try {
             savedPresets = SettingsViewModel.SavedPresets();
             Preset.Items.Clear();
-            foreach (var name in new[] { "選擇操作預設…", "Windows／微軟注音按鍵（預測關閉）", "善解上游操作" }.Concat(savedPresets.Select(p => p.Name))) Preset.Items.Add(name);
+            foreach (var name in new[] { "選擇操作預設…", "Windows／微軟注音按鍵（預測關閉）", "上游原版操作" }.Concat(savedPresets.Select(p => p.Name))) Preset.Items.Add(name);
             Preset.SelectedIndex = 0;
         }
         finally { refreshingPresets = false; }
@@ -153,8 +153,8 @@ public sealed partial class MainWindow : UserControl
     }
     private async void ExportPreset(object sender, RoutedEventArgs args)
     {
-        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = "我的善解操作" };
-        picker.FileTypeChoices.Add("善解操作預設", [".ini"]);
+        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = "我的輕羽注音操作" };
+        picker.FileTypeChoices.Add("輕羽注音操作預設", [".ini"]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
         var file = await picker.PickSaveFileAsync(); if (file is null) return;
         string? text = null;
@@ -224,7 +224,7 @@ public sealed partial class MainWindow : UserControl
     internal void RestartInput()
     {
         if (Vm.HasChanges && !SaveDraft()) return;
-        try { Vm.Load(); Models.ProfileStore.Restart(); Vm.Status = "已通知善解重新啟動並讀取已儲存設定。正在輸入的組字會先提交。"; StatusBar.Severity = InfoBarSeverity.Success; }
+        try { Vm.Load(); Models.ProfileStore.Restart(); Vm.Status = "已通知輕羽注音重新啟動並讀取已儲存設定。正在輸入的組字會先提交。"; StatusBar.Severity = InfoBarSeverity.Success; }
         catch (InvalidDataException error) { Vm.Status = "無法重新啟動輸入法：" + error.Message; StatusBar.Severity = InfoBarSeverity.Error; }
         catch (IOException error) { Vm.Status = "無法讀取已儲存設定：" + error.Message; StatusBar.Severity = InfoBarSeverity.Error; }
         catch (UnauthorizedAccessException error) { Vm.Status = "無法讀取個人設定：" + error.Message; StatusBar.Severity = InfoBarSeverity.Error; }

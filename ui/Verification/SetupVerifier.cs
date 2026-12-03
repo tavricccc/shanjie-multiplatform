@@ -192,7 +192,7 @@ internal static class SetupVerifier
 
             var done = Open(false, theme);
             done.ShowStatus(fresh);
-            done.Finish(new(SetupOutcome.Succeeded, "已更新善解，並設定登入後啟動常駐核心。"));
+            done.Finish(new(SetupOutcome.Succeeded, "已更新輕羽注音，並設定登入後啟動常駐核心。"));
             Check(done.PrimaryForVerification == "開啟設定" && done.StepsForVerification.All(s => s.State == StepState.Pending), "Completed install page failed");
             await VisualVerifier.Capture(done.CaptureElement, Path.Combine(output, $"setup-done-{suffix}.png"));
 

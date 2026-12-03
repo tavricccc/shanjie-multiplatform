@@ -2,4 +2,4 @@
 param([Parameter(Mandatory)][string]$ProfileFile)
 $ErrorActionPreference = 'Stop'
 & (Join-Path $PSScriptRoot '../tools/featherkey-manager.exe') apply-profile (Resolve-Path -LiteralPath $ProfileFile).Path
-if ($LASTEXITCODE) { throw '善解設定套用未完成。' }
+if ($LASTEXITCODE) { throw '輕羽注音設定套用未完成。' }

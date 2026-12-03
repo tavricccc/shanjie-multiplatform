@@ -330,8 +330,18 @@ class ReleaseTests(unittest.TestCase):
              mock.patch.object(r, 'GitHub', side_effect=AssertionError('Asset readiness must not contact GitHub')):
             r.main()
         self.assertEqual(self.api.writes, [])
+    def test_installer_is_also_published_under_the_legacy_name(self):
+        files = r.assets_for(self.config, self.folder)
+        self.assertEqual(set(files), {self.package.name, self.package.name + '.sha256', r.LEGACY_PACKAGE, r.LEGACY_PACKAGE + '.sha256'})
+        legacy = self.package.with_name(r.LEGACY_PACKAGE)
+        self.assertEqual(legacy.read_bytes(), self.package.read_bytes())
+        # Builds before the rename check that the checksum line names the file they downloaded.
+        self.assertEqual(legacy.with_name(r.LEGACY_PACKAGE + '.sha256').read_text(encoding='utf-8').strip(), f'{r.filehash(legacy)}  {r.LEGACY_PACKAGE}')
+        legacy.write_bytes(b'changed after packaging')
+        with self.assertRaises(ValueError):
+            r.assets_for(self.config, self.folder)
     def test_check_assets_rejects_changed_packages(self):
-        self.assertEqual(len(r.assets_for(self.config, self.folder)), 2)
+        self.assertEqual(len(r.assets_for(self.config, self.folder)), 4)
         self.package.write_bytes(b'changed after packaging')
         with self.assertRaises(ValueError):
             r.assets_for(self.config, self.folder)
@@ -689,7 +699,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(self.api.release['draft'])
         self.assertTrue(self.api.release['prerelease'])
         self.assertEqual(self.api.writes[-1][2]['make_latest'], 'false')
-        self.assertEqual(len(self.api.uploads), 2)
+        self.assertEqual(len(self.api.uploads), 4)
     def test_partial_upload_and_whole_workflow_retry_resume(self):
         self.api.fail_upload = self.package.name + '.sha256'
         with self.assertRaises(OSError): r.publish(self.api, self.config, self.folder)
@@ -697,7 +707,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(r.plan(self.api, self.config, False))
         self.api.fail_upload = None
         r.publish(self.api, self.config, self.folder)
-        self.assertEqual(len(self.api.uploads), 2)
+        self.assertEqual(len(self.api.uploads), 4)
         self.assertEqual(sum(m == 'POST' for m, _, _ in self.api.writes), 1)
         self.assertFalse(self.api.release['draft'])
     def test_publication_failure_retries_without_reuploading(self):
@@ -706,7 +716,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(self.api.release['draft'])
         self.api.fail_publish = False
         r.publish(self.api, self.config, self.folder)
-        self.assertEqual(len(self.api.uploads), 2)
+        self.assertEqual(len(self.api.uploads), 4)
     def test_published_release_is_never_modified(self):
         self.api.release = dict(draft=False, id=1, body='existing public release')
         self.assertFalse(r.plan(self.api, self.config, False))
@@ -738,7 +748,7 @@ class ReleaseTests(unittest.TestCase):
         count = len(self.api.writes)
         with self.assertRaises(ValueError): r.publish(self.api, self.config, self.folder)
         self.assertEqual(len(self.api.writes), count)
-        self.assertEqual(len(self.api.uploads), 2)
+        self.assertEqual(len(self.api.uploads), 4)
         self.assertTrue(self.api.release['draft'])
     def test_draft_found_only_by_listing_is_resumed_not_recreated(self):
         self.api.fail_upload = self.package.name + '.sha256'
