@@ -111,11 +111,11 @@ $ranking = if ($Profile -eq 'formal') { '1' } else { '0' }
 
 function Invoke-Arm([string]$Arm, [int]$Round, [string]$DataDir, [string]$ExpectedSha) {
     $profileDir = Join-Path $work "profile-$Arm-r$Round"
-    $modelsRoot = Join-Path $profileDir 'Shanjie/Models'
+    $modelsRoot = Join-Path $profileDir 'Featherkey/Models'
     New-Item -ItemType Directory -Path $modelsRoot -Force | Out-Null
     if($Comparison -eq 'DecodeWarmup'){
         $p=(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^ranking=.*',"ranking=$Profile" -replace '(?m)^learning=1','learning=0'
-        Set-Content "$profileDir/Shanjie/profile.ini" $p -Encoding utf8NoBOM
+        Set-Content "$profileDir/Featherkey/profile.ini" $p -Encoding utf8NoBOM
     }
     $start = [Diagnostics.ProcessStartInfo]::new($arms[$Arm].checker)
     $start.UseShellExecute = $false

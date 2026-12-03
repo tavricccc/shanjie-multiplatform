@@ -196,10 +196,10 @@ public sealed partial class QuickSetupView : UserControl
         var logo = new Image { Source = new BitmapImage(new Uri("ms-appx:///Assets/Square150x150Logo.scale-200.png")), Width = 76, Height = 76, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAccessibilityView(logo, AccessibilityView.Raw);
         hero.Children.Add(logo);
-        string title = reopened ? "快速設定" : draft.HadSettings ? "善解多了快速設定" : "歡迎使用善解";
+        string title = reopened ? "快速設定" : draft.HadSettings ? "輕羽注音多了快速設定" : "歡迎使用輕羽注音";
         string lead = reopened ? "從已儲存的設定開始，一步一步重新挑選。按「取消」不會改動任何東西。"
             : draft.HadSettings ? "回答幾個小問題，重新挑選順手的打字方式。略過的話，現在的設定完全不變。"
-            : "回答幾個小問題，善解就照你的習慣打字。大約一分鐘，隨時可以略過。";
+            : "回答幾個小問題，輕羽注音就照你的習慣打字。大約一分鐘，隨時可以略過。";
         var heading = Line(title, 32, "SjText1Brush", FontWeights.SemiBold); heading.TextAlignment = TextAlignment.Center;
         var body = Line(lead, 15, "SjText2Brush", null, 24); body.TextAlignment = TextAlignment.Center; body.MaxWidth = 460;
         var hint = Line("Enter 繼續　Esc 上一步　方向鍵選擇", 12, "SjText3Brush"); hint.TextAlignment = TextAlignment.Center; hint.Margin = new Thickness(0, 14, 0, 0);
@@ -263,12 +263,12 @@ public sealed partial class QuickSetupView : UserControl
     {
         var mark = new FinishMark { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 34, 0, 10) };
         string title = applied || !draft.HadSettings ? "都好了，試打看看" : "沒有改動，試打看看";
-        string lead = applied ? "設定已經存好，善解馬上套用。" : draft.HadSettings ? "你的設定維持原樣。" : "你選的就是預設值，善解已經照這樣運作。";
+        string lead = applied ? "設定已經存好，輕羽注音馬上套用。" : draft.HadSettings ? "你的設定維持原樣。" : "你選的就是預設值，輕羽注音已經照這樣運作。";
         var heading = Line(title, 28, "SjText1Brush", FontWeights.SemiBold); heading.TextAlignment = TextAlignment.Center;
         var body = Line(lead, 14, "SjText2Brush"); body.TextAlignment = TextAlignment.Center;
         var tryBox = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 68, FontSize = 15, PlaceholderText = "在這裡打打看，例如「今天天氣很好」" };
         AutomationProperties.SetName(tryBox, "試打區，這裡的字不會被儲存");
-        var tip = new TextBlock { Text = "這裡打的字不會被儲存。沒看到注音的話，按 Win＋空白鍵切換到善解。", Style = (Style)Application.Current.Resources["SjNote"] };
+        var tip = new TextBlock { Text = "這裡打的字不會被儲存。沒看到注音的話，按 Win＋空白鍵切換到輕羽注音。", Style = (Style)Application.Current.Resources["SjNote"] };
         // Two pairs a line, so the whole finish fits the window.
         var summary = new Grid { ColumnSpacing = 14, RowSpacing = 5 };
         foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, new GridLength(1, GridUnitType.Star) }) summary.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
@@ -307,7 +307,7 @@ public sealed partial class QuickSetupView : UserControl
         internal Func<bool> Enabled = () => true;
         internal string Shown => Options()[Math.Clamp(Read(), 0, Options().Length - 1)];
     }
-    string TemplateName => draft.Template switch { QuickTemplate.Shanjie => "善解", QuickTemplate.Windows => "微軟注音風格", _ => "你現在的設定" };
+    string TemplateName => draft.Template switch { QuickTemplate.Shanjie => "空白選字風格", QuickTemplate.Windows => "微軟注音風格", _ => "你現在的設定" };
     /// Picking a template starts a new settings file from it, so an upgrader is told what stays and what goes back.
     Question TemplateQuestion()
     {
@@ -317,10 +317,10 @@ public sealed partial class QuickSetupView : UserControl
             Key = "template", Topic = "打字方式", Eyebrow = "打字方式",
             Title = () => "你習慣怎麼打字？",
             Lead = () => draft.HadSettings ? "換一種打字方式，或保留現在的設定。" : "先挑一種順手的，接下來每一步都還能微調。",
-            Options = () => templates.Select(t => t switch { QuickTemplate.Shanjie => "善解", QuickTemplate.Windows => "微軟注音風格", _ => "保留我現在的設定" }).ToArray(),
+            Options = () => templates.Select(t => t switch { QuickTemplate.Shanjie => "空白選字風格", QuickTemplate.Windows => "微軟注音風格", _ => "保留我現在的設定" }).ToArray(),
             Describe = i => templates[i] switch
             {
-                QuickTemplate.Shanjie => "和原版善解一樣：按空白打開選字，選好字還能接著打，打字時會預測下一個詞。",
+                QuickTemplate.Shanjie => "按空白打開選字，選好字還能接著打，打字時會預測下一個詞。與善解輸入法的預設相同。",
                 QuickTemplate.Windows => "按鍵跟 Windows 內建注音差不多：按 ↓ 打開選字，選好就送出，打字時不預測。",
                 _ => "不套用範本，只改接下來你動到的項目。",
             },

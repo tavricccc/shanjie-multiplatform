@@ -7,7 +7,7 @@ use windows::{
     Win32::System::{Com::*, TaskScheduler::*, Variant::VARIANT},
 };
 
-pub const PATH: &str = "\\ShanjieCore";
+pub const PATH: &str = "\\FeatherkeyCore";
 /// BUILTIN\Users: the task runs once in every interactive session, as the signed-in user.
 const USERS: &str = "S-1-5-32-545";
 
@@ -32,7 +32,7 @@ pub fn definition(core: &Path) -> String {
     let directory = escape(&core.parent().unwrap_or(core).to_string_lossy());
     format!(
         r#"<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Author>善解</Author><Description>登入後預載善解常駐核心。</Description><URI>{PATH}</URI></RegistrationInfo>
+  <RegistrationInfo><Author>輕羽注音</Author><Description>登入後預載輕羽注音常駐核心。</Description><URI>{PATH}</URI></RegistrationInfo>
   <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
   <Principals><Principal id="Users"><GroupId>{USERS}</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -120,6 +120,16 @@ fn submit(xml: &str, mode: TASK_CREATION) -> Result<()> {
         })
     }
 }
+/// Deletes another task of ours by path; a missing task is already gone.
+pub(super) fn delete(path: &str) -> Result<()> {
+    unsafe {
+        let (_com, folder) = root()?;
+        match folder.DeleteTask(&BSTR::from(path), 0) {
+            Err(error) if !missing(&error) => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+}
 pub fn remove() -> Result<()> {
     unsafe {
         let (_com, folder) = root()?;
@@ -146,7 +156,7 @@ mod tests {
     use super::*;
     #[test]
     fn definition_round_trips_paths_that_need_escaping() {
-        let core = Path::new(r"C:\Program Files\A&B <x>\tools\shanjie-core.exe");
+        let core = Path::new(r"C:\Program Files\A&B <x>\tools\featherkey-core.exe");
         let xml = definition(core);
         assert!(xml.contains("A&amp;B &lt;x&gt;"));
         assert!(matches(&xml, core));
@@ -157,13 +167,13 @@ mod tests {
     }
     #[test]
     fn task_scheduler_accepts_the_definition_without_registering_it() {
-        let core = Path::new(r"C:\Program Files\Shanjie\versions\a\tools\shanjie-core.exe");
+        let core = Path::new(r"C:\Program Files\Featherkey\versions\a\tools\featherkey-core.exe");
         submit(&definition(core), TASK_VALIDATE_ONLY).unwrap();
     }
     #[test]
     fn other_versions_and_edited_tasks_do_not_match() {
-        let core = Path::new(r"C:\Program Files\Shanjie\versions\new\tools\shanjie-core.exe");
-        let old = Path::new(r"C:\Program Files\Shanjie\versions\old\tools\shanjie-core.exe");
+        let core = Path::new(r"C:\Program Files\Featherkey\versions\new\tools\featherkey-core.exe");
+        let old = Path::new(r"C:\Program Files\Featherkey\versions\old\tools\featherkey-core.exe");
         assert!(!matches(&definition(old), core));
         let limited = definition(core).replace("PT0S", "PT72H");
         assert!(!matches(&limited, core));

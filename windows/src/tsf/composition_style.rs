@@ -43,7 +43,7 @@ impl ITfDisplayAttributeInfo_Impl for ActiveWord_Impl {
         Ok(ACTIVE_WORD)
     }
     fn GetDescription(&self) -> Result<BSTR> {
-        Ok(BSTR::from("善解目前組字詞段"))
+        Ok(BSTR::from("輕羽注音目前組字詞段"))
     }
     fn GetAttributeInfo(&self, value: *mut TF_DISPLAYATTRIBUTE) -> Result<()> {
         unsafe {

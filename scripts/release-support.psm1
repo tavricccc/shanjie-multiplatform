@@ -35,13 +35,13 @@ function Copy-ReleaseFiles([string]$Source,[string]$Destination) {
 }
 
 function Copy-ReleasePackageInputs([string]$ProjectRoot,[string]$RuntimeRoot,[string]$Destination) {
-    foreach($arch in 'x64','x86'){Copy-ReleaseFiles "$RuntimeRoot/$arch/Shanjie.dll" "$Destination/$arch/Shanjie.dll"}
+    foreach($arch in 'x64','x86'){Copy-ReleaseFiles "$RuntimeRoot/$arch/Featherkey.dll" "$Destination/$arch/Featherkey.dll"}
     foreach($name in 'tools','ui','data','LICENSES'){Copy-ReleaseFiles "$RuntimeRoot/$name" "$Destination/$name"}
-    Copy-ReleaseFiles "$RuntimeRoot/setup/安裝善解.exe" "$Destination/安裝善解.exe"
+    Copy-ReleaseFiles "$RuntimeRoot/setup/安裝輕羽注音.exe" "$Destination/安裝輕羽注音.exe"
     foreach($name in 'UPSTREAM.json','README.md','Changelog.md','profiles','UPSTREAM-CHANGES.md','docs','MODEL-SOURCES.json','MODEL-CATALOG.json','安裝說明.txt'){
         Copy-ReleaseFiles "$ProjectRoot/$name" "$Destination/$name"
     }
-    foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-shanjie.cmd','settings.cmd','重新選擇鍵盤.cmd'){
+    foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'){
         Copy-ReleaseFiles "$ProjectRoot/scripts/$name" "$Destination/scripts/$name"
     }
 }
@@ -76,17 +76,17 @@ function New-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,$Identity,
     if(Test-Path -LiteralPath $path){throw 'Release snapshots cannot be overwritten or reused for another run.'}
     $current=Get-ReleaseIdentity $ProjectRoot
     if(!$current.clean -or !$Identity.clean -or $current.commit -cne $Identity.commit -or $current.version -cne $Identity.version){throw 'A release snapshot requires the unchanged, clean release source.'}
-    $inputs=@('dist/x64/Shanjie.dll','dist/x86/Shanjie.dll','dist/tools','dist/ui','dist/data','dist/LICENSES','dist/setup',
+    $inputs=@('dist/x64/Featherkey.dll','dist/x86/Featherkey.dll','dist/tools','dist/ui','dist/data','dist/LICENSES','dist/setup',
         'UPSTREAM.json','README.md','Changelog.md','profiles','UPSTREAM-CHANGES.md','docs','MODEL-SOURCES.json','MODEL-CATALOG.json','安裝說明.txt')
-    $inputs+=@('install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-shanjie.cmd','settings.cmd','重新選擇鍵盤.cmd'|ForEach-Object{"scripts/$_"})
-    foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){$inputs+="windows/target/$triple/release/shanjie_windows.lib"}
+    $inputs+=@('install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'|ForEach-Object{"scripts/$_"})
+    foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){$inputs+="windows/target/$triple/release/featherkey_windows.lib"}
     if($CoreBundleRoot){foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){$inputs+="windows/target/$triple/release/shanjie-reliability-check.exe"}}
     $before=Get-RelativeFileEntries -Root $ProjectRoot -Paths $inputs -RequirePaths
     Copy-ReleasePackageInputs $ProjectRoot "$ProjectRoot/dist" "$path/payload"
     Copy-ReleaseFiles "$ProjectRoot/dist/setup" "$path/packaging"
     foreach($arch in 'x64','x86'){
         $triple=if($arch -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
-        Copy-ReleaseFiles "$ProjectRoot/windows/target/$triple/release/shanjie_windows.lib" "$path/native/$arch/shanjie_windows.lib"
+        Copy-ReleaseFiles "$ProjectRoot/windows/target/$triple/release/featherkey_windows.lib" "$path/native/$arch/featherkey_windows.lib"
         if($CoreBundleRoot){Copy-ReleaseFiles "$ProjectRoot/windows/target/$triple/release/shanjie-reliability-check.exe" "$path/native/$arch/shanjie-reliability-check.exe"}
     }
     $after=Get-RelativeFileEntries -Root $ProjectRoot -Paths $inputs -RequirePaths
@@ -98,7 +98,7 @@ function New-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,$Identity,
         $key=$entry.Key
         $source=if($key -match '^packaging/(.+)$'){"dist/setup/$($Matches[1])"}
             elseif($key -match '^native/(x64|x86)/(.+)$'){"windows/target/$(if($Matches[1] -eq 'x64'){'x86_64'}else{'i686'})-pc-windows-msvc/release/$($Matches[2])"}
-            elseif($key -eq 'payload/安裝善解.exe'){'dist/setup/安裝善解.exe'}
+            elseif($key -eq 'payload/安裝輕羽注音.exe'){'dist/setup/安裝輕羽注音.exe'}
             elseif($key -match '^payload/((x64|x86|tools|ui|data|LICENSES)/.+)$'){"dist/$($Matches[1])"}
             else{$key.Substring('payload/'.Length)}
         if(!$before.ContainsKey($source) -or $before[$source] -cne $entry.Value){throw "Snapshot copy differs from build input: $key"}
@@ -142,7 +142,7 @@ function Assert-ReleasePayload($Snapshot,[string]$PayloadRoot,[string[]]$Paths) 
 # Runtime fixture executables are private copies (IPC identity); data stays a
 # read-only junction to the seal. A different junction target is never accepted.
 function Assert-ReleaseRuntimeFixture($Snapshot,[string]$PayloadRoot,[string]$Architecture) {
-    Assert-ReleasePayload $Snapshot $PayloadRoot @("$Architecture/Shanjie.dll",'tools')
+    Assert-ReleasePayload $Snapshot $PayloadRoot @("$Architecture/Featherkey.dll",'tools')
     $data=Get-Item -LiteralPath (Join-Path $PayloadRoot 'data') -Force -ErrorAction Stop
     $expected=[IO.Path]::GetFullPath((Join-Path $Snapshot.runtime_root 'data'))
     if(!($data.Attributes -band [IO.FileAttributes]::ReparsePoint) -or [IO.Path]::GetFullPath([string]$data.Target) -cne $expected){throw 'Release runtime data must refer to the sealed snapshot.'}
@@ -151,7 +151,7 @@ function Assert-ReleaseRuntimeFixture($Snapshot,[string]$PayloadRoot,[string]$Ar
 function Get-ReleaseArtifacts([string]$ProjectRoot,[string]$CandidateId,[object[]]$CtestReports,[string]$PackagingPermitPath) {
     if($CandidateId -notmatch '^[0-9a-f]{32}$'){throw 'Invalid release candidate identifier.'}
     $candidate="build/release-candidates/$CandidateId"
-    $paths=@("build/release-snapshots/$CandidateId","$candidate/Shanjie-Windows-Setup.exe","$candidate/candidate.json","$candidate/package")
+    $paths=@("build/release-snapshots/$CandidateId","$candidate/Featherkey-Windows-Setup.exe","$candidate/candidate.json","$candidate/package")
     if($PackagingPermitPath){$paths += [IO.Path]::GetRelativePath($ProjectRoot,$PackagingPermitPath)}
     foreach($report in $CtestReports){$paths += [IO.Path]::GetRelativePath($ProjectRoot,$report.junit)}
     Get-RelativeFileEntries -Root $ProjectRoot -Paths $paths -RequirePaths
@@ -265,7 +265,7 @@ function Assert-ReleaseAcceptance([string]$ProjectRoot,[string]$ReportPath,[swit
     if($candidate.snapshot_id -cne $candidateId -or $candidate.snapshot_sha256 -cne $snapshot.sha256 -or $candidate.packaging_permit_sha256 -cne $permit.sha256){throw 'Candidate was not packed from the dual-architecture accepted snapshot.'}
     if(!$candidate.integrity_verified -or $candidate.source.commit -ne $identity.commit -or $candidate.source.version -ne $identity.version -or !$candidate.source.clean){throw 'Candidate package was not integrity-verified from the accepted clean source.'}
     Assert-ReleasePackageCopy $snapshot (Join-Path $candidateRoot 'package')
-    $installer=Join-Path $candidateRoot 'Shanjie-Windows-Setup.exe'
+    $installer=Join-Path $candidateRoot 'Featherkey-Windows-Setup.exe'
     $key=[IO.Path]::GetRelativePath($ProjectRoot,$installer).Replace('\','/')
     $candidateHash=($current.GetEnumerator()|Where-Object{ $_.Key.Replace('\','/') -eq $key }|Select-Object -First 1).Value
     if($candidate.installer_sha256 -cne $candidateHash){throw 'Final candidate installer hash differs from its verified metadata.'}
@@ -324,12 +324,12 @@ function Complete-ReleaseArtifact([string]$ProjectRoot,[string]$ReportPath,[swit
     }
     # Validate the external receipt once, then promote that exact candidate.
     # Copy errors stay outside receipt discovery and never trigger another RELEASE.
-    $setup=Join-Path $ProjectRoot 'dist/Shanjie-Windows-Setup.exe'
+    $setup=Join-Path $ProjectRoot 'dist/Featherkey-Windows-Setup.exe'
     $null=New-Item -ItemType Directory -Path (Split-Path $setup -Parent) -Force
     Preserve-Output $setup
     Copy-Item -LiteralPath $accepted.installer -Destination $setup -Force
     if((Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant() -cne $accepted.sha256){throw 'Promoted installer does not match the verified candidate.'}
-    Set-Content -LiteralPath "$setup.sha256" -Value "$($accepted.sha256)  Shanjie-Windows-Setup.exe" -Encoding utf8NoBOM
+    Set-Content -LiteralPath "$setup.sha256" -Value "$($accepted.sha256)  Featherkey-Windows-Setup.exe" -Encoding utf8NoBOM
     $marker=[ordered]@{schema=1;status=if($accepted.local_release_verified){'verified-local-release'}else{'github-actions-artifact'};local_release_verified=$accepted.local_release_verified;commit=$accepted.identity.commit;version=$accepted.identity.version;architectures=@('x64','x86');installer_sha256=$accepted.sha256;candidate_id=$accepted.candidate_id;report=$accepted.report_path;report_sha256=$accepted.report_sha256;created_utc=[DateTimeOffset]::UtcNow.ToString('O')}
     $markerPath=Join-Path $ProjectRoot 'dist/release.json'
     [IO.File]::WriteAllText("$markerPath.tmp",($marker|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))

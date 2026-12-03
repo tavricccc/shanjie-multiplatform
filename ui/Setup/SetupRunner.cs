@@ -8,13 +8,13 @@ internal enum SetupOutcome { Succeeded, Cancelled, Failed }
 internal sealed record SetupResult(SetupOutcome Outcome, string Message);
 
 /// <summary>
-/// Runs shanjie-manager unelevated, as install.cmd does: it asks for UAC itself, and only its
+/// Runs featherkey-manager unelevated, as install.cmd does: it asks for UAC itself, and only its
 /// unelevated half can start the user's core afterwards. The elevated half reports steps over
 /// a pipe this window owns; the window never runs elevated.
 /// </summary>
 internal static class SetupRunner
 {
-    internal static string Manager => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "tools", "shanjie-manager.exe"));
+    internal static string Manager => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "tools", "featherkey-manager.exe"));
 
     private static ProcessStartInfo Start(string arguments) => new(Manager, arguments)
     {

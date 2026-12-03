@@ -1,5 +1,5 @@
 //! Isolated maintenance probe. Never registers the IME or loads an installed profile.
-use shanjie_windows::{engine::Engine,broker::{self,Config,Op}};
+use featherkey_windows::{engine::Engine,broker::{self,Config,Op}};
 use shanjie_core::{engine::Layout,ffi::ShanjieKey};
 use serde_json::json;
 use std::{path::Path,fs,time::{Duration,Instant},io::Read,os::windows::io::AsRawHandle};
@@ -134,7 +134,7 @@ fn run_startup(data:&Path,id:&str,ranking:u32,decode_warmup:bool) {
     struct Host(std::process::Child);
     impl Drop for Host {fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
     let started=Instant::now();
-    let mut host=Host(std::process::Command::new(data.parent().unwrap().join("tools/shanjie-core.exe"))
+    let mut host=Host(std::process::Command::new(data.parent().unwrap().join("tools/featherkey-core.exe"))
         .arg(if decode_warmup {"--serve-decode-probe"} else {"--serve"}).spawn().unwrap());
     loop {
         if let Ok(reply)=broker::control(data,false) {assert_eq!(reply.pid,host.0.id());break;}
@@ -178,7 +178,7 @@ fn run(){
     assert!(std::env::var_os("SHANJIE_CORE_LOCAL").is_some());
     let args:Vec<_>=std::env::args().collect();assert!(args.len()>=5);
     let root=Path::new(&args[2]);let id=&args[3];let data=Path::new(&args[4]);
-    assert_eq!(root,std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Shanjie/Models"));
+    assert_eq!(root,std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Featherkey/Models"));
     let builtin=args[1]=="builtin";
     if args[1]=="prepare"||builtin {
         let semantic=if builtin {

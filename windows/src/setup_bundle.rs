@@ -1,9 +1,9 @@
-//! Single-file setup: 安裝善解.exe with the whole package appended. The package files are
+//! Single-file setup: 安裝輕羽注音.exe with the whole package appended. The package files are
 //! written as one stream of `path, size, bytes` records, cut into chunks compressed with the
 //! Windows LZMS compressor (cabinet.dll, no extra runtime), and closed by a fixed trailer.
 //! The setup window (ui\ and the manager in tools\) comes first, so it can open while the
 //! models and data are still being written. The extracted package is then verified again by
-//! shanjie-manager against SHA256SUMS.txt.
+//! featherkey-manager against SHA256SUMS.txt.
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -314,6 +314,39 @@ impl Drop for Decompressor {
     }
 }
 
+/// Temp folders a setup or uninstall run makes, under either name. One is normally removed when
+/// its window exits; a run that was cut off (power loss, a killed process) leaves it behind.
+const SCRATCH_PREFIXES: [&str; 4] = ["FeatherkeySetup-", "ShanjieSetup-", "FeatherkeyUninstall-", "ShanjieUninstall-"];
+
+/// Removes such folders under `temp` once they are a day old: no setup or uninstall window runs
+/// that long. Returns how many went.
+pub fn sweep_stale_scratch(temp: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(temp) else { return 0 };
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !SCRATCH_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) {
+            continue;
+        }
+        // symlink_metadata: a link is never followed out of the temp folder.
+        let stale = entry
+            .path()
+            .symlink_metadata()
+            .ok()
+            .filter(|meta| meta.is_dir())
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > day);
+        // Best effort: a folder something still holds goes on a later run.
+        if stale && fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,9 +427,33 @@ mod tests {
     }
     #[test]
     fn only_plain_relative_names_are_extracted() {
-        assert!(safe_relative("ui/Shanjie.UI.exe").is_ok());
+        assert!(safe_relative("ui/Featherkey.UI.exe").is_ok());
         for name in ["", "../x", "ui/../../x", "C:/Windows/x", "/x", "a.txt:stream"] {
             assert!(safe_relative(name).is_err(), "{name}");
         }
+    }
+    #[test]
+    fn stale_setup_and_uninstall_folders_go_after_a_day() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = scratch("sweep");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60);
+        let age = |path: &Path| {
+            // FILE_FLAG_BACKUP_SEMANTICS opens the folder itself to set its time.
+            let folder = fs::OpenOptions::new().write(true).custom_flags(0x0200_0000).open(path).unwrap();
+            folder.set_modified(old).unwrap();
+        };
+        for name in ["FeatherkeySetup-1", "ShanjieSetup-2", "FeatherkeyUninstall-3", "ShanjieUninstall-4", "Other-5", "FeatherkeySetup-new"] {
+            fs::create_dir_all(temp.join(name).join("ui")).unwrap();
+            fs::write(temp.join(name).join("ui/file.txt"), b"x").unwrap();
+            if name != "FeatherkeySetup-new" {
+                age(&temp.join(name));
+            }
+        }
+        fs::write(temp.join("FeatherkeySetup-file"), b"not a folder").unwrap();
+        assert_eq!(sweep_stale_scratch(&temp), 4);
+        let mut left: Vec<_> = fs::read_dir(&temp).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["FeatherkeySetup-file", "FeatherkeySetup-new", "Other-5"]);
+        fs::remove_dir_all(&temp).unwrap();
     }
 }

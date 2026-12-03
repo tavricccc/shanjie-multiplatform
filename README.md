@@ -1,40 +1,42 @@
-# 善解（Windows）
+# 輕羽注音
 
-[善解注音](https://github.com/Nanako0129/BopoMola)的 Windows 移植。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了微軟注音鍵位、中英混打、雙 Ctrl 加詞與線上模型管理。
+**非官方移植，與善解輸入法（BopoMola）及其作者無關。** 問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
 
-- **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/shanjie-multiplatform/releases)。
-- **上游核心**使用善解 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，選擇性回補與 Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
+輕羽注音是 [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)的非官方 Windows 移植。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了微軟注音鍵位、中英混打、雙 Ctrl 加詞與線上模型管理。
+
+- **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/featherkey/releases)。
+- **上游核心**使用善解輸入法 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，選擇性回補與 Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
 - **Linux**：IBus 版停在 0.12.1，原始碼已移除，不再維護。
 
 版本歷程見 [Changelog](Changelog.md)，各版說明在 [docs/releases/](docs/releases/)。
 
 ## Windows 安裝
 
-1. 從 [Release](https://github.com/tavricccc/shanjie-multiplatform/releases/latest) 下載 `Shanjie-Windows-Setup.exe` 並執行。
+1. 從 [Release](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。
 2. 選擇標準注音或倚天注音（更新時預選目前的配置），按「安裝」並同意 UAC。之後要換鍵盤，重新執行安裝程式即可。
-3. 登出再登入，在輸入法清單選「善解注音」。
+3. 登出再登入，在輸入法清單選「輕羽注音」。
 
-安裝只把善解加到輸入法清單最後（沒有中文（台灣）時一併加入），不改動其他語言與輸入法。所有 App 共用一個登入時啟動的常駐核心。
+安裝只把輕羽注音加到輸入法清單最後（沒有中文（台灣）時一併加入），不改動其他語言與輸入法。所有 App 共用一個登入時啟動的常駐核心。
 
-善解預設在登入時與之後每天檢查新版（只查詢 GitHub，不傳送輸入內容），有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。也可在「關於」按「檢查更新」，下載並核對後自動安裝並重新開啟設定；「更新通道」預設只看正式版，改成測試版才會列出較新的測試版；也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用。已開啟的 App 要重新開啟才會用到新版；任何一步失敗都會嘗試完整回復。
+輕羽注音預設在登入時與之後每天檢查新版（只查詢 GitHub，不傳送輸入內容），有新版時在螢幕右下角通知，不會自動下載；可在設定的「關於」關閉「自動檢查更新」。也可在「關於」按「檢查更新」，下載並核對後自動安裝並重新開啟設定；「更新通道」預設只看正式版，改成測試版才會列出較新的測試版；也可以直接執行新版安裝程式。個人詞庫、學習、設定與下載的模型都會沿用。已開啟的 App 要重新開啟才會用到新版；任何一步失敗都會嘗試完整回復。
 
 ### 解除安裝
 
-從「已安裝的應用程式」移除，或在設定的「關於與相容性」頁按「解除安裝善解…」。仍被 App 載入的檔案在重新登入或重新開機後刪除。個人資料可以選：
+從「已安裝的應用程式」移除，或在設定的「關於與相容性」頁按「解除安裝輕羽注音…」。仍被 App 載入的檔案在重新登入或重新開機後刪除。個人資料可以選：
 
 - **保留個人詞庫與選字學習**（預設）：移除程式與設定，詞庫與學習供重新安裝使用。
 - **一併移除個人詞庫、學習與設定**。
 
-選擇移除時個人資料會直接刪除，無法復原。命令列可用安裝目錄的 `uninstall.cmd`，或 `tools/shanjie-manager.exe --elevate uninstall --keep-user-data`／`--delete-user-data`。
+選擇移除時個人資料會直接刪除，無法復原。命令列可用安裝目錄的 `uninstall.cmd`，或 `tools/featherkey-manager.exe --elevate uninstall --keep-user-data`／`--delete-user-data`。
 
 ### 疑難排解
 
 | 紀錄 | 位置 |
 | --- | --- |
-| 安裝錯誤原因 | `%ProgramFiles%\Shanjie\.installer-recovery\<識別碼>\error.txt` |
+| 安裝錯誤原因 | `%ProgramFiles%\Featherkey\.installer-recovery\<識別碼>\error.txt` |
 | 安裝階段與回復結果 | 同目錄 `events.jsonl` |
 | 檔案清單校驗 | 同目錄 `validation.json` |
-| 早期失敗 | `%LOCALAPPDATA%\Shanjie\installer-logs\<識別碼>\` |
+| 早期失敗 | `%LOCALAPPDATA%\Featherkey\installer-logs\<識別碼>\` |
 
 錯誤對話框會附上紀錄位置。DLL 目前沒有數位簽章。
 
@@ -44,7 +46,7 @@
 
 安裝完成畫面可直接開啟設定；之後在輸入法的中英模式按鈕按右鍵，或執行安裝目錄的 `settings.cmd`。修改後按「儲存」才套用，不需要管理員權限。兩份操作範本的主要差異：
 
-| 項目 | Windows 範本 | 善解範本 |
+| 項目 | Windows 範本 | 上游範本 |
 | --- | --- | --- |
 | 開啟候選 | ↓（可改空白或兩者） | ↓／空白 |
 | 候選範圍 | 游標右側 | 游標左側 |
@@ -76,11 +78,11 @@
 - **貢獻者**：「關於」頁列出貢獻者（原作者 Nanako0129 置頂並標示，其餘依 GitHub 提交數排序，不顯示次數），滑鼠移入姓名可看貢獻摘要，也可開啟個人頁面與提交紀錄。頭像先連線載入，失敗時使用隨程式附上的頭像；統計更新方式見[貢獻者資料](docs/CONTRIBUTORS.md)。
 - **上游功能**：資訊與 AI 詞包、模糊輸入、語意校正強度、中英文之間自動加空格、依 App 自動切換聊天／書面都可在設定中開關。
 
-個人設定在 `%LOCALAPPDATA%\Shanjie\profile.ini`。直接改檔後，按設定頁的「重新啟動輸入法」或重新啟用善解才會讀取；這個按鈕不會終止 App，也換不掉 App 已載入的舊版 DLL。
+個人設定在 `%LOCALAPPDATA%\Featherkey\profile.ini`。直接改檔後，按設定頁的「重新啟動輸入法」或重新啟用輕羽注音才會讀取；這個按鈕不會終止 App，也換不掉 App 已載入的舊版 DLL。
 
 美妝與保養、迷因與直播詞包預設開啟，可在「選字」關閉；原鍵混打、純注音、右側候選與分段提交等 Windows 擴充保留。
 
-程式版本更新維持由 `tavricccc/shanjie-multiplatform` 提供；模型清單與附件優先原作者 `Nanako0129/BopoMola`，讀取失敗才用 `tavricccc/shanjie-upstream-backup`。
+程式版本更新維持由 `tavricccc/featherkey` 提供；模型清單與附件優先原作者 `Nanako0129/BopoMola`，讀取失敗才用 `tavricccc/shanjie-upstream-backup`。
 
 已下載配套與內建同版或較新時，設定不再提示改用內建。相容配套索引落後時，清單保留通過原生驗證的已安裝模型，並直接依上游發布資料顯示新版本或同標籤的檔案更新；尚待確認的配套會明確標示。
 
@@ -105,7 +107,7 @@ CTest 測試分類、案例清冊、報告與基準比較方法見 [Windows 驗�
 
 推送到 main 且 `windows/Cargo.toml` 的版本號變更時，GitHub Actions 會建立 Release，並建置 Windows 單檔安裝程式附上；手動執行 workflow 預設只建置驗證，不覆寫既有 Release。
 
-`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Shanjie-Windows-Setup.exe`；CI-safe 或失效紀錄不能代替，流程見 [測試文件](docs/TESTING.md)。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
+`build.ps1` 的 `-UseExistingCore` 略過 prepare，`-SkipSettings` 重用已發佈的設定程式；`package.ps1 -UseExistingBuild` 只把現有 `dist/` 封裝為候選包。正式本機安裝包由 `release.ps1` 核對乾淨 commit、四處版本、完整雙架構 CTest／JUnit 與產物雜湊後提升至 `dist/Featherkey-Windows-Setup.exe`；CI-safe 或失效紀錄不能代替，流程見 [測試文件](docs/TESTING.md)。一般 PR CI 固定執行必要輕量基線，不擴大成完整驗收。
 
 - [架構](docs/ARCHITECTURE.md)：模組、候選窗規格、設定程式、驗證指令。
 - [上游差異](UPSTREAM-CHANGES.md)：核心覆蓋與升版流程。更新上游前先讀。
@@ -114,7 +116,7 @@ CTest 測試分類、案例清冊、報告與基準比較方法見 [Windows 驗�
 
 ## 致謝
 
-- [善解注音](https://github.com/Nanako0129/BopoMola)（Nanako0129，Apache-2.0）：輸入核心、詞庫與模型，本專案是它的 Windows 移植。程式碼與模型 Release 優先讀取原倉庫，無法讀取時才使用鏡像 [tavricccc/shanjie-upstream-backup](https://github.com/tavricccc/shanjie-upstream-backup)；附件仍核對大小與 SHA-256，著作權與授權不變。
+- [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)（Nanako0129，Apache-2.0）：輸入核心、詞庫與模型，本專案是它的 Windows 移植。程式碼與模型 Release 優先讀取原倉庫，無法讀取時才使用鏡像 [tavricccc/shanjie-upstream-backup](https://github.com/tavricccc/shanjie-upstream-backup)；附件仍核對大小與 SHA-256，著作權與授權不變。
 - [Pane](https://github.com/LBEILC/Pane)（LBEILC）：介面的視覺風格參考了它。
 - [Lucide](https://lucide.dev)：圖示。其他詞庫與演算法的授權見 `LICENSES/`。
 

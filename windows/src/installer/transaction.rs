@@ -256,7 +256,7 @@ impl Effects for Native<'_> {
                 };
                 // The checkpoint precedes the attempt, including partial regsvr failure.
                 regsvr_selected(
-                    &self.binaries.join(arch).join("Shanjie.dll"),
+                    &self.binaries.join(arch).join("Featherkey.dll"),
                     arch,
                     false,
                     self.keyboards,
@@ -266,11 +266,11 @@ impl Effects for Native<'_> {
             Phase::LaunchPaths => {
                 atomic_file(
                     &self.target.join("ui-path.txt"),
-                    format!("versions\\{}\\ui\\Shanjie.UI.exe", self.version).as_bytes(),
+                    format!("versions\\{}\\ui\\Featherkey.UI.exe", self.version).as_bytes(),
                 )?;
                 atomic_file(
                     &self.target.join("manager-path.txt"),
-                    format!("versions\\{}\\tools\\shanjie-manager.exe", self.version).as_bytes(),
+                    format!("versions\\{}\\tools\\featherkey-manager.exe", self.version).as_bytes(),
                 )?;
                 for name in ["settings.cmd", "uninstall.cmd"] {
                     atomic_file(&self.target.join(name), &fs::read(self.package.join("scripts").join(name))?)?;
@@ -289,10 +289,10 @@ impl Effects for Native<'_> {
             },
             Phase::Login => {
                 logon_task::register(&logon_task::definition(
-                    &self.binaries.join("tools/shanjie-core.exe"),
+                    &self.binaries.join("tools/featherkey-core.exe"),
                 ))?;
                 update_task::register(&update_task::definition(
-                    &self.binaries.join("ui/Shanjie.UI.exe"),
+                    &self.binaries.join("ui/Featherkey.UI.exe"),
                 ))?;
                 unsafe { remove_run_entry()? };
             }
@@ -307,16 +307,16 @@ impl Effects for Native<'_> {
                     )?,
                 )?;
                 for (arch, view) in [("x64", KEY_WOW64_64KEY), ("x86", KEY_WOW64_32KEY)] {
-                    let dll = self.binaries.join(arch).join("Shanjie.dll");
+                    let dll = self.binaries.join(arch).join("Featherkey.dll");
                     if registry_dll(view)?.as_ref() != Some(&dll)
                         || crate::installation::registered(view)? != self.keyboards
-                        || digest(&dll)? != digest(&self.package.join(arch).join("Shanjie.dll"))?
+                        || digest(&dll)? != digest(&self.package.join(arch).join("Featherkey.dll"))?
                     {
                         return Err(format!("{arch} 安裝註冊校驗失敗。").into());
                     }
                 }
                 if listed != self.keyboards {
-                    return Err(format!("Windows 輸入法清單校驗失敗：預期善解配置 {}，實際 {listed}。",self.keyboards).into());
+                    return Err(format!("Windows 輸入法清單校驗失敗：預期輕羽注音配置 {}，實際 {listed}。",self.keyboards).into());
                 }
                 let state = crate::installation::load(self.target)?.ok_or("安裝配置尚未保存。")?;
                 if state.version != self.version || state.keyboards != Some(self.keyboards) {
@@ -325,11 +325,11 @@ impl Effects for Native<'_> {
                 for (name, expected) in [
                     (
                         "ui-path.txt",
-                        format!("versions\\{}\\ui\\Shanjie.UI.exe", self.version),
+                        format!("versions\\{}\\ui\\Featherkey.UI.exe", self.version),
                     ),
                     (
                         "manager-path.txt",
-                        format!("versions\\{}\\tools\\shanjie-manager.exe", self.version),
+                        format!("versions\\{}\\tools\\featherkey-manager.exe", self.version),
                     ),
                 ] {
                     if fs::read_to_string(self.target.join(name))? != expected
@@ -365,14 +365,14 @@ impl Effects for Native<'_> {
                     .as_ref()
                     .is_some_and(|tree| tree.values.contains_key("ShanjieCore"))
                     || !logon_task::read()?.is_some_and(|xml| {
-                        logon_task::matches(&xml, &self.binaries.join("tools/shanjie-core.exe"))
+                        logon_task::matches(&xml, &self.binaries.join("tools/featherkey-core.exe"))
                     })
                 {
                     return Err("登入啟動排程校驗失敗。".into());
                 }
                 let stored = update_task::read()?;
                 if !stored.as_deref().is_some_and(|xml| {
-                    update_task::matches(xml, &self.binaries.join("ui/Shanjie.UI.exe"))
+                    update_task::matches(xml, &self.binaries.join("ui/Featherkey.UI.exe"))
                 }) {
                     // Rollback removes the task, so keep what Task Scheduler actually stored.
                     atomic_file(

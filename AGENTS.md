@@ -38,13 +38,13 @@
 
 - 一個邏輯變更一個 commit（行為連同它的測試、UI 文字、README、Changelog 各自分開），以 `git add <檔案>` 分組，訊息用英文 `type: description`。完成並測試後直接 commit，不必先問。
 - push、開 PR、Release、安裝到實機、刪除使用者資料都先問。
-- 完整建置與 Release 只產生單檔安裝程式 `Shanjie-Windows-Setup.exe`；要使用者測試時一併建好它。輕量 CI 不建置安裝包。
+- 完整建置與 Release 只產生單檔安裝程式 `Featherkey-Windows-Setup.exe`；要使用者測試時一併建好它。輕量 CI 不建置安裝包。
 - **個人編譯與正式驗收分離：** 使用者僅要求編譯、確認產物或建立開發用候選包時，不得擅自啟動完整 FULL／RELEASE 驗證。涉及程式修改時，依變更範圍執行必要的 FAST／AFFECTED 測試；已完成且有效的相同驗證不得因 Markdown 舊指令而重複執行。只有準備 PR 整合、正式發布，或使用者明確要求時，才執行相應完整驗收。若 AFFECTED 計畫擴大為 FULL，而本次只授權編譯，先保留待驗項目，不因編譯需求直接啟動；正式產物仍須遵守下列發布防護。
 
 ### 本機正式發布防護
 
 - 「打包新版本」的本機入口是 `pwsh -File scripts/release.ps1`。它只重用同 commit、同四處版本、乾淨工作樹、完整 x64／x86 RELEASE 清冊與 JUnit 通過、所有子案例已執行，且建置檔／候選安裝包／JUnit 雜湊仍一致的紀錄；無效就重新建置並跑 RELEASE，有效則不重跑。
-- `package.ps1` 預設只產生 `build/release-candidates/<id>/` 的候選包。RELEASE 在這裡驗證候選包，不呼叫正式發布入口；整套通過後才可由 `package.ps1 -Promote -ReportPath <report.json>` 的程式防護提升至 `dist/Shanjie-Windows-Setup.exe`，並寫 `dist/release.json`。
+- `package.ps1` 預設只產生 `build/release-candidates/<id>/` 的候選包。RELEASE 在這裡驗證候選包，不呼叫正式發布入口；整套通過後才可由 `package.ps1 -Promote -ReportPath <report.json>` 的程式防護提升至 `dist/Featherkey-Windows-Setup.exe`，並寫 `dist/release.json`。
 - `status=passed`、不完整清冊、跳過／未執行、CI-safe、舊 commit／版本或變更過的產物均不能授權本機正式發布。正式動作不得直接繞過此入口；不得把候選包當成正式發布完成。
 - GitHub Actions 的 RELEASE -CiSafe 只匯出標示為 CI artifact 的產物，不產生本機完整驗收標記；日常 PR 仍用固定輕量 CI。遠端 push／tag／Release 仍須使用者授權。
 
@@ -95,7 +95,7 @@
 ### 防止驗證規則遺漏
 
 - 新功能或行為修正須在同一變更加入相應回歸；歷史 PR 的具體提醒應落成適合的既有 harness／單元測試與選測規則，不要求日後逐一重讀舊 PR。新增 `verify*`／`test*`／`measure*` PowerShell 入口須有已註冊 CTest delegate，或在 `test-plan.psm1` 的 `Get-VerificationExceptions` 說明條件、用途與不等價範圍；`fast.infrastructure` 自動拒絕未分類入口、失去 CTest 登記的 delegate 與過期例外。
-- 候選按鍵、互動模式、profile 邏輯／範本變更，須保留 Windows／善解模式、舊選項遷移及明確使用者選項的對應測試。範本變更的 AFFECTED 包含 shared 單元、標準／善解 TSF 與 WinUI；CI 依實際 CTest 清冊檢查關鍵選測要求，FULL 本身仍只代表固定 x64 集合。以目前 main 已合入的預設與斷言為準，不把歷史評論中的舊預設重新套回產品。
+- 候選按鍵、互動模式、profile 邏輯／範本變更，須保留 Windows／上游模式、舊選項遷移及明確使用者選項的對應測試。範本變更的 AFFECTED 包含 shared 單元、標準／善解 TSF 與 WinUI；CI 依實際 CTest 清冊檢查關鍵選測要求，FULL 本身仍只代表固定 x64 集合。以目前 main 已合入的預設與斷言為準，不把歷史評論中的舊預設重新套回產品。
 - `status=passed` 只代表該層選中的測試通過。報告 `verification_summary` 另列必要額外項目、已知覆蓋待審及條件式審查；有 pending 時不得宣稱變更已完成所有必要驗收。條件式審查不代表要把每支專用工具全部跑一遍。CI 五項成功也不代表任意新程式分支都有斷言；新行為仍須設計測試，無法自動判定者明列未驗與理由。
 
 ### CTest 操作
@@ -144,7 +144,7 @@ pwsh -File scripts/test.ps1 -Level AFFECTED -RetryFailures
 
 ## GitHub 專案
 
-- 正式 repo：https://github.com/tavricccc/shanjie-multiplatform （GitHub repository ID：1418506561），協作與發佈以此為準。
+- 正式 repo：https://github.com/tavricccc/featherkey （GitHub repository ID：1418506561），協作與發佈以此為準。
 - 主要分支為 main。
 
 ## CodeGraph

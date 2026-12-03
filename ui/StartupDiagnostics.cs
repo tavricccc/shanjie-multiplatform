@@ -17,7 +17,7 @@ internal static class StartupDiagnostics
         text.AppendLine($"Runtime resource base: {Environment.GetEnvironmentVariable("MICROSOFT_WINDOWSAPPRUNTIME_BASE_DIRECTORY")}");
         try { text.AppendLine($"Package identity: {Windows.ApplicationModel.Package.Current.Id.FullName}"); }
         catch (Exception) { text.AppendLine("Package identity: none"); }
-        string pri = Path.Combine(AppContext.BaseDirectory, "Shanjie.UI.pri");
+        string pri = Path.Combine(AppContext.BaseDirectory, "Featherkey.UI.pri");
         text.AppendLine($"PRI: {pri}; exists={File.Exists(pri)}");
         try
         {
@@ -45,7 +45,7 @@ internal static class StartupDiagnostics
                 ? Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? throw new InvalidOperationException("Missing isolated folder")
                 : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(local)) return null;
-            string folder = Path.Combine(local, "Shanjie", "Logs");
+            string folder = Path.Combine(local, "Featherkey", "Logs");
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, $"ui-startup-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log");
             File.WriteAllText(path, Describe(error, stage), new UTF8Encoding(false));
