@@ -4,12 +4,6 @@
 
 名單只列人類帳號：GitHub 帳號類型必須是 `User`，並排除 `[bot]` 與已知的自動化帳號（GitHub、Claude、Codex 等）。提交數依 GitHub Contributors API 的統計，不另計共同作者或 PR 數。
 
-資料快照在 `ui/Assets/contributors.json`，內容有擷取日期、對應的 repository commit、帳號、名稱、提交數、`role`、`maintainer`，以及頭像檔與來源網址；頭像檔放在 `ui/Assets/Contributors/`。
+Release 建置（Actions 的 `release-pipeline.ps1 -Phase Build` 與本機 RELEASE）會呼叫 `scripts/update-contributors.ps1`，向 GitHub API 重新計算名單與提交數，把 JSON 與頭像寫到 ignored 的 `build/generated/contributors/`，再以 `ContributorsDir` 交給設定程式建置。新帳號會自動下載頭像並使用 GitHub 名稱；已知帳號沿用快照中的名稱、頭像、`role` 與 `maintainer`。API 失敗時 Release 建置失敗，不改用舊名單。
 
-更新名單：
-
-1. 用 `gh api 'repositories/1418506561/contributors?per_page=100' --paginate` 取得帳號與提交數。
-2. 更新 JSON 的日期、commit、提交數與名單。新帳號要從 `avatarSource` 下載頭像，並在 JSON 記下檔名。
-3. `VisualVerifier` 的 `about-models`／`contributors` 項目會檢查排序、維護者置頂、原作者標示、排除自動化帳號，以及每張頭像是否從本機載入。
-
-目前的快照是 2026-12-03 擷取，對應 `a3115432ede1352609e24512301692ef1657fb57`。
+其他建置使用 `ui/Assets/contributors.json` 與 `ui/Assets/Contributors/` 的快照，不連網。新貢獻者需要角色、名稱更正或改由他人擔任維護者時，才手動更新快照；`VisualVerifier` 的 `about-models`／`contributors` 項目檢查排序、維護者置頂、原作者標示、排除自動化帳號與每張頭像從本機載入。
