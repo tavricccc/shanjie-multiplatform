@@ -2,6 +2,8 @@
 
 Windows 版是原生 Rust TSF 輸入法，使用由上游產生的核心。Linux 版已移除。輸入內容只在本機處理，不上網傳送。
 
+產品與安裝檔名為輕羽注音（Featherkey）。程式內部識別字保留舊名，例如 `ShanjieCore`、`SHANJIE_*` 環境變數、`Shanjie.UI.csproj`、使用者資料夾 `Shanjie\`、Named Pipe 與 mutex。這些名稱牽涉既有安裝的遷移與測試隔離，所以不改。
+
 ## 模組
 
 | 位置 | 職責 |
