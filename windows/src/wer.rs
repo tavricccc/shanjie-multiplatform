@@ -48,10 +48,10 @@ mod tests {
     use super::*;
     #[test]
     fn only_our_host_gets_a_per_user_exclusion_and_failure_stops_startup() {
-        for name in ["notepad.exe", "Featherkey.dll", "other-core.exe"] {
+        for name in ["notepad.exe", "Featherkey.dll", "other-core.exe", "shanjie-core.exe"] {
             assert!(protect(name, |_| panic!("must not change another application's policy")).is_err());
         }
-        assert!(protect("SHANJIE-CORE.EXE", |name| { assert_eq!(name, HOST); Ok(()) }).is_ok());
+        assert!(protect("FEATHERKEY-CORE.EXE", |name| { assert_eq!(name, HOST); Ok(()) }).is_ok());
         assert!(protect(HOST, |_| Err(io::Error::from(io::ErrorKind::PermissionDenied))).is_err());
     }
     #[test]
