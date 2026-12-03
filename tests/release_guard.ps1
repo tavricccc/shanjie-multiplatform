@@ -18,7 +18,7 @@ foreach($path in 'UPSTREAM.json','README.md','Changelog.md','profiles/test.ini',
     $null=New-Item -ItemType Directory -Path (Split-Path $file -Parent) -Force
     [IO.File]::WriteAllText($file,"synthetic source: $path")
 }
-foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-shanjie.cmd','settings.cmd','重新選擇鍵盤.cmd'){
+foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'){
     $null=New-Item -ItemType Directory -Path "$fixture/scripts" -Force
     [IO.File]::WriteAllText("$fixture/scripts/$name","synthetic script: $name")
 }

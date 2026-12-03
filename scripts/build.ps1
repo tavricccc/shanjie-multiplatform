@@ -96,7 +96,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             $dotnetVersion = (& dotnet --version 2>&1 | Select-Object -First 1).ToString().Trim()
             $uiSourcePaths = @(Get-ChildItem -LiteralPath "$root/ui" -File -Recurse | Where-Object {
                 $_.FullName -notmatch '[\\/](bin|obj)[\\/]'
-            } | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }) + @('profiles/windows.ini','profiles/shanjie.ini','MODEL-CATALOG.json','MODEL-SOURCES.json','NuGet.Config','scripts/build.ps1')
+            } | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }) + @('profiles/windows.ini','profiles/upstream.ini','MODEL-CATALOG.json','MODEL-SOURCES.json','NuGet.Config','scripts/build.ps1')
             $uiKey = Get-ContentFingerprint -Root $root -Paths $uiSourcePaths -Values @($dotnetVersion,'Release','x64','dotnet publish')
             $uiCacheManifest = Join-Path $root 'build/ui-publish-cache.json'
             $existingUiPaths = @(if (Test-Path -LiteralPath $uiOutput) {

@@ -157,7 +157,7 @@ components:
 
 ### 圖示與中英模式提示
 
-輸入法本身用單色羽毛（`assets/mode/shanjie.ico`，DLL 資源 100）；工作列模式按鈕用「中」（101）與「A」（102）。游標旁提示以 tiny-skia 縮放同組 128 px 母圖。圖示由 `scripts/make-icons.ps1` 產生，見 `assets/mode/README.md`。
+輸入法本身用單色羽毛（`assets/mode/featherkey.ico`，DLL 資源 100）；工作列模式按鈕用「中」（101）與「A」（102）。游標旁提示以 tiny-skia 縮放同組 128 px 母圖。圖示由 `scripts/make-icons.ps1` 產生，見 `assets/mode/README.md`。
 
 ### 解除安裝詢問
 

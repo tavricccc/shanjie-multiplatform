@@ -224,7 +224,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     # Stable behavioral requirements, checked against real selection and fixtures.
     # In particular, profile/template changes must not lose the Shanjie or WinUI
     # branches merely because the fixed FULL label contains neither of them.
-    foreach($path in 'shared/src/input.rs','windows/src/tsf/keys.rs','shared/src/profile.rs','profiles/windows.ini','profiles/shanjie.ini'){
+    foreach($path in 'shared/src/input.rs','windows/src/tsf/keys.rs','shared/src/profile.rs','profiles/windows.ini','profiles/upstream.ini'){
         $policy=Select-VerificationPlan @($path)
         $selected=Get-SelectedTests $inventory @($policy.Labels) 'windows-x64'
         $required=@('fast.rust.shared','fast.rust.windows','full.tsf-smoke.standard.x64','release.tsf-smoke.shanjie.x64','full.english.numpad.x64','full.english.fullwidth.x64','full.english.backquote.x64','full.english.mixed-words.x64','full.english.mixed-words-shanjie.x64')

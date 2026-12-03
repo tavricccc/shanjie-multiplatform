@@ -35,7 +35,7 @@
     <EmbeddedResource Include="../MODEL-CATALOG.json" LogicalName="Models.catalog.json" />
     <EmbeddedResource Include="../MODEL-SOURCES.json" LogicalName="Models.sources.json" />
     <EmbeddedResource Include="../profiles/windows.ini" LogicalName="Profiles.windows.ini" />
-    <EmbeddedResource Include="../profiles/shanjie.ini" LogicalName="Profiles.shanjie.ini" />
+    <EmbeddedResource Include="../profiles/upstream.ini" LogicalName="Profiles.upstream.ini" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" PrivateAssets="all" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.3.9" />
     <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="2.1.9" />

@@ -35,7 +35,7 @@ Expect 'unmapped platform input keeps conservative fallback' @('platform/future.
 Expect 'suites merge without duplicates' @('windows/src/word_popup.rs','tests/popup_lifecycle.cpp','tests/english_keys.cpp') $false @('fast','windows','word','popup-lifecycle','rust','english')
 Expect 'unlisted Windows service' @('windows/src/tsf/service.rs') $true @('full','windows','tsf','ui','mode')
 Expect 'shared appearance' @('shared/src/appearance.rs') $true @('full','windows','tsf','ui','mode')
-Expect 'profile templates require both interactions and UI' @('profiles/windows.ini','profiles/shanjie.ini') $true @('full','shared','windows','tsf','settings-ui','candidate-host')
+Expect 'profile templates require both interactions and UI' @('profiles/windows.ini','profiles/upstream.ini') $true @('full','shared','windows','tsf','settings-ui','candidate-host')
 Expect 'upstream pin' @('UPSTREAM.json') $true @('full')
 Expect 'build script' @('scripts/build.ps1') $true @('full')
 Expect 'verify script' @('scripts/verify.ps1') $true @('full')

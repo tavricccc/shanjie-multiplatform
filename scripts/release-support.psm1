@@ -41,7 +41,7 @@ function Copy-ReleasePackageInputs([string]$ProjectRoot,[string]$RuntimeRoot,[st
     foreach($name in 'UPSTREAM.json','README.md','Changelog.md','profiles','UPSTREAM-CHANGES.md','docs','MODEL-SOURCES.json','MODEL-CATALOG.json','安裝說明.txt'){
         Copy-ReleaseFiles "$ProjectRoot/$name" "$Destination/$name"
     }
-    foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-shanjie.cmd','settings.cmd','重新選擇鍵盤.cmd'){
+    foreach($name in 'install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'){
         Copy-ReleaseFiles "$ProjectRoot/scripts/$name" "$Destination/scripts/$name"
     }
 }
@@ -78,7 +78,7 @@ function New-ReleaseSnapshot([string]$ProjectRoot,[string]$SnapshotId,$Identity,
     if(!$current.clean -or !$Identity.clean -or $current.commit -cne $Identity.commit -or $current.version -cne $Identity.version){throw 'A release snapshot requires the unchanged, clean release source.'}
     $inputs=@('dist/x64/Featherkey.dll','dist/x86/Featherkey.dll','dist/tools','dist/ui','dist/data','dist/LICENSES','dist/setup',
         'UPSTREAM.json','README.md','Changelog.md','profiles','UPSTREAM-CHANGES.md','docs','MODEL-SOURCES.json','MODEL-CATALOG.json','安裝說明.txt')
-    $inputs+=@('install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-shanjie.cmd','settings.cmd','重新選擇鍵盤.cmd'|ForEach-Object{"scripts/$_"})
+    $inputs+=@('install.ps1','uninstall.ps1','install.cmd','uninstall.cmd','profiles.ps1','apply-profile.ps1','apply-windows.cmd','apply-upstream.cmd','settings.cmd','重新選擇鍵盤.cmd'|ForEach-Object{"scripts/$_"})
     foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){$inputs+="windows/target/$triple/release/featherkey_windows.lib"}
     if($CoreBundleRoot){foreach($triple in 'x86_64-pc-windows-msvc','i686-pc-windows-msvc'){$inputs+="windows/target/$triple/release/shanjie-reliability-check.exe"}}
     $before=Get-RelativeFileEntries -Root $ProjectRoot -Paths $inputs -RequirePaths

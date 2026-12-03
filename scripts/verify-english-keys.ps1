@@ -48,7 +48,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
    $folder=Join-Path $out "mode$($case[0])-layout$($case[2])-$($case[1])$suffix";if(Test-Path $folder){throw 'Use a fresh result directory'}
    New-Item -ItemType Directory "$folder/profile/Featherkey" -Force|Out-Null
    $preset=if($case[1] -eq 'mixed-words-shanjie'){'shanjie'}else{'windows'}
-   $text=(Get-Content "$root/profiles/$preset.ini" -Raw) -replace '(?m)^learning=.*','learning=0' -replace '(?m)^keyboard=.*',"keyboard=$($case[2])"
+   $text=(Get-Content "$root/profiles/$(if($preset -eq 'shanjie'){'upstream'}else{$preset}).ini" -Raw) -replace '(?m)^learning=.*','learning=0' -replace '(?m)^keyboard=.*',"keyboard=$($case[2])"
    $text=$text -replace '(?m)^mixed_input=.*',"mixed_input=$([int](($case[0]-band 1)-ne 0))" -replace '(?m)^enter_to_cursor=.*',"enter_to_cursor=$($case[3])"
    $text=$text -replace '(?m)^mixed_english_writing=.*',"mixed_english_writing=$mixedWriting"
    $text=$text -replace '(?m)^upstream_english=.*',"upstream_english=$([int](($case[0]-band 2)-ne 0))" -replace '(?m)^caps_lock_english=.*','caps_lock_english=0' -replace '(?m)^right_action=.*','right_action=none'
