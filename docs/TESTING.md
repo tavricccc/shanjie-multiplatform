@@ -82,7 +82,7 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | FULL | FULL 標籤的全部 x64 測試案例及產品建置 | PR、整合前完整 x64 驗收 |
 | RELEASE | x64 FULL、x86 TSF／混打／Rust 檢查、兩架構候選 host、輸入互動與 mode harness、WinUI 驗收和安裝包校驗 | 正式版發布前；beta 改由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補 `ctest --preset windows-x64|x86 -L ui -LE ci-safe`（`release.ui.*` 共 13 項） |
 
-影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host；安裝／解除安裝頁與更新服務（`ui/Setup/Update*`、`SetupRunner` 等、`SetupWindow`、`SetupVerifier`）只選 `release.ui.setup`。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／runtime log／WER 排除／registry snapshot／process wait 只選 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
+影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host；安裝／解除安裝頁與更新服務（`ui/Setup/Update*`、`SetupRunner` 等、`SetupWindow`、`SetupVerifier`）只選 `release.ui.setup`。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／安裝包 stub／runtime log／WER 排除／registry snapshot／process wait 只選 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
 
 上游未界定影響的 shared／TSF／profile 共用邏輯、模型、資料、依賴與未知路徑仍保守 FULL；保留需要的 UI／interaction 附加集合，避免把原本的未知 fallback 改成漏測。CMake 重構若仍在 Branch 差異內也會合理擴大，不能悄悄忽略；日常用 Worktree 或 Commit 明確限定範圍。CI 固定集合不使用影響規則。
 

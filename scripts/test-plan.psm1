@@ -94,7 +94,7 @@ function Get-VerificationImpact([string]$Path) {
         '^windows/src/(word_|dictionary_store|selection_)' {
             $full=$true;$labels=@('windows','tsf','word','ui');$reason='Unbounded dictionary/selection changes preserve FULL plus mapped word/settings checks.';break
         }
-        '^windows/src/installer(\.rs|/)|^windows/src/(runtime_log|wer|registry_snapshot|process_wait)\.rs$' {
+        '^windows/src/installer(\.rs|/)|^windows/src/(runtime_log|wer|registry_snapshot|process_wait|setup_bundle|bin/featherkey-setup)\.rs$' {
             $labels=@('windows');$reason='Installer, crash-report and diagnostic logic use the Windows unit suite.';break
         }
         '^windows/src/tsf/service\.rs$' {

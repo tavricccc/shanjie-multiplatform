@@ -52,6 +52,7 @@ Expect 'update service runs only the setup verifier' @('ui/Setup/UpdateService.c
 Expect 'setup window runs only the setup verifier' @('ui/SetupWindow.xaml','ui/Verification/SetupVerifier.cs') $false @('ui-setup')
 Expect 'quick setup is not the setup verifier' @('ui/Setup/QuickSetup.cs') $false @('settings-ui','candidate-host')
 Expect 'crash-report exclusions use the Windows unit suite' @('windows/src/wer.rs') $false @('windows')
+Expect 'setup bundle and its stub use the Windows unit suite' @('windows/src/setup_bundle.rs','windows/src/bin/featherkey-setup.rs') $false @('windows')
 Expect 'test planner changes run the selection self-tests' @('scripts/test-plan.psm1','scripts/test.ps1') $false @('test-framework')
 if($failures){throw "$failures selection case(s) failed."}
 Write-Host "PASS verification selection: $selectionCases cases, one CTest policy"

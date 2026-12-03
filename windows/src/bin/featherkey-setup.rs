@@ -144,7 +144,9 @@ fn scratch() -> Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
-    let folder = std::env::temp_dir().join(format!("ShanjieSetup-{:x}{stamp:x}", std::process::id()));
+    let temp = std::env::temp_dir();
+    setup_bundle::sweep_stale_scratch(&temp);
+    let folder = temp.join(format!("FeatherkeySetup-{:x}{stamp:x}", std::process::id()));
     fs::create_dir(&folder)?;
     Ok(folder)
 }

@@ -43,8 +43,16 @@ internal static class SetupVerifier
         {
             // Stable channel (default for a stable build) hides a newer beta; switching shows it and is remembered.
             body = $"[{Release("0.15.3", false)},{Release("0.15.4-beta.1", true)}]";
+            // Installers for the running or an older version, under either name, go; a newer download and other files stay.
+            string updates = Path.Combine(data[0], "updates");
+            Directory.CreateDirectory(updates);
+            string[] installed = ["Featherkey-Windows-Setup-0.15.3.exe", "Featherkey-Windows-Setup-0.15.3-beta.2.exe", "Shanjie-Windows-Setup-0.16.0.exe"];
+            string[] untouched = ["Featherkey-Windows-Setup-0.15.4-beta.1.exe", "Other-Windows-Setup-0.1.0.exe", "notes.txt"];
+            foreach (string name in installed.Concat(untouched)) File.WriteAllText(Path.Combine(updates, name), "");
             using (var service = new UpdateService("0.15.3", data[0], uri))
             {
+                Check(installed.All(name => !File.Exists(Path.Combine(updates, name))), "Installers for the installed version were kept");
+                Check(untouched.All(name => File.Exists(Path.Combine(updates, name))), "A newer download or an unrelated file was removed");
                 await service.CheckAsync(CancellationToken.None);
                 Check(service.Channel == UpdateChannel.Stable && service.State == UpdateState.UpToDate && service.Choices.Count == 0, "Stable channel offered a beta");
                 Check(service.SetChannel(UpdateChannel.Prerelease), "Channel could not be switched");

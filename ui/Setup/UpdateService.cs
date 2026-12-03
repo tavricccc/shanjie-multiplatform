@@ -59,7 +59,7 @@ internal sealed class UpdateService : IDisposable
         if (testSource != null && (testSource.Scheme != "http" || testSource.Host != "127.0.0.1"))
             throw new ArgumentException("測試來源必須是本機 HTTP 服務");
         Channel = LoadChannel();
-        RemoveLegacyDownloads();
+        RemoveInstalledDownloads();
         http = new(new HttpClientHandler { UseCookies = false, UseDefaultCredentials = false, AllowAutoRedirect = false });
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Shanjie-Windows/" + version);
         http.Timeout = TimeSpan.FromMinutes(10);
@@ -237,14 +237,22 @@ internal sealed class UpdateService : IDisposable
         return Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).Equals(hash, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>更名前的版本下載的安裝程式（Shanjie-Windows-Setup-*.exe）。執行到這裡代表已經更新過，不再需要。</summary>
-    void RemoveLegacyDownloads()
+    /// <summary>
+    /// 已經裝好的版本（或更舊）的安裝程式，包括更名前的 Shanjie-Windows-Setup-*.exe：更新完成後就用不到。
+    /// 比目前新、還沒安裝的下載留著。
+    /// </summary>
+    void RemoveInstalledDownloads()
     {
         if (!Directory.Exists(directory)) return;
-        foreach (string old in Directory.EnumerateFiles(directory, "Shanjie-Windows-Setup-*.exe"))
+        foreach (string file in Directory.EnumerateFiles(directory, "*-Windows-Setup-*.exe"))
         {
+            string name = Path.GetFileNameWithoutExtension(file);
+            int at = name.IndexOf("-Windows-Setup-", StringComparison.Ordinal);
+            string product = name[..at], version = name[(at + "-Windows-Setup-".Length)..];
+            if (product is not ("Featherkey" or "Shanjie") || !VersionFormat.IsMatch(version)) continue;
+            if (product == "Featherkey" && Compare(version, CurrentVersion) > 0) continue;
             // 剛完成的更新可能仍在執行那個安裝程式；下次開啟再刪。
-            try { File.Delete(old); } catch (IOException) { }
+            try { File.Delete(file); } catch (IOException) { }
         }
     }
 
@@ -252,7 +260,7 @@ internal sealed class UpdateService : IDisposable
     {
         // 只留這次下載的安裝程式。
         foreach (string old in Directory.EnumerateFiles(directory, "Featherkey-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
-        RemoveLegacyDownloads();
+        RemoveInstalledDownloads();
         readyPath = path; DownloadProgress = 1; Set(UpdateState.Ready);
     }
 

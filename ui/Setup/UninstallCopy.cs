@@ -8,7 +8,7 @@ namespace Shanjie_UI.Setup;
 /// </summary>
 internal static class UninstallCopy
 {
-    private const string Prefix = "ShanjieUninstall-";
+    private const string Prefix = "FeatherkeyUninstall-";
     private const string Marker = "shanjie-uninstall-copy.txt";
     private static string Root => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
     internal static bool Running => File.Exists(Path.Combine(Root, Marker));
