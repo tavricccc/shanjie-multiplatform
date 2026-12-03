@@ -82,8 +82,8 @@ pub unsafe fn register(module: HMODULE, remove: bool) -> Result<()> {
         )?;
         profiles.Register(&SERVICE)?;
         for (bit, id, description) in [
-            (1, STANDARD, "善解注音（標準）"),
-            (2, ETEN, "善解注音（倚天）"),
+            (1, STANDARD, "輕羽注音（標準）"),
+            (2, ETEN, "輕羽注音（倚天）"),
         ] {
             if mask & bit == 0 {
                 if previous & bit != 0 {

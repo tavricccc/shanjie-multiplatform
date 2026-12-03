@@ -1,9 +1,9 @@
-//! Single-file setup: 安裝善解.exe with the whole package appended. The package files are
+//! Single-file setup: 安裝輕羽注音.exe with the whole package appended. The package files are
 //! written as one stream of `path, size, bytes` records, cut into chunks compressed with the
 //! Windows LZMS compressor (cabinet.dll, no extra runtime), and closed by a fixed trailer.
 //! The setup window (ui\ and the manager in tools\) comes first, so it can open while the
 //! models and data are still being written. The extracted package is then verified again by
-//! shanjie-manager against SHA256SUMS.txt.
+//! featherkey-manager against SHA256SUMS.txt.
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -394,7 +394,7 @@ mod tests {
     }
     #[test]
     fn only_plain_relative_names_are_extracted() {
-        assert!(safe_relative("ui/Shanjie.UI.exe").is_ok());
+        assert!(safe_relative("ui/Featherkey.UI.exe").is_ok());
         for name in ["", "../x", "ui/../../x", "C:/Windows/x", "/x", "a.txt:stream"] {
             assert!(safe_relative(name).is_err(), "{name}");
         }

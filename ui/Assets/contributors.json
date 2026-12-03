@@ -1,6 +1,6 @@
 {
   "updatedAt": "2026-11-09",
-  "repository": "tavricccc/shanjie-multiplatform",
+  "repository": "tavricccc/featherkey",
   "revision": "85843a42551574925f99f78f44f701a8efd7264a",
   "contributors": [
     {
@@ -17,7 +17,7 @@
       "name": "Nyanako",
       "contributions": 315,
       "type": "User",
-      "summary": "原始善解注音引擎、輸入與選字演算法、詞庫與語言模型，以及上游評測與測試。",
+      "summary": "原始善解輸入法（BopoMola）引擎、輸入與選字演算法、詞庫與語言模型，以及上游評測與測試。",
       "avatar": "Nanako0129.png",
       "avatarSource": "https://avatars.githubusercontent.com/u/44753291?s=128&v=4",
       "role": "原作者"

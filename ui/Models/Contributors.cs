@@ -4,7 +4,7 @@ namespace Shanjie_UI.Models;
 internal sealed record Contributor(string Login, string Name, int Contributions, string Type, string Summary, string Avatar, string AvatarSource = "", string Role = "")
 {
     public Uri Profile => new($"https://github.com/{Login}");
-    public Uri Commits => new($"https://github.com/tavricccc/shanjie-multiplatform/commits?author={Login}");
+    public Uri Commits => new($"https://github.com/tavricccc/featherkey/commits?author={Login}");
     public Uri Portrait => new($"ms-appx:///Assets/Contributors/{Avatar}");
 }
 internal sealed record ContributorCatalog(string UpdatedAt, string Repository, string Revision, List<Contributor> Contributors);

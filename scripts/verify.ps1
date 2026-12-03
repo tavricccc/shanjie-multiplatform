@@ -67,12 +67,12 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
 
     if ($SmokeCase -in @('all','standard')) {
         $profileRoot = if ($ResultRoot) { Join-Path ([IO.Path]::GetFullPath($ResultRoot)) "standard-$Interaction" } else { Join-Path $root ("build/profile-tests/$Architecture/$Interaction/" + [guid]::NewGuid().ToString('N')) }
-        New-Item -ItemType Directory -Path "$profileRoot/Shanjie" -Force | Out-Null
-        Copy-Item "profiles/$Interaction.ini" "$profileRoot/Shanjie/profile.ini" -Force
+        New-Item -ItemType Directory -Path "$profileRoot/Featherkey" -Force | Out-Null
+        Copy-Item "profiles/$Interaction.ini" "$profileRoot/Featherkey/profile.ini" -Force
         # Force Standard and the chat profile (this harness is not a chat program); the desktop profile and learning stay untouched.
-        $profileText = (Get-Content "$profileRoot/Shanjie/profile.ini" -Raw) -replace '(?m)^keyboard=.*','keyboard=1' -replace '(?m)^ranking=.*','ranking=chat'
+        $profileText = (Get-Content "$profileRoot/Featherkey/profile.ini" -Raw) -replace '(?m)^keyboard=.*','keyboard=1' -replace '(?m)^ranking=.*','ranking=chat'
         if ($Interaction -eq 'windows') { $profileText = $profileText -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^right_action=.*','right_action=none' }
-        Set-Content "$profileRoot/Shanjie/profile.ini" $profileText -Encoding utf8NoBOM
+        Set-Content "$profileRoot/Featherkey/profile.ini" $profileText -Encoding utf8NoBOM
         $previousLocalAppData = $env:LOCALAPPDATA
         $previousHeadless = $env:SHANJIE_HEADLESS
         $previousTestProfile = $env:SHANJIE_TEST_PROFILE
@@ -82,11 +82,11 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
             $env:SHANJIE_TEST_PROFILE = '1'
             $env:SHANJIE_HEADLESS = if ($Visual) { $null } else { '1' }
             $start = Start-TestStage -Name 'Start isolated core process' -Category 'core.lifecycle'
-            try{$fixtureCore = Start-Process "$runtimeRoot/tools/shanjie-core.exe" -ArgumentList '--serve' -WindowStyle Hidden -PassThru;Complete-TestStage -Stage $start -Details @{ pid=$fixtureCore.Id; architecture=$Architecture; profile=$profileRoot }}
+            try{$fixtureCore = Start-Process "$runtimeRoot/tools/featherkey-core.exe" -ArgumentList '--serve' -WindowStyle Hidden -PassThru;Complete-TestStage -Stage $start -Details @{ pid=$fixtureCore.Id; architecture=$Architecture; profile=$profileRoot }}
             catch{Complete-TestStage -Stage $start -Status 'failed' -Details @{ architecture=$Architecture; profile=$profileRoot } -ErrorMessage $_.Exception.Message;throw}
-            Wait-TestCoreReady -CorePath "$runtimeRoot/tools/shanjie-core.exe" -OutputDirectory $profileRoot | Out-Null
+            Wait-TestCoreReady -CorePath "$runtimeRoot/tools/featherkey-core.exe" -OutputDirectory $profileRoot | Out-Null
 
-            $arguments = @("$runtimeRoot/$Architecture/Shanjie.dll")
+            $arguments = @("$runtimeRoot/$Architecture/Featherkey.dll")
             if ($Visual) { $arguments += '--visual' }
             elseif ($Interaction -eq 'shanjie') { $arguments += '--shanjie' }
             Invoke-Timed -Name 'Run TSF smoke regression' -Category 'tsf.smoke' -Details @{ architecture=$Architecture; interaction=$Interaction } -Action {
@@ -101,7 +101,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
                 try {
                     if(!$PayloadRoot){[IO.File]::WriteAllText($installation,'{"version":"verification-fixture","keyboards":3}')}
                     Invoke-Timed -Name 'Run pure Zhuyin TSF regression' -Category 'tsf.zhuyin-only' -Details @{architecture=$Architecture} -Action {
-                        & $harness "$runtimeRoot/$Architecture/Shanjie.dll" --zhuyin-only
+                        & $harness "$runtimeRoot/$Architecture/Featherkey.dll" --zhuyin-only
                         if($LASTEXITCODE){throw 'Pure Zhuyin TSF harness failed.'}
                     }
                 } finally {
@@ -115,7 +115,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
                 if ($fixtureCore) {
                     $stopStage = Start-TestStage -Name 'Stop isolated core process' -Category 'core.lifecycle'
                     $stop=$null;$stopExited=$false;$stopCode=$null;$stopError=$null
-                    try{$stop=Start-Process -FilePath "$runtimeRoot/tools/shanjie-core.exe" -ArgumentList '--stop' -WindowStyle Hidden -PassThru;$stopExited=$stop.WaitForExit(5000);$stopCode=if($stopExited){$stop.ExitCode}else{$null}}
+                    try{$stop=Start-Process -FilePath "$runtimeRoot/tools/featherkey-core.exe" -ArgumentList '--stop' -WindowStyle Hidden -PassThru;$stopExited=$stop.WaitForExit(5000);$stopCode=if($stopExited){$stop.ExitCode}else{$null}}
                     catch{$stopError=$_.Exception.Message}
                     if($stop -and !$stopExited){try{$stop.Kill();$stop.WaitForExit(5000)|Out-Null}catch{}}
                     $fixtureExited=$fixtureCore.WaitForExit(5000)
@@ -136,9 +136,9 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
     if ($SmokeCase -in @('all','cold') -and !$Visual) {
         $cold = if ($ResultRoot) { Join-Path ([IO.Path]::GetFullPath($ResultRoot)) "cold-module/$Architecture" } else { Join-Path $root "build/cold-tip/$Architecture" }
         New-Item -ItemType Directory -Path $cold -Force | Out-Null
-        Copy-Item "$runtimeRoot/$Architecture/Shanjie.dll" "$cold/Shanjie.dll" -Force
+        Copy-Item "$runtimeRoot/$Architecture/Featherkey.dll" "$cold/Featherkey.dll" -Force
         $coldProfile = if ($ResultRoot) { Join-Path ([IO.Path]::GetFullPath($ResultRoot)) 'cold' } else { $cold }
-        New-Item -ItemType Directory -Path "$coldProfile/Shanjie" -Force | Out-Null
+        New-Item -ItemType Directory -Path "$coldProfile/Featherkey" -Force | Out-Null
         $previousLocalAppData = $env:LOCALAPPDATA
         $previousHeadless = $env:SHANJIE_HEADLESS
         $previousTestProfile = $env:SHANJIE_TEST_PROFILE
@@ -148,7 +148,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
             # Keep the native channel enabled; it must remain hidden and avoid renderer initialization without candidates.
             $env:SHANJIE_HEADLESS = $null
             Invoke-Timed -Name 'Run model-free TSF activation and shortcut regression' -Category 'tsf.cold-start' -Details @{ architecture=$Architecture } -Action {
-                & $harness "$cold/Shanjie.dll" --cold-start
+                & $harness "$cold/Featherkey.dll" --cold-start
                 if ($LASTEXITCODE) { throw 'Model-free TSF activation/shortcut check failed.' }
             }
         } finally {

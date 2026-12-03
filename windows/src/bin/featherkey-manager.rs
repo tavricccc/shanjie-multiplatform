@@ -1,4 +1,4 @@
-use shanjie_windows::{
+use featherkey_windows::{
     installer::{self, progress, UserData},
     profile::{self, Result},
     wide,
@@ -16,7 +16,7 @@ fn elevate(action: &str) -> Result<()> {
         let executable = std::env::current_exe()?;
         let arguments = wide(&format!(
             "{action} --user-sid {}",
-            shanjie_windows::installation::user_sid()?
+            featherkey_windows::installation::user_sid()?
         ));
         let file = wide(&executable.to_string_lossy());
         let mut info = SHELLEXECUTEINFOW {
@@ -32,7 +32,7 @@ fn elevate(action: &str) -> Result<()> {
         let process = info.hProcess; // SHELLEXECUTEINFOW is packed on x86.
         // This thread may own Shell/TSF windows. Keep dispatching messages and
         // stop waiting after ten minutes without terminating an active install.
-        let waited = shanjie_windows::process_wait::wait_for_exit(
+        let waited = featherkey_windows::process_wait::wait_for_exit(
             process,
             std::time::Duration::from_secs(600),
         );
@@ -51,7 +51,7 @@ fn after_update() {
     let Ok(Some(binaries)) = installer::current_binaries() else {
         return;
     };
-    if let Err(error) = shanjie_windows::broker::retire_and_start(&binaries.join("data")) {
+    if let Err(error) = featherkey_windows::broker::retire_and_start(&binaries.join("data")) {
         eprintln!("常駐核心未能啟動：{error}");
     }
     if let Err(error) = profile::changed() {
@@ -85,7 +85,7 @@ fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|value| value == "--user-sid") {
         if args.get(at + 1).map(String::as_str)
-            != Some(shanjie_windows::installation::user_sid()?.as_str())
+            != Some(featherkey_windows::installation::user_sid()?.as_str())
         {
             return Err("請使用同一登入帳號提升權限，以便更新該帳號的輸入法清單。".into());
         }
@@ -93,11 +93,11 @@ fn run() -> Result<()> {
     // Validate the initiating account before touching its model folder, including
     // when install.cmd was launched directly with an elevated token.
     if args.iter().any(|a|a=="install") {
-        shanjie_windows::model_store::migrate_before_install()?;
+        featherkey_windows::model_store::migrate_before_install()?;
         // Only tidies the file; the core migrates on every read, so a failure here must not stop the install.
-        let profile=shanjie_windows::profile::path();
-        if let Err(error)=shanjie_windows::profile::upgrade_file(&profile) {eprintln!("設定檔未改寫成新格式：{error}");}
-        if let Err(error)=shanjie_windows::model_store::retire_unsupported(&profile) {eprintln!("未能檢查所選模型：{error}");}
+        let profile=featherkey_windows::profile::path();
+        if let Err(error)=featherkey_windows::profile::upgrade_file(&profile) {eprintln!("設定檔未改寫成新格式：{error}");}
+        if let Err(error)=featherkey_windows::model_store::retire_unsupported(&profile) {eprintln!("未能檢查所選模型：{error}");}
     }
     let explicit = if let Some(at) = args.iter().position(|value| value == "--keyboard") {
         Some(match args.get(at + 1).map(String::as_str) {
@@ -172,14 +172,14 @@ fn run() -> Result<()> {
             println!("PASS: {} verified package files, latest model only",files.len());
         }
         Some("install-status") => println!("{}", installer::status(&target)?),
-        Some("models") => println!("{}",serde_json::to_string(&shanjie_windows::model_store::scan())?),
+        Some("models") => println!("{}",serde_json::to_string(&featherkey_windows::model_store::scan())?),
         Some("model-prepare") => {
             let id=args.get(1).ok_or("請指定下載工作識別。")?;
-            println!("{}",serde_json::to_string(&shanjie_windows::model_store::prepare(id)?)?);
+            println!("{}",serde_json::to_string(&featherkey_windows::model_store::prepare(id)?)?);
         }
         Some("model-migrate") => {
             if std::env::var("SHANJIE_TEST_PROFILE").as_deref()!=Ok("1"){return Err("此命令僅供隔離驗證。".into());}
-            shanjie_windows::model_store::migrate_legacy(std::path::Path::new(args.get(1).ok_or("請指定來源。")?))?;
+            featherkey_windows::model_store::migrate_legacy(std::path::Path::new(args.get(1).ok_or("請指定來源。")?))?;
         }
         Some("apply-profile") => {
             let path=args.get(1).ok_or("請指定操作範本。")?;
@@ -205,7 +205,7 @@ fn run() -> Result<()> {
                 None=>announce("已取消解除安裝，沒有修改任何資料。",dialog),
             }
         }
-        _=>return Err("用法：shanjie-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard]；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
+        _=>return Err("用法：featherkey-manager [--elevate] install [--keyboard standard|eten|--choose-keyboard]；uninstall [--keep-user-data|--delete-user-data]；可加 --progress 管道；另支援 install-status、verify-package、apply-profile、profiles、refresh-runtime。".into()),
     }
     Ok(())
 }

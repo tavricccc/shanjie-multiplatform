@@ -104,7 +104,7 @@ function Get-RunCoverage([string]$Worktree,[datetime]$Started,[string]$Log,$Repo
     foreach($body in $texts){
         $crate=$null
         foreach($line in $body -split '\r?\n'){
-            if($line -match 'Running unittests .+[\\/](shanjie_shell|shanjie_windows)-[0-9a-f]+\.exe'){$crate=$Matches[1]}
+            if($line -match 'Running unittests .+[\\/](shanjie_shell|featherkey_windows)-[0-9a-f]+\.exe'){$crate=$Matches[1]}
             elseif($crate -and $line -match '^test (\S+) \.\.\. ok\s*$'){[void]$ids.Add("rust:$crate`:$($Matches[1])")}
             if($line -match '^TSF composition, caret, commit, cancel, candidates, and COM lifetime passed\s*$'){[void]$ids.Add('tsf:standard:x64:windows')}
             if($line -match '^PASS: activation and system shortcuts require no model or lexicon\s*$'){[void]$ids.Add('tsf:cold:x64')}
@@ -129,7 +129,7 @@ function Get-RunCoverage([string]$Worktree,[datetime]$Started,[string]$Log,$Repo
                 if($file.Directory.Name -match '^mode\d+-layout\d+-(.+)$'){
                     $scenario=$Matches[1]
                     $profile=@{}
-                    $profileFile=Get-Item -LiteralPath (Join-Path $file.Directory.FullName 'profile/Shanjie/profile.ini')
+                    $profileFile=Get-Item -LiteralPath (Join-Path $file.Directory.FullName 'profile/Featherkey/profile.ini')
                     $files.Add($profileFile)
                     foreach($line in Get-Content -LiteralPath $profileFile.FullName){if($line -match '^(\w+)=(.*)$'){$profile[$Matches[1]]=$Matches[2]}}
                     if((Get-Content -LiteralPath $file.FullName -Raw) -match 'PASS'){
@@ -258,7 +258,7 @@ $units.Stop()
     if($exit){throw "$Name failed with exit $exit; archived log: $artifactLog"}
     if(!$report){throw "$Name ended without a timing report: $reportFailure; archived log: $artifactLog"}
     if($coverageError){$measurements[$Name].status='not-comparable';throw "Coverage could not be read for $Name`: $coverageError"}
-    foreach($prefix in 'rust:shanjie_shell:','rust:shanjie_windows:','core:','english:','submission:','private:x64:compat:','private:x64:popup:','word:','tsf:standard:','tsf:cold:','tsf:zhuyin-only:','data:'){
+    foreach($prefix in 'rust:shanjie_shell:','rust:featherkey_windows:','core:','english:','submission:','private:x64:compat:','private:x64:popup:','word:','tsf:standard:','tsf:cold:','tsf:zhuyin-only:','data:'){
         if(!@($coverage | Where-Object { $_.StartsWith($prefix) }).Count){$measurements[$Name].status='not-comparable';throw "Coverage evidence is missing $prefix in $Name; the run is not comparable."}
     }
     Write-Host ("Benchmark {0}: {1:F3}s ({2:F2} minutes), {3} observed product cases." -f $Name,$watch.Elapsed.TotalSeconds,($watch.Elapsed.TotalSeconds/60),$coverage.Count)

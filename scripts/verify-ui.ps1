@@ -26,7 +26,7 @@ if (!$SkipCandidateHost) { foreach ($architecture in $Architecture) {
 $(Get-MsvcSetup $architecture)
 if errorlevel 1 exit /b 1
 cd /d "$root/build/native-$architecture"
-cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$root/tests/support" /I"$root/upstream/shanjie/core/include" "$root/tests/candidate_host_smoke.cpp" "$root/tests/support/candidate_host.cpp" "$root/tests/support/engine.cpp" "$root/windows/target/$(if ($architecture -eq 'x64') {'x86_64'} else {'i686'})-pc-windows-msvc/release/shanjie_windows.lib" /link /OUT:"$root/build/candidate-host-$architecture.exe" ole32.lib user32.lib gdi32.lib d2d1.lib dwrite.lib dwmapi.lib windowsapp.lib psapi.lib advapi32.lib bcrypt.lib ntdll.lib ws2_32.lib userenv.lib wer.lib
+cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$root/tests/support" /I"$root/upstream/shanjie/core/include" "$root/tests/candidate_host_smoke.cpp" "$root/tests/support/candidate_host.cpp" "$root/tests/support/engine.cpp" "$root/windows/target/$(if ($architecture -eq 'x64') {'x86_64'} else {'i686'})-pc-windows-msvc/release/featherkey_windows.lib" /link /OUT:"$root/build/candidate-host-$architecture.exe" ole32.lib user32.lib gdi32.lib d2d1.lib dwrite.lib dwmapi.lib windowsapp.lib psapi.lib advapi32.lib bcrypt.lib ntdll.lib ws2_32.lib userenv.lib wer.lib
 "@
     Set-Content "$root/build/native-$architecture/ui-smoke.cmd" $command -Encoding utf8NoBOM
     Invoke-Timed -Name "Compile candidate-host harness ($architecture)" -Category 'build.cpp.harness' -Details @{architecture=$architecture;source='tests/candidate_host_smoke.cpp'} -Action {
@@ -35,7 +35,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
     }
     }
         Invoke-Timed -Name "Native candidate-host harness ($architecture)" -Category 'ui.candidate-host' -Details @{architecture=$architecture} -Action {
-        & $candidateHarness "$RuntimeRoot/$architecture/Shanjie.dll" "$uiRoot/native/$architecture"
+        & $candidateHarness "$RuntimeRoot/$architecture/Featherkey.dll" "$uiRoot/native/$architecture"
         if ($LASTEXITCODE) { throw "$architecture WinUI IPC failed." }
     }
 } }
@@ -44,7 +44,7 @@ if ($CandidateHostOnly) { return }
 # Set isolation before XAML starts: the OS may load an installed IME before
 # OnLaunched sets its profile. Keep that IME's core in this process as well.
 function Invoke-UiFixture([string[]]$Arguments,[string]$WorkingDirectory="$RuntimeRoot/ui",[string]$ModelId,[switch]$GlassFailure) {
-    $start=[Diagnostics.ProcessStartInfo]::new("$RuntimeRoot/ui/Shanjie.UI.exe")
+    $start=[Diagnostics.ProcessStartInfo]::new("$RuntimeRoot/ui/Featherkey.UI.exe")
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
     $profile=[IO.Path]::Combine($Arguments[1],'profile')
     $null=New-Item -ItemType Directory -Path $profile -Force
@@ -76,8 +76,8 @@ if($Scenario -in 'all','startup'){
     foreach($phase in $startupPhases){
         if($phase -notin 'clean','reopen','different-directory','glass-fallback'){throw "Unknown startup phase: $phase"}
         $startupOutput=Join-Path $uiRoot "startup-$phase"
-        $null=New-Item -ItemType Directory -Path "$startupOutput/profile/Shanjie" -Force
-        if($phase -ne 'clean'){Copy-Item "$root/profiles/windows.ini" "$startupOutput/profile/Shanjie/profile.ini"}
+        $null=New-Item -ItemType Directory -Path "$startupOutput/profile/Featherkey" -Force
+        if($phase -ne 'clean'){Copy-Item "$root/profiles/windows.ini" "$startupOutput/profile/Featherkey/profile.ini"}
         $working=if($phase -eq 'different-directory'){$uiRoot}else{"$RuntimeRoot/ui"}
         Invoke-Timed -Name "WinUI startup ($phase)" -Category 'ui.startup' -Details @{architecture='x64';phase=$phase} -Action {
             # glass-fallback: the composition glass is unavailable (Windows 10 builds without it); the window still opens.
@@ -95,12 +95,12 @@ if($Scenario -in 'all','disabled'){
         [IO.File]::WriteAllText($installation,'{"version":"verification-fixture","keyboards":3}')
         foreach($keyboard in $Keyboards){
             $disabledOutput=Join-Path $uiRoot "disabled-keyboard-$keyboard"
-            $null=New-Item -ItemType Directory -Path "$disabledOutput/profile/Shanjie" -Force
+            $null=New-Item -ItemType Directory -Path "$disabledOutput/profile/Featherkey" -Force
             $fixture=Get-Content "$root/profiles/windows.ini" -Raw
             foreach($entry in @{keyboard=$keyboard;ranking='formal';mixed_input=1;upstream_english=0;shift_toggle=0;add_word=0;demote=0;learning=0;space_after_commit=1}.GetEnumerator()){
                 $fixture=$fixture -replace "(?m)^$($entry.Key)=.*","$($entry.Key)=$($entry.Value)"
             }
-            Set-Content "$disabledOutput/profile/Shanjie/profile.ini" $fixture -Encoding utf8NoBOM
+            Set-Content "$disabledOutput/profile/Featherkey/profile.ini" $fixture -Encoding utf8NoBOM
             foreach($phase in 'initial','reopen'){
                 Invoke-Timed -Name "WinUI disabled controls ($keyboard/$phase)" -Category 'ui.disabled' -Details @{architecture='x64';keyboard=$keyboard;phase=$phase} -Action {
                     . "$PSScriptRoot/preserve-output.ps1"
@@ -119,7 +119,7 @@ if($Scenario -in 'all','disabled'){
     if($Scenario -eq 'disabled'){return}
 }
 $modelOutput = Join-Path $uiRoot ('model-startup/' + [guid]::NewGuid().ToString('N'))
-$modelFolder = Join-Path $modelOutput 'profile/Shanjie/Models/fixture-model'
+$modelFolder = Join-Path $modelOutput 'profile/Featherkey/Models/fixture-model'
 New-Item -ItemType Directory -Path $modelFolder -Force | Out-Null
 Copy-Item "$RuntimeRoot/data/models/builtin/bigram.winmap","$RuntimeRoot/data/models/builtin/classes.sjc" $modelFolder
 $assets = (Get-Content "$root/MODEL-SOURCES.json" -Raw | ConvertFrom-Json).builtin.assets
@@ -127,7 +127,7 @@ $bigram = $assets | Where-Object role -eq 'bigram'; $classes = $assets | Where-O
 @{ id = 'fixture-model'; name = 'Fixture model'; model_release = $bigram.release; classes_release = $classes.release
    model_sha256 = $bigram.sha256; classes_sha256 = $classes.sha256; model_size = $bigram.size; classes_size = $classes.size
    map_sha256 = (Get-FileHash "$modelFolder/bigram.winmap" -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json | Set-Content "$modelFolder/model.json" -Encoding utf8NoBOM
-(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^model_id=.*','model_id=fixture-model' | Set-Content "$modelOutput/profile/Shanjie/profile.ini" -Encoding utf8NoBOM
+(Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^model_id=.*','model_id=fixture-model' | Set-Content "$modelOutput/profile/Featherkey/profile.ini" -Encoding utf8NoBOM
 foreach ($phase in 'first-open','reopen') {
     Invoke-Timed -Name "WinUI saved model startup ($phase)" -Category 'ui.model-startup' -Details @{phase=$phase;profile="$modelOutput/profile"} -Action {
         Invoke-UiFixture @('--verify-model-startup',$modelOutput,$phase)
@@ -141,9 +141,9 @@ foreach($fixture in $ModelFixtures){
     $id=$receipt.id
     if($id -notmatch '^bundle-[a-f0-9]{64}$'){throw 'Legacy fixture must preserve its immutable bundle ID.'}
     $legacyOutput=Join-Path $uiRoot "legacy-$id"
-    $null=New-Item -ItemType Directory -Path "$legacyOutput/profile/Shanjie/Models" -Force
-    Copy-Item -LiteralPath $fixture -Destination "$legacyOutput/profile/Shanjie/Models/$id" -Recurse
-    (Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^model_id=.*',"model_id=$id"|Set-Content "$legacyOutput/profile/Shanjie/profile.ini" -Encoding utf8NoBOM
+    $null=New-Item -ItemType Directory -Path "$legacyOutput/profile/Featherkey/Models" -Force
+    Copy-Item -LiteralPath $fixture -Destination "$legacyOutput/profile/Featherkey/Models/$id" -Recurse
+    (Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^model_id=.*',"model_id=$id"|Set-Content "$legacyOutput/profile/Featherkey/profile.ini" -Encoding utf8NoBOM
     foreach($phase in 'first-open','reopen'){
         Invoke-Timed -Name "WinUI legacy model ($id/$phase)" -Category 'ui.model-startup' -Details @{phase=$phase;model_id=$id} -Action {
             Invoke-UiFixture -Arguments @('--verify-model-startup',$legacyOutput,$phase) -ModelId $id
@@ -154,7 +154,7 @@ foreach($fixture in $ModelFixtures){
 # Quick Setup shows once: separate processes on one isolated profile, like reopening the settings and upgrading.
 $quickOutput = Join-Path $uiRoot ('quick-setup/' + [guid]::NewGuid().ToString('N'))
 foreach ($phase in 'first-open','reopen','after-upgrade') {
-    if ($phase -eq 'after-upgrade') { Set-Content "$quickOutput/profile/Shanjie/quick-setup.txt" 'shown 0.0.0-older' -Encoding utf8NoBOM }
+    if ($phase -eq 'after-upgrade') { Set-Content "$quickOutput/profile/Featherkey/quick-setup.txt" 'shown 0.0.0-older' -Encoding utf8NoBOM }
     Invoke-Timed -Name "WinUI Quick Setup persistence ($phase)" -Category 'ui.quick-setup' -Details @{phase=$phase;profile="$quickOutput/profile"} -Action {
         Invoke-UiFixture @('--verify-quick-setup',$quickOutput,$phase)
         $result = Get-Content "$quickOutput/result-$phase.txt" -Raw

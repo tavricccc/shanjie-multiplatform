@@ -2,7 +2,7 @@
 use std::io;
 use windows::core::{HRESULT, PCWSTR};
 
-const HOST: &str = "shanjie-core.exe";
+const HOST: &str = "featherkey-core.exe";
 #[link(name = "wer")]
 unsafe extern "system" {
     fn WerAddExcludedApplication(name: PCWSTR, all_users: i32) -> HRESULT;
@@ -23,7 +23,7 @@ pub fn protect_host() -> io::Result<()> {
 
 fn protect(name: &str, add: impl FnOnce(&str) -> io::Result<()>) -> io::Result<()> {
     if !name.eq_ignore_ascii_case(HOST) {
-        return Err(io::Error::other("WER policy is restricted to shanjie-core.exe"));
+        return Err(io::Error::other("WER policy is restricted to featherkey-core.exe"));
     }
     add(HOST)
 }
@@ -48,7 +48,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_our_host_gets_a_per_user_exclusion_and_failure_stops_startup() {
-        for name in ["notepad.exe", "Shanjie.dll", "other-core.exe"] {
+        for name in ["notepad.exe", "Featherkey.dll", "other-core.exe"] {
             assert!(protect(name, |_| panic!("must not change another application's policy")).is_err());
         }
         assert!(protect("SHANJIE-CORE.EXE", |name| { assert_eq!(name, HOST); Ok(()) }).is_ok());

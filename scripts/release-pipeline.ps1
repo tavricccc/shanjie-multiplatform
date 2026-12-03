@@ -30,7 +30,7 @@ if($Phase -eq 'Build'){
     & "$PSScriptRoot/build.ps1" -Architecture $Architecture -PackageTargetsOnly -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose:$CargoVerbose
     if($Architecture -eq 'x64'){& "$PSScriptRoot/prepare-licenses.ps1"}
     $triple=if($Architecture -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
-    $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/shanjie_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
+    $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/featherkey_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
     @{schema=1;architecture=$Architecture;source=$identity;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;files=(Get-RelativeFileEntries -Root $root -Paths $paths -RequirePaths)} |
         ConvertTo-Json -Depth 10 | Set-Content "$parallel/build-$Architecture.json" -Encoding utf8NoBOM
     & python "$PSScriptRoot/release_artifacts.py" pack "$parallel/build-$Architecture.tar" --root $root --paths @paths "build/parallel/build-$Architecture.json"

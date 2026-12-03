@@ -19,7 +19,7 @@ internal static class UninstallCopy
         string copy = Path.Combine(Path.GetTempPath(), Prefix + RandomNumberGenerator.GetHexString(16, true));
         CopyTree(AppContext.BaseDirectory, Path.Combine(copy, "ui"));
         Directory.CreateDirectory(Path.Combine(copy, "tools"));
-        File.Copy(SetupRunner.Manager, Path.Combine(copy, "tools", "shanjie-manager.exe"));
+        File.Copy(SetupRunner.Manager, Path.Combine(copy, "tools", "featherkey-manager.exe"));
         File.WriteAllText(Path.Combine(copy, Marker), Root);
         Process.Start(new ProcessStartInfo(Path.Combine(copy, "ui", Path.GetFileName(Environment.ProcessPath!)), "--uninstall") { UseShellExecute = false });
     }

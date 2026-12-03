@@ -30,8 +30,8 @@ if($LASTEXITCODE){throw 'Could not initialize the isolated guard fixture.'}
 $identity=Get-ReleaseIdentity $fixture
 $candidateId=[guid]::NewGuid().ToString('N')
 $candidateRoot=Join-Path $fixture "build/release-candidates/$candidateId"
-foreach($path in 'dist/x64/Shanjie.dll','dist/x86/Shanjie.dll','dist/tools/shanjie-core.exe','dist/tools/shanjie-word-helper.exe','dist/ui/Shanjie.UI.exe','dist/data/model','dist/LICENSES/license','dist/setup/安裝善解.exe','dist/setup/shanjie-pack.exe',
-    'windows/target/x86_64-pc-windows-msvc/release/shanjie_windows.lib','windows/target/i686-pc-windows-msvc/release/shanjie_windows.lib'){
+foreach($path in 'dist/x64/Featherkey.dll','dist/x86/Featherkey.dll','dist/tools/featherkey-core.exe','dist/tools/featherkey-word-helper.exe','dist/ui/Featherkey.UI.exe','dist/data/model','dist/LICENSES/license','dist/setup/安裝輕羽注音.exe','dist/setup/shanjie-pack.exe',
+    'windows/target/x86_64-pc-windows-msvc/release/featherkey_windows.lib','windows/target/i686-pc-windows-msvc/release/featherkey_windows.lib'){
     $file=Join-Path $fixture $path
     $null=New-Item -ItemType Directory -Path (Split-Path $file -Parent) -Force
     [IO.File]::WriteAllText($file,"synthetic guard fixture: $path")
@@ -48,7 +48,7 @@ finally{[IO.File]::WriteAllText("$fixture/source.txt",'accepted source')}
 if(!$rejected){throw 'A dirty worktree must not produce a commit-bound snapshot.'}
 $snapshot=New-ReleaseSnapshot $fixture $candidateId $identity
 if($snapshot.source.commit -cne $identity.commit -or $snapshot.source.version -cne $identity.version){throw 'Snapshot must bind both product architectures to the clean commit/version.'}
-$installer=Join-Path $candidateRoot 'Shanjie-Windows-Setup.exe'
+$installer=Join-Path $candidateRoot 'Featherkey-Windows-Setup.exe'
 $receiptRoot=Join-Path $fixture 'build/reports/release-fixture'
 $null=New-Item -ItemType Directory -Path $receiptRoot -Force
 $ctest=(Get-Command ctest -CommandType Application | Select-Object -First 1).Source
@@ -95,10 +95,10 @@ Reject-Permit 'passing parent without complete assertions' $missingSubcase
 $permit=New-ReleasePackagingPermit $fixture $permitPath $prepack
 # A later ordinary build changes dist. The candidate must still copy the tested
 # snapshot, not pick up the new DLL from this shared worktree output.
-[IO.File]::AppendAllText("$fixture/dist/x86/Shanjie.dll",'unrelated later build')
+[IO.File]::AppendAllText("$fixture/dist/x86/Featherkey.dll",'unrelated later build')
 Copy-ReleaseFiles $snapshot.runtime_root "$candidateRoot/package"
 Assert-ReleasePackageCopy $snapshot "$candidateRoot/package"
-if((Get-FileHash "$candidateRoot/package/x86/Shanjie.dll").Hash -ceq (Get-FileHash "$fixture/dist/x86/Shanjie.dll").Hash){throw 'Candidate used live dist instead of the tested snapshot.'}
+if((Get-FileHash "$candidateRoot/package/x86/Featherkey.dll").Hash -ceq (Get-FileHash "$fixture/dist/x86/Featherkey.dll").Hash){throw 'Candidate used live dist instead of the tested snapshot.'}
 $null=New-Item -ItemType Directory -Path $candidateRoot -Force
 [IO.File]::WriteAllText($installer,'synthetic installer; no Windows executable was run')
 $hash=(Get-FileHash -LiteralPath $installer).Hash.ToLowerInvariant()
@@ -126,7 +126,7 @@ Move-Item -LiteralPath $liveDist -Destination $savedDist
 if(Test-Path -LiteralPath $liveDist){throw 'Fresh export fixture must not have an existing dist directory.'}
 $null=Complete-ReleaseArtifact $fixture $reportPath
 $marker=Get-Content "$fixture/dist/release.json" -Raw|ConvertFrom-Json
-if(!$marker.local_release_verified -or $marker.installer_sha256 -cne $hash -or (Get-FileHash "$fixture/dist/Shanjie-Windows-Setup.exe").Hash.ToLowerInvariant() -cne $hash){throw 'Promotion must publish the exact accepted candidate and marker.'}
+if(!$marker.local_release_verified -or $marker.installer_sha256 -cne $hash -or (Get-FileHash "$fixture/dist/Featherkey-Windows-Setup.exe").Hash.ToLowerInvariant() -cne $hash){throw 'Promotion must publish the exact accepted candidate and marker.'}
 Copy-ReleaseFiles $savedDist $liveDist
 $null=Complete-ReleaseArtifact $fixture
 if((Get-Item -LiteralPath $reports[0].junit).LastWriteTimeUtc -ne $junitTime){throw 'Receipt reuse must not rerun tests.'}
@@ -168,7 +168,7 @@ try {
 }finally{[IO.File]::WriteAllText($reports[0].junit,$junitOriginal)}
 [IO.File]::WriteAllText("$fixture/source.txt",'changed source')
 try{Assert-Rejected 'dirty source' {param($r)}}finally{[IO.File]::WriteAllText("$fixture/source.txt",'accepted source')}
-foreach($file in @($installer,"$candidateRoot/package/x86/Shanjie.dll","$($snapshot.runtime_root)/x64/Shanjie.dll","$($snapshot.runtime_root)/x86/Shanjie.dll","$($snapshot.runtime_root)/tools/shanjie-core.exe","$($snapshot.runtime_root)/data/model","$($snapshot.root)/native/x86/shanjie_windows.lib","$($snapshot.root)/snapshot.json")){
+foreach($file in @($installer,"$candidateRoot/package/x86/Featherkey.dll","$($snapshot.runtime_root)/x64/Featherkey.dll","$($snapshot.runtime_root)/x86/Featherkey.dll","$($snapshot.runtime_root)/tools/featherkey-core.exe","$($snapshot.runtime_root)/data/model","$($snapshot.root)/native/x86/featherkey_windows.lib","$($snapshot.root)/snapshot.json")){
     $readOnly=(Get-Item -LiteralPath $file).IsReadOnly
     (Get-Item -LiteralPath $file).IsReadOnly=$false
     $bytes=[IO.File]::ReadAllBytes($file)

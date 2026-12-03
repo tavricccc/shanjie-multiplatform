@@ -145,7 +145,7 @@ try {
                 $output=Join-Path $resultRoot 'ui-models'
                 $profile=Join-Path $output 'profile'
                 $null=New-Item -ItemType Directory -Path $profile -Force
-                $start=[Diagnostics.ProcessStartInfo]::new("$($uiArguments.RuntimeRoot)/ui/Shanjie.UI.exe")
+                $start=[Diagnostics.ProcessStartInfo]::new("$($uiArguments.RuntimeRoot)/ui/Featherkey.UI.exe")
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
                 $start.WorkingDirectory="$($uiArguments.RuntimeRoot)/ui"
                 $start.Environment['LOCALAPPDATA']=$profile

@@ -77,7 +77,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             # RELEASE core-recovery cases run this probe; it is never packaged.
             $cargoArguments+=@('--lib','--bin','shanjie-reliability-check')
             if($Architecture -eq 'x64'){
-                foreach($tool in 'shanjie-manager','shanjie-core','shanjie-word-helper','shanjie-setup','shanjie-pack'){
+                foreach($tool in 'featherkey-manager','featherkey-core','featherkey-word-helper','featherkey-setup','shanjie-pack'){
                     $cargoArguments+=@('--bin',$tool)
                 }
             }
@@ -86,7 +86,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         & cargo @cargoArguments
         if ($LASTEXITCODE) { throw 'Rust Windows build failed.' }
     }
-    Copy-Item "$root/windows/target/$target/release/shanjie_windows.dll" "$output/Shanjie.dll" -Force
+    Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$output/Featherkey.dll" -Force
     if ($Architecture -eq 'x64' -and !$SkipSettings) {
         $uiOutput = [IO.Path]::GetFullPath((Join-Path $root 'dist/ui'))
         if ($uiOutput -ne [IO.Path]::Combine([IO.Path]::GetFullPath($root),'dist','ui')) { throw 'Unexpected UI output path.' }
@@ -100,7 +100,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             $uiKey = Get-ContentFingerprint -Root $root -Paths $uiSourcePaths -Values @($dotnetVersion,'Release','x64','dotnet publish')
             $uiCacheManifest = Join-Path $root 'build/ui-publish-cache.json'
             $existingUiPaths = @(if (Test-Path -LiteralPath $uiOutput) {
-                Get-ChildItem -LiteralPath $uiOutput -File -Recurse | Where-Object Name -ne 'shanjie_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
+                Get-ChildItem -LiteralPath $uiOutput -File -Recurse | Where-Object Name -ne 'featherkey_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
             })
             $uiPublishMiss = !(Test-ContentCache -Root $root -ManifestPath $uiCacheManifest -Key $uiKey -Paths $existingUiPaths)
             if ($uiPublishMiss) {
@@ -116,19 +116,19 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
         }
     }
     if ($Architecture -eq 'x64') {
-        if (Test-Path "$root/dist/ui") { Copy-Item "$root/windows/target/$target/release/shanjie_windows.dll" "$root/dist/ui" -Force }
+        if (Test-Path "$root/dist/ui") { Copy-Item "$root/windows/target/$target/release/featherkey_windows.dll" "$root/dist/ui" -Force }
         if (!$SkipSettings -and $uiPublishMiss) {
-            $publishedPaths = @(Get-ChildItem -LiteralPath "$root/dist/ui" -File -Recurse | Where-Object Name -ne 'shanjie_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) })
+            $publishedPaths = @(Get-ChildItem -LiteralPath "$root/dist/ui" -File -Recurse | Where-Object Name -ne 'featherkey_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) })
             Save-ContentCache -Root $root -ManifestPath $uiCacheManifest -Key $uiKey -Paths $publishedPaths
         }
         New-Item -ItemType Directory "$root/dist/tools" -Force | Out-Null
-        Copy-Item "$root/windows/target/$target/release/shanjie-manager.exe" "$root/dist/tools" -Force
-        Preserve-Output "$root/dist/tools/shanjie-core.exe"
-        Copy-Item "$root/windows/target/$target/release/shanjie-core.exe" "$root/dist/tools" -Force
-        Copy-Item "$root/windows/target/$target/release/shanjie-word-helper.exe" "$root/dist/tools" -Force
+        Copy-Item "$root/windows/target/$target/release/featherkey-manager.exe" "$root/dist/tools" -Force
+        Preserve-Output "$root/dist/tools/featherkey-core.exe"
+        Copy-Item "$root/windows/target/$target/release/featherkey-core.exe" "$root/dist/tools" -Force
+        Copy-Item "$root/windows/target/$target/release/featherkey-word-helper.exe" "$root/dist/tools" -Force
         # Package-root launcher for the WinUI setup window.
         New-Item -ItemType Directory "$root/dist/setup" -Force | Out-Null
-        Copy-Item "$root/windows/target/$target/release/shanjie-setup.exe" "$root/dist/setup/安裝善解.exe" -Force
+        Copy-Item "$root/windows/target/$target/release/featherkey-setup.exe" "$root/dist/setup/安裝輕羽注音.exe" -Force
         # Build-time only: appends the package to the setup stub for the single-file installer.
         Copy-Item "$root/windows/target/$target/release/shanjie-pack.exe" "$root/dist/setup" -Force
     }

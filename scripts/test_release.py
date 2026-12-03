@@ -12,8 +12,8 @@ class ReleaseArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source, output = root / 'source tree', root / 'restored tree'
-            paths = ['dist/setup/安裝善解.exe', 'dist/ui/語系 file.dll',
-                     'dist/data/models/builtin/model', 'native/x64/shanjie_windows.lib',
+            paths = ['dist/setup/安裝輕羽注音.exe', 'dist/ui/語系 file.dll',
+                     'dist/data/models/builtin/model', 'native/x64/featherkey_windows.lib',
                      'build/parallel/build-x64.json']
             expected = {}
             for index, name in enumerate(paths):
@@ -58,7 +58,7 @@ class ReleaseArtifactTests(unittest.TestCase):
 
 class FakeGitHub:
     def __init__(self):
-        self.repository = 'tavricccc/shanjie-multiplatform'
+        self.repository = 'tavricccc/featherkey'
         self.repository_id = 1418506561
         self.release = None
         self.extra = []
@@ -103,7 +103,7 @@ class FakeGitHub:
             'ui/Shanjie.UI.csproj': csproj,
         }
     def set_merged_pr(self, sha, head_sha, pr_number=138, base_ref='main', base_sha='c' * 40,
-                      head_ref='feat/sync-upstream-reading-refills', head_repository='HolyBearTW/shanjie-multiplatform',
+                      head_ref='feat/sync-upstream-reading-refills', head_repository='HolyBearTW/featherkey',
                       merged_at='2026-11-27T15:37:17Z'):
         head_files = self.files.setdefault(sha, {})
         for rel_path in ev.VERSION_FILES:
@@ -240,7 +240,7 @@ class ReleaseTests(unittest.TestCase):
                            prerelease=True, recommended_stable='0.16.0',
                            build_linux=False, notes='Public release notes')
         self.api = FakeGitHub()
-        self.package = self.folder / 'windows' / 'Shanjie-Windows-Setup.exe'
+        self.package = self.folder / 'windows' / 'Featherkey-Windows-Setup.exe'
         self.package.parent.mkdir()
         self.package.write_bytes(b'public installer fixture')
         self.package.with_suffix('.exe.sha256').write_text(f'{r.filehash(self.package)}  {self.package.name}\n', encoding='utf-8')
@@ -289,7 +289,7 @@ class ReleaseTests(unittest.TestCase):
         env = {
             'GITHUB_SHA': sha,
             'GITHUB_REF_NAME': 'main',  # Simulated branch, independent of the runner's checkout.
-            'GITHUB_REPOSITORY': 'tavricccc/shanjie-multiplatform',
+            'GITHUB_REPOSITORY': 'tavricccc/featherkey',
             'GH_TOKEN': 'synthetic-token',
             'GITHUB_OUTPUT': str(output_file),
         }
@@ -490,7 +490,7 @@ class ReleaseTests(unittest.TestCase):
                 self._run_plan_cli(repo_type, head_sha, ['--event-name', 'push', '--before', before_sha])
         self.assertEqual(self.api.writes, [])
     def test_github_download_artifact_strips_authorization_on_redirect(self):
-        client = r.GitHub('tavricccc/shanjie-multiplatform', 'secret-token')
+        client = r.GitHub('tavricccc/featherkey', 'secret-token')
         redirect_url = 'https://pipelines.actions.githubusercontent.com/signed-zip'
         captured_requests = []
         class FakeResponse(io.BytesIO):
@@ -509,7 +509,7 @@ class ReleaseTests(unittest.TestCase):
              mock.patch.object(r.urllib.request, 'urlopen', side_effect=fake_urlopen):
             data = client.download_artifact(15211522986)
         self.assertEqual(data, b'PK-zip-bytes')
-        self.assertEqual(captured_requests[0][1], 'https://api.github.com/repos/tavricccc/shanjie-multiplatform/actions/artifacts/15211522986/zip')
+        self.assertEqual(captured_requests[0][1], 'https://api.github.com/repos/tavricccc/featherkey/actions/artifacts/15211522986/zip')
         self.assertIn('Authorization', captured_requests[0][2])
         self.assertEqual(captured_requests[1][1], redirect_url)
         self.assertNotIn('Authorization', captured_requests[1][2])

@@ -24,7 +24,23 @@ mod transaction;
 mod update_task;
 pub const SERVICE: &str = "{8912696E-8A31-4DF3-A7BC-0261F3B6A147}";
 pub fn install_root() -> PathBuf {
-    PathBuf::from(std::env::var_os("ProgramFiles").expect("Program Files")).join("Shanjie")
+    PathBuf::from(std::env::var_os("ProgramFiles").expect("Program Files")).join(crate::brand::FOLDER)
+}
+/// Where builds before the rename installed. An update retires it once the new install is in place.
+pub fn legacy_root() -> PathBuf {
+    PathBuf::from(std::env::var_os("ProgramFiles").expect("Program Files")).join(crate::brand::LEGACY_FOLDER)
+}
+/// A registered DLL this installer may replace or remove: the current install's or the one from before the rename.
+fn owned_dll(dll: &Path, target: &Path) -> bool {
+    dll.starts_with(target) || dll.starts_with(legacy_root())
+}
+/// The recorded choices of this install, or of the one from before the rename that it updates.
+fn installed_state(target: &Path) -> Result<Option<crate::installation::Installed>> {
+    match crate::installation::load(target)? {
+        Some(state) => Ok(Some(state)),
+        None if target == install_root() => crate::installation::load(&legacy_root()),
+        None => Ok(None),
+    }
 }
 fn safe_tree(root: &Path) -> Result<()> {
     if root.exists() && fs::symlink_metadata(root)?.file_attributes() & 0x400 != 0 {
@@ -149,9 +165,9 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
         listed.push(relative.to_owned());
     }
     for required in [
-        "x64/Shanjie.dll",
-        "x86/Shanjie.dll",
-        "ui/Shanjie.UI.exe",
+        "x64/Featherkey.dll",
+        "x86/Featherkey.dll",
+        "ui/Featherkey.UI.exe",
         // The built-in model set of MODEL-SOURCES.json, as upstream's app carries it.
         "data/models/builtin/bigram.winmap",
         "data/models/builtin/classes.sjc",
@@ -171,9 +187,9 @@ pub fn verified_package(package: &Path) -> Result<Vec<PathBuf>> {
         "data/packs/beauty-add.tsv",
         "data/packs/meme-add.tsv",
         "data/mixed-words.tsv",
-        "tools/shanjie-manager.exe",
-        "tools/shanjie-core.exe",
-        "安裝善解.exe",
+        "tools/featherkey-manager.exe",
+        "tools/featherkey-core.exe",
+        "安裝輕羽注音.exe",
         // Copied beside the installed versions as launchers.
         "scripts/settings.cmd",
         "scripts/uninstall.cmd",
@@ -311,7 +327,10 @@ fn profiles_selected(mask: u32, remove: bool) -> Result<()> {
     }
     Ok(())
 }
-const APP_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Shanjie";
+const APP_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Featherkey";
+const LEGACY_APP_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Shanjie";
+/// The logon, update-check and cleanup tasks of builds before the rename.
+const LEGACY_TASKS: [&str; 3] = ["\\ShanjieCore", "\\ShanjieUpdateCheck", "\\ShanjieCleanup"];
 const RUN_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// Versions before the logon task started the core from this Run value; removing it keeps one launcher.
 unsafe fn remove_run_entry() -> Result<()> {
@@ -351,18 +370,18 @@ unsafe fn app_entry(target: &Path, binaries: &Path) -> Result<()> {
     .ok()?;
     let result = (|| -> Result<()> {
         for (name, value) in [
-            ("DisplayName", "善解輸入法".to_owned()),
+            ("DisplayName", crate::brand::NAME.to_owned()),
             ("DisplayVersion", env!("CARGO_PKG_VERSION").to_owned()),
             ("InstallLocation", target.to_string_lossy().into_owned()),
             (
                 "DisplayIcon",
-                format!("{},0", binaries.join("ui").join("Shanjie.UI.exe").display()),
+                format!("{},0", binaries.join("ui").join("Featherkey.UI.exe").display()),
             ),
             (
                 "UninstallString",
                 format!(
                     "\"{}\" --uninstall",
-                    binaries.join("ui").join("Shanjie.UI.exe").display()
+                    binaries.join("ui").join("Featherkey.UI.exe").display()
                 ),
             ),
         ] {
@@ -402,7 +421,7 @@ pub fn choose_keyboard(target: &Path, explicit: Option<u32>, choose: bool) -> Re
         return Ok(Some(mask));
     }
     if !choose {
-        if let Some(mask) = crate::installation::load(target)?
+        if let Some(mask) = installed_state(target)?
             .and_then(|state| state.keyboards)
             .filter(|mask| matches!(mask, 1 | 2))
         {
@@ -462,7 +481,11 @@ pub fn choose_keyboard(target: &Path, explicit: Option<u32>, choose: bool) -> Re
 /// What the setup window shows before installing. Reads only, so it runs unelevated.
 pub fn status(target: &Path) -> Result<serde_json::Value> {
     let locations = transaction::locations();
-    let app = crate::registry_snapshot::capture(locations[7].clone())?;
+    let mut app = crate::registry_snapshot::capture(locations[7].clone())?;
+    if app.tree.is_none() {
+        // An update from before the rename still counts as an update.
+        app = crate::registry_snapshot::capture(crate::registry_snapshot::Location::tree(false, KEY_WOW64_64KEY, LEGACY_APP_KEY))?;
+    }
     let installed = app
         .tree
         .as_ref()
@@ -481,7 +504,7 @@ pub fn status(target: &Path) -> Result<serde_json::Value> {
         "installed_version": installed,
         "target": target,
         // A damaged record is reported by the install itself; here it only hides the choice.
-        "keyboards": crate::installation::load(target).ok().flatten().and_then(|state| state.keyboards),
+        "keyboards": installed_state(target).ok().flatten().and_then(|state| state.keyboards),
         "registered64": crate::installation::registered(KEY_WOW64_64KEY)?,
         "registered32": crate::installation::registered(KEY_WOW64_32KEY)?,
         "listed": crate::installation::listed(&user),
@@ -510,7 +533,7 @@ pub fn install(
     for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
         if registry_dll(view)?
             .as_ref()
-            .is_some_and(|path| !path.starts_with(target))
+            .is_some_and(|path| !owned_dll(path, target))
         {
             return Err("既有善解 DLL 路徑超出安裝目錄。".into());
         }
@@ -521,7 +544,7 @@ pub fn install(
         .as_nanos();
     let version = format!(
         "{}-{stamp:x}",
-        &digest(&package.join("x64/Shanjie.dll"))?[..16]
+        &digest(&package.join("x64/Featherkey.dll"))?[..16]
     );
     let binaries = target.join("versions").join(&version);
     fs::create_dir_all(&binaries)?;
@@ -567,9 +590,10 @@ pub fn install(
     }
     // Only a fully validated transaction may retire an old version.
     progress::step("Cleanup", "started", "");
-    let left = retire_superseded(target, &version, &backup)?;
+    let mut left = retire_superseded(target, &version, &backup)?;
+    let empty = retire_legacy(target, &mut left)?;
     // A reinstall over an earlier uninstall replaces its cleanup with this one.
-    cleanup_task::schedule(&left.paths, &[])?;
+    cleanup_task::schedule(&left.paths, &empty)?;
     let pending = left.files;
     progress::step("Cleanup", "succeeded", "");
     Ok(Some(pending))
@@ -622,9 +646,11 @@ impl Leftover {
 
         let mut held = 0;
         for arch in ["x64", "x86", "arm64"] {
-            let dll = path.join(arch).join("Shanjie.dll");
-            if dll.exists() && fs::remove_file(&dll).is_err() {
-                held += 1;
+            for name in [crate::brand::DLL, crate::brand::LEGACY_DLL] {
+                let dll = path.join(arch).join(name);
+                if dll.exists() && fs::remove_file(&dll).is_err() {
+                    held += 1;
+                }
             }
         }
         if held == 0 {
@@ -681,6 +707,42 @@ fn retire_superseded(target: &Path, version: &str, current_backup: &Path) -> Res
     }
     left.files += purge_parked(target);
     Ok(left)
+}
+/// Retires an install from before the rename (`%ProgramFiles%\\Shanjie`) once this one is in place:
+/// its Installed Apps entry, scheduled tasks and files. Returns the folders to remove once empty;
+/// what open programs still hold is added to `left` for the cleanup task.
+fn retire_legacy(target: &Path, left: &mut Leftover) -> Result<Vec<PathBuf>> {
+    let legacy = legacy_root();
+    if legacy == target {
+        return Ok(Vec::new());
+    }
+    for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+        delete_key(HKEY_LOCAL_MACHINE, LEGACY_APP_KEY, view)?;
+    }
+    for task in LEGACY_TASKS {
+        logon_task::delete(task)?;
+    }
+    if !legacy.exists() {
+        return Ok(Vec::new());
+    }
+    safe_tree(&legacy)?;
+    let versions = legacy.join("versions");
+    safe_tree(&versions)?;
+    if versions.exists() {
+        for entry in fs::read_dir(&versions)? {
+            left.retire_version(&entry?.path())?;
+        }
+    }
+    for entry in fs::read_dir(&legacy)? {
+        let path = entry?.path();
+        if path != versions {
+            left.remove(&path)?;
+        }
+    }
+    let _ = fs::remove_dir(&versions);
+    let _ = fs::remove_dir(&legacy);
+    left.files += purge_parked(&legacy);
+    Ok(vec![versions, legacy])
 }
 fn delete_once_at_reboot(path: &Path) -> Result<()> {
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
@@ -902,7 +964,7 @@ unsafe fn holds_retired(pid: u32, current: &Path) -> bool {
         let path = PathBuf::from(String::from_utf16_lossy(&module.szExePath[..len]));
         if path
             .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("Shanjie.dll"))
+            .is_some_and(crate::brand::is_dll)
             && !path.starts_with(current)
         {
             retired = true;
@@ -934,7 +996,7 @@ pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
             if entry.file_name() == ".deleted_files" {
                 continue;
             }
-            let core = entry.path().join("tools/shanjie-core.exe");
+            let core = entry.path().join("tools/featherkey-core.exe");
             if core.exists() {
                 let _ = Command::new(core)
                     .arg("--stop")
@@ -952,8 +1014,8 @@ pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
     }
     for (arch, view) in [("x64", KEY_WOW64_64KEY), ("x86", KEY_WOW64_32KEY)] {
         if let Some(dll) = registry_dll(view)? {
-            if !dll.starts_with(target) {
-                return Err("註冊 DLL 路徑超出善解安裝目錄。".into());
+            if !owned_dll(&dll, target) {
+                return Err("註冊 DLL 路徑超出輕羽注音安裝目錄。".into());
             }
             if dll.exists() {
                 regsvr(&dll, arch, true)?;
@@ -1017,8 +1079,10 @@ pub fn uninstall(target: &Path, policy: UserData) -> Result<Option<usize>> {
     }
     let _ = fs::remove_dir(&versions);
     let _ = fs::remove_dir(target);
+    let mut empty = vec![versions, target.to_owned()];
+    empty.extend(retire_legacy(target, &mut left)?);
     // What open programs still hold goes at the next sign-in or restart, with the folders.
-    cleanup_task::schedule(&left.paths, &[versions, target.to_owned()])?;
+    cleanup_task::schedule(&left.paths, &empty)?;
     let mut pending = left.files + purge_parked(target);
     // A leftover exclusion is harmless; it must not stop the personal-data step.
     if let Err(error) = crate::wer::uninstall(pending != 0 || target.join("versions").exists()) {
@@ -1094,7 +1158,7 @@ mod tests {
         fs::create_dir_all(root.join("versions/1/tools")).unwrap();
         fs::write(root.join("versions/1/tools/a.exe"), b"a").unwrap();
         fs::write(root.join("installed.json"), b"{}").unwrap();
-        let locked = root.join("versions/1/Shanjie.dll");
+        let locked = root.join("versions/1/Featherkey.dll");
         fs::write(&locked, b"dll").unwrap();
         let readonly = root.join("versions/1/readonly.txt");
         fs::write(&readonly, b"r").unwrap();
@@ -1117,14 +1181,14 @@ mod tests {
             .join(format!("shanjie-retire-{}", std::process::id()))
             .join("versions/old");
         fs::create_dir_all(version.join("ui")).unwrap();
-        fs::write(version.join("ui/Shanjie.UI.exe"), b"ui").unwrap();
-        fs::write(version.join("Shanjie.dll"), b"dll").unwrap();
+        fs::write(version.join("ui/Featherkey.UI.exe"), b"ui").unwrap();
+        fs::write(version.join("Featherkey.dll"), b"dll").unwrap();
         let hold =
-            fs::OpenOptions::new().read(true).share_mode(1).open(version.join("Shanjie.dll")).unwrap();
+            fs::OpenOptions::new().read(true).share_mode(1).open(version.join("Featherkey.dll")).unwrap();
         let mut left = Leftover::default();
         left.remove(&version).unwrap();
         assert_eq!((left.files, left.paths), (1, vec![version.clone()]));
-        assert!(version.join("Shanjie.dll").exists() && !version.join("ui").exists());
+        assert!(version.join("Featherkey.dll").exists() && !version.join("ui").exists());
         drop(hold);
         fs::remove_dir_all(version.parent().unwrap().parent().unwrap()).unwrap();
     }
@@ -1136,15 +1200,15 @@ mod tests {
         for version in [&held, &free] {
             fs::create_dir_all(version.join("x64")).unwrap();
             fs::create_dir_all(version.join("tools")).unwrap();
-            fs::write(version.join("x64/Shanjie.dll"), b"dll").unwrap();
-            fs::write(version.join("tools/shanjie-core.exe"), b"core").unwrap();
+            fs::write(version.join("x64/Featherkey.dll"), b"dll").unwrap();
+            fs::write(version.join("tools/featherkey-core.exe"), b"core").unwrap();
         }
-        let hold = fs::OpenOptions::new().read(true).share_mode(1).open(held.join("x64/Shanjie.dll")).unwrap();
+        let hold = fs::OpenOptions::new().read(true).share_mode(1).open(held.join("x64/Featherkey.dll")).unwrap();
         let mut left = Leftover::default();
         left.retire_version(&held).unwrap();
         left.retire_version(&free).unwrap();
         assert_eq!((left.files, left.paths), (1, vec![held.clone()]));
-        assert!(held.join("tools/shanjie-core.exe").exists() && !free.exists());
+        assert!(held.join("tools/featherkey-core.exe").exists() && !free.exists());
         drop(hold);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1159,8 +1223,8 @@ mod tests {
         }
         let image = version.join("data/lexicon-core.sjlx");
         let model = version.join("data/model.winmap");
-        let resident = version.join("tools/shanjie-core.exe");
-        let dll = version.join("x64/Shanjie.dll");
+        let resident = version.join("tools/featherkey-core.exe");
+        let dll = version.join("x64/Featherkey.dll");
         for file in [&image, &model, &resident, &dll] {
             fs::write(file, b"fixture").unwrap();
         }
@@ -1184,18 +1248,18 @@ mod tests {
     fn parked_uninstalls_are_removed_but_other_archived_items_stay() {
         let parent = std::env::temp_dir().join(format!("shanjie-parked-{}", std::process::id()));
         let archive = parent.join(".deleted_files");
-        for name in ["18f2a3b4c5-Shanjie/versions", "18f2a3b4c6-Shanjie", "18f2a3b4c7-Other", "note-Shanjie"] {
+        for name in ["18f2a3b4c5-Featherkey/versions", "18f2a3b4c6-Featherkey", "18f2a3b4c7-Other", "note-Featherkey"] {
             fs::create_dir_all(archive.join(name)).unwrap();
         }
-        assert_eq!(purge_parked(&parent.join("Shanjie")), 0);
+        assert_eq!(purge_parked(&parent.join("Featherkey")), 0);
         let mut left: Vec<_> =
             fs::read_dir(&archive).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
-        assert_eq!(left, ["18f2a3b4c7-Other", "note-Shanjie"]);
+        assert_eq!(left, ["18f2a3b4c7-Other", "note-Featherkey"]);
         for name in left {
             fs::remove_dir(archive.join(name)).unwrap();
         }
-        assert_eq!(purge_parked(&parent.join("Shanjie")), 0);
+        assert_eq!(purge_parked(&parent.join("Featherkey")), 0);
         assert!(!archive.exists());
         fs::remove_dir(&parent).unwrap();
     }

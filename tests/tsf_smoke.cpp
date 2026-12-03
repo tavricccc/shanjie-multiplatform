@@ -276,7 +276,7 @@ int wmain(int argc, wchar_t** argv) {
         wchar_t isolated[8]{}, local[MAX_PATH]{};
         require(GetEnvironmentVariableW(L"SHANJIE_TEST_PROFILE",isolated,8) && std::wstring(isolated)==L"1",1200);
         require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH),1201);
-        auto profile=std::wstring(local)+L"/Shanjie/profile.ini";
+        auto profile=std::wstring(local)+L"/Featherkey/profile.ini";
         require(WritePrivateProfileStringW(L"candidates",L"space_operates",L"1",profile.c_str()),1202);
         require(WritePrivateProfileStringW(L"candidates",L"up_cycles",L"1",profile.c_str()),1203);
         require(WritePrivateProfileStringW(L"input",L"space_commits",L"1",profile.c_str()),1204);
@@ -403,7 +403,7 @@ int wmain(int argc, wchar_t** argv) {
         require(store->text == candidateSpace && noCandidates(),506);
         press(VK_ESCAPE,507); require(store->text == beforeSpaces,509);
         wchar_t local[32768]; GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-        auto profile = std::wstring(local) + L"/Shanjie/profile.ini";
+        auto profile = std::wstring(local) + L"/Featherkey/profile.ini";
         {
             // Keypad literals: compose with pending text, while 1–9 still select an open list.
             BOOL idle = FALSE; require(SUCCEEDED(keys->OnTestKeyDown(context.Get(),VK_NUMPAD1,0,&idle)) && idle,900);
@@ -491,7 +491,7 @@ int wmain(int argc, wchar_t** argv) {
         localNotify(L"Shanjie.ProfileChanged.v2");
         press(VK_DOWN,171); require(!noCandidates(),173);
         ComPtr<ITfThreadFocusSink> focus; require(SUCCEEDED(service.As(&focus)),174);
-        std::wstring folder = std::wstring(local) + L"\\Shanjie";
+        std::wstring folder = std::wstring(local) + L"\\Featherkey";
         CharUpperBuffW(folder.data(),(DWORD)folder.size()); std::replace(folder.begin(),folder.end(),L'\\',L'_');
         auto mutexName = L"Local\\ShanjieLearning-" + folder;
         HANDLE ready = CreateEventW(nullptr,TRUE,FALSE,nullptr), release = CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -622,7 +622,7 @@ int wmain(int argc, wchar_t** argv) {
         require(SUCCEEDED(keys->OnKeyDown(context.Get(),VK_TAB,0,&tabEaten)) && !tabEaten,1051);
         require(store->text.size()==beforeTab.size()+1 && store->text.find(L'你')!=std::wstring::npos,1052);
         wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-        auto profile=std::wstring(local)+L"/Shanjie/profile.ini";
+        auto profile=std::wstring(local)+L"/Featherkey/profile.ini";
         for(auto action:{L"none",L"page",L"expand"}) {
             require(WritePrivateProfileStringW(L"candidates",L"right_action",action,profile.c_str()),1024);
             localNotify(L"Shanjie.ProfileChanged.v2");
@@ -646,7 +646,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (!visual && !original) {
         wchar_t local[32768]; GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-        auto profile=std::wstring(local)+L"/Shanjie/profile.ini";
+        auto profile=std::wstring(local)+L"/Featherkey/profile.ini";
         // The baseline commits must not teach a competing word to later cases.
         require(WritePrivateProfileStringW(L"input",L"learning",L"0",profile.c_str()),1116);
         localNotify(L"Shanjie.ProfileChanged.v2");

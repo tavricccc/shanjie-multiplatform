@@ -27,8 +27,8 @@ internal sealed record UpdateRelease(string Version, string Notes, DateTimeOffse
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
-    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/tavricccc/shanjie-multiplatform/releases?per_page=30");
-    internal const string Package = "Shanjie-Windows-Setup.exe";
+    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/tavricccc/featherkey/releases?per_page=30");
+    internal const string Package = "Featherkey-Windows-Setup.exe";
     readonly HttpClient http;
     readonly Uri source;
     readonly string directory;
@@ -104,8 +104,8 @@ internal sealed class UpdateService : IDisposable
     /// <summary>X.Y.Z，或測試版的 X.Y.Z-beta.N。</summary>
     static readonly Regex VersionFormat = new(@"^\d+\.\d+\.\d+(-beta\.\d+)?$", RegexOptions.CultureInvariant);
 
-    internal static string DataFolder() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shanjie");
+    /// <summary>The user data folder as the native side resolves it, which also moves one from before the rename.</summary>
+    internal static string DataFolder() => Path.GetDirectoryName(Models.ProfileStore.Path)!;
 
     /// <summary>
     /// 依 semver 比較；a 比 b 新回傳正數。先逐段比 X.Y.Z；數字相同時，沒有後綴的正式版比有後綴的測試版新，
@@ -199,7 +199,7 @@ internal sealed class UpdateService : IDisposable
     async Task DownloadCore(CancellationToken token)
     {
         Directory.CreateDirectory(directory);
-        string target = Path.Combine(directory, $"Shanjie-Windows-Setup-{Latest!.Version}.exe"), partial = target + ".partial";
+        string target = Path.Combine(directory, $"Featherkey-Windows-Setup-{Latest!.Version}.exe"), partial = target + ".partial";
         readyPath = null; DownloadProgress = 0; Set(UpdateState.Downloading);
         try
         {
@@ -239,7 +239,7 @@ internal sealed class UpdateService : IDisposable
     void Ready(string path)
     {
         // 只留這次下載的安裝程式。
-        foreach (string old in Directory.EnumerateFiles(directory, "Shanjie-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
+        foreach (string old in Directory.EnumerateFiles(directory, "Featherkey-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
         readyPath = path; DownloadProgress = 1; Set(UpdateState.Ready);
     }
 

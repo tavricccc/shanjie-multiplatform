@@ -91,7 +91,7 @@ Check-Rule ($docs.Skip -and !$docs.Labels.Count -and $docs.AdditionalVerificatio
 Check-Rule (@(Get-AdditionalVerificationPlan -Paths @('README.md') -Labels @()).Count -eq 0) 'Ordinary documentation has no supplemental test request'
 Check-Rule ((Get-AdditionalVerificationPlan -Paths @('scripts/measure-engine.ps1') -Labels @('full')|Where-Object id -eq 'engine-measurement-tool').kind -eq 'optional') 'Changing the measurement tool alone is an optional sample collection'
 
-$manager=Select-VerificationPlan @('windows/src/bin/shanjie-manager.rs')
+$manager=Select-VerificationPlan @('windows/src/bin/featherkey-manager.rs')
 Check-Rule (@($manager.AdditionalVerification|Where-Object id -eq 'manager-binary-coverage').Count -eq 1) 'Manager command changes expose the --lib and after-update coverage boundary'
 $completion=Get-VerificationCompletion AFFECTED passed $latency $false
 Check-Rule ($completion.status -eq 'follow-up-required' -and $completion.follow_up_required -and @($completion.pending|Where-Object id -eq 'engine-latency').Count -eq 1) 'Passing selected tests cannot hide required latency follow-up'

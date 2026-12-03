@@ -17,7 +17,7 @@
   <mp:PhoneIdentity PhoneProductId="00E35CD2-68A4-4354-BC3E-1E65EDE35D1E" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
   <Properties>
-    <DisplayName>Shanjie.UI</DisplayName>
+    <DisplayName>Featherkey.UI</DisplayName>
     <PublisherDisplayName>AppPublisher</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <uap10:PackageIntegrity>
@@ -39,8 +39,8 @@
       Executable="$targetnametoken$.exe"
       EntryPoint="$targetentrypoint$">
       <uap:VisualElements
-        DisplayName="Shanjie.UI"
-        Description="Shanjie.UI"
+        DisplayName="Featherkey.UI"
+        Description="Featherkey.UI"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">

@@ -3,7 +3,7 @@ using Shanjie_UI.Setup;
 using Windows.Graphics;
 namespace Shanjie_UI.Verification;
 
-/// <summary>Offscreen check of the setup pages. Never starts shanjie-manager or touches the install.</summary>
+/// <summary>Offscreen check of the setup pages. Never starts featherkey-manager or touches the install.</summary>
 internal static class SetupVerifier
 {
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidDataException(message); }
@@ -34,8 +34,8 @@ internal static class SetupVerifier
         });
         string Release(string tag, bool pre) => $$"""
             {"draft":false,"tag_name":"v{{tag}}","prerelease":{{(pre ? "true" : "false")}},"body":"","published_at":"2026-01-01T00:00:00Z","html_url":"http://127.0.0.1:{{port}}/r/{{tag}}",
-             "assets":[{"name":"Shanjie-Windows-Setup.exe","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/exe"},
-                       {"name":"Shanjie-Windows-Setup.exe.sha256","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/sha"}]}
+             "assets":[{"name":"Featherkey-Windows-Setup.exe","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/exe"},
+                       {"name":"Featherkey-Windows-Setup.exe.sha256","size":1,"browser_download_url":"http://127.0.0.1:{{port}}/a/{{tag}}/sha"}]}
             """;
         string[] data = [Path.Combine(Path.GetTempPath(), "shanjie-channel-" + Guid.NewGuid().ToString("N")), Path.Combine(Path.GetTempPath(), "shanjie-channel-" + Guid.NewGuid().ToString("N"))];
         var uri = new Uri($"http://127.0.0.1:{port}/");
@@ -131,9 +131,9 @@ internal static class SetupVerifier
         }
         finally { File.Delete(invalidNotes); }
 
-        var upgrade = SetupStatus.Parse("""{"installed_version":"0.11.0","keyboards":2,"listed":2,"package_version":"0.12.0","registered32":2,"registered64":2,"target":"C:\\Program Files\\Shanjie"}""");
-        Check(upgrade.Installed && upgrade.SuggestedKeyboard == 2 && upgrade.Target == @"C:\Program Files\Shanjie", "Install status parsing failed");
-        var fresh = SetupStatus.Parse("""{"installed_version":null,"keyboards":null,"listed":0,"package_version":"0.12.0","registered32":0,"registered64":0,"target":"C:\\Program Files\\Shanjie"}""");
+        var upgrade = SetupStatus.Parse("""{"installed_version":"0.11.0","keyboards":2,"listed":2,"package_version":"0.12.0","registered32":2,"registered64":2,"target":"C:\\Program Files\\Featherkey"}""");
+        Check(upgrade.Installed && upgrade.SuggestedKeyboard == 2 && upgrade.Target == @"C:\Program Files\Featherkey", "Install status parsing failed");
+        var fresh = SetupStatus.Parse("""{"installed_version":null,"keyboards":null,"listed":0,"package_version":"0.12.0","registered32":0,"registered64":0,"target":"C:\\Program Files\\Featherkey"}""");
         Check(!fresh.Installed && fresh.SuggestedKeyboard == 1, "Fresh install status parsing failed");
         Check(SetupStatus.Parse("""{"package_version":"0.12.0","listed":1,"registered64":1,"registered32":0}""").KeyboardSummary.Contains("不一致"), "Inconsistent registration was not reported");
         Check(SetupEvent.Parse("""{"stage":"Copy","status":"running","done":25,"total":600}""") is { Done: 25, Total: 600 }, "Progress line parsing failed");
@@ -186,7 +186,7 @@ internal static class SetupVerifier
             install.Apply(SetupEvent.Parse("""{"stage":"Copy","status":"succeeded","message":""}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Validate","status":"failed","message":"x64 安裝註冊校驗失敗。"}""")!);
             install.Apply(SetupEvent.Parse("""{"stage":"Rollback","status":"started","message":""}""")!);
-            install.Finish(new(SetupOutcome.Failed, "安裝未完成，已回復安裝前狀態：x64 安裝註冊校驗失敗。\n紀錄：C:\\Program Files\\Shanjie\\.installer-recovery\\1"));
+            install.Finish(new(SetupOutcome.Failed, "安裝未完成，已回復安裝前狀態：x64 安裝註冊校驗失敗。\n紀錄：C:\\Program Files\\Featherkey\\.installer-recovery\\1"));
             Check(steps.Any(s => s.Stage == "Rollback" && s.State == StepState.Failed) && install.PrimaryForVerification == "關閉", "Failed install page failed");
             await VisualVerifier.Capture(install.CaptureElement, Path.Combine(output, $"setup-failed-{suffix}.png"));
 

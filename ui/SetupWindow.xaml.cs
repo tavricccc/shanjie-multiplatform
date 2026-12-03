@@ -6,7 +6,7 @@ using Shanjie_UI.Setup;
 using Windows.Graphics;
 namespace Shanjie_UI;
 
-/// <summary>Install (from the package) or uninstall (from the installed copy) front end for shanjie-manager.</summary>
+/// <summary>Install (from the package) or uninstall (from the installed copy) front end for featherkey-manager.</summary>
 public sealed partial class SetupWindow : UserControl
 {
     internal enum Page { Welcome, Keyboard, Uninstall, Progress, Done }

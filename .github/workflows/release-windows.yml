@@ -345,8 +345,8 @@ jobs:
         with:
           name: windows-package-parallel-${{ github.run_attempt }}
           path: |
-            dist/Shanjie-Windows-Setup.exe
-            dist/Shanjie-Windows-Setup.exe.sha256
+            dist/Featherkey-Windows-Setup.exe
+            dist/Featherkey-Windows-Setup.exe.sha256
             dist/release-source.json
           if-no-files-found: error
           retention-days: 7

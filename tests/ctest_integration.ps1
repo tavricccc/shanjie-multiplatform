@@ -94,19 +94,19 @@ foreach($Level in 'AFFECTED','FULL','RELEASE'){
 $source=Join-Path $ResultRoot 'tools-source'
 $destination=Join-Path $ResultRoot 'tools-copy'
 $null=New-Item -ItemType Directory -Path $source -Force
-[IO.File]::WriteAllText("$source/shanjie-core.exe",'core fixture')
+[IO.File]::WriteAllText("$source/featherkey-core.exe",'core fixture')
 [IO.File]::WriteAllText("$source/old-tool.exe",'retired fixture')
 Copy-TestTools $source $destination
 Check (!((Get-Item $destination).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Fixture tools are real copies'
-Check ((Get-FileHash "$source/shanjie-core.exe").Hash -eq (Get-FileHash "$destination/shanjie-core.exe").Hash) 'Private tool copy preserves bytes'
+Check ((Get-FileHash "$source/featherkey-core.exe").Hash -eq (Get-FileHash "$destination/featherkey-core.exe").Hash) 'Private tool copy preserves bytes'
 $stamp=[datetime]::SpecifyKind([datetime]'2001-01-01',[DateTimeKind]::Utc)
-[IO.File]::SetLastWriteTimeUtc("$destination/shanjie-core.exe",$stamp)
+[IO.File]::SetLastWriteTimeUtc("$destination/featherkey-core.exe",$stamp)
 Copy-TestTools $source $destination
-Check ((Get-Item "$destination/shanjie-core.exe").LastWriteTimeUtc -eq $stamp) 'Identical private tools are not recopied'
-[IO.File]::WriteAllText("$source/shanjie-core.exe",'changed core fixture')
+Check ((Get-Item "$destination/featherkey-core.exe").LastWriteTimeUtc -eq $stamp) 'Identical private tools are not recopied'
+[IO.File]::WriteAllText("$source/featherkey-core.exe",'changed core fixture')
 Move-Item "$source/old-tool.exe" "$ResultRoot/retired-tool.exe"
 Copy-TestTools $source $destination
-Check ((Get-Content "$destination/shanjie-core.exe" -Raw) -eq 'changed core fixture') 'Changed tools invalidate the copy'
+Check ((Get-Content "$destination/featherkey-core.exe" -Raw) -eq 'changed core fixture') 'Changed tools invalidate the copy'
 Check (!(Test-Path "$destination/old-tool.exe")) 'Retired tools leave the active fixture directory'
 
 # A successful core result must invalidate on every input category, including the retained logs.

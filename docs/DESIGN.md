@@ -161,7 +161,7 @@ components:
 
 ### 解除安裝詢問
 
-一般入口為 `Shanjie.UI.exe --uninstall` 的 WinUI 畫面，預設勾選「保留個人詞庫與選字學習」；另一選項是「一併移除個人詞庫、學習與設定」，明示直接刪除且無法復原。開始執行前可取消，實際移除由 manager 經 UAC 執行。來源：`ui/SetupWindow.xaml`。命令列沒有指定資料處理選項時，manager 另有「是／否／取消」的原生確認框（`windows/src/installer.rs`）。
+一般入口為 `Featherkey.UI.exe --uninstall` 的 WinUI 畫面，預設勾選「保留個人詞庫與選字學習」；另一選項是「一併移除個人詞庫、學習與設定」，明示直接刪除且無法復原。開始執行前可取消，實際移除由 manager 經 UAC 執行。來源：`ui/SetupWindow.xaml`。命令列沒有指定資料處理選項時，manager 另有「是／否／取消」的原生確認框（`windows/src/installer.rs`）。
 
 ## Do's and Don'ts
 

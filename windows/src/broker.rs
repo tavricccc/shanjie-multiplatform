@@ -132,7 +132,7 @@ pub(crate) fn elevated() -> bool {
     }
 }
 fn executable(data: &Path) -> PathBuf {
-    data.parent().unwrap_or(data).join("tools/shanjie-core.exe")
+    data.parent().unwrap_or(data).join("tools").join(crate::brand::CORE)
 }
 fn endpoint(data: &Path) -> io::Result<String> {
     // Hash the path and contents of the same opened file. The NT identity works
@@ -385,9 +385,9 @@ fn stop_retired(path: &str, current: &Path) -> io::Result<()> {
         }
         PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]))
     };
-    // Only Shanjie cores, never the current one or an unrelated server on a similar name.
+    // Only our cores (also one from before the rename), never the current one or an unrelated server on a similar name.
     let image_identity=identity::path(&image)?;
-    if image.file_name().is_none_or(|n| !n.eq_ignore_ascii_case("shanjie-core.exe"))
+    if image.file_name().is_none_or(|n| !crate::brand::is_core(n))
         || image_identity == current
     {
         return Ok(());

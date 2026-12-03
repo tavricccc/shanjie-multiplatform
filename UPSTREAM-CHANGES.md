@@ -35,7 +35,7 @@ Windows 的過期 Engine、已完成預載與重建結果沿用既有背景釋�
 
 上游 learning status getter 已接到 Windows Snapshot、Named Pipe、候選提示、語言列及設定頁。學習暫停在 TSF 讀前文之前判斷 Windows scope、原生密碼欄位與宿主名稱，並在 local／resident 核心清除舊前文及過期語意工作；不改使用者設定或學習檔格式。這是對應 Windows 邊界的移植，並非直接複製 macOS API 或 bundle ID。
 
-自有 `shanjie-core.exe` 啟動先套用 HKCU 的 WER 排除，失敗則沿用上游拒絕啟動政策；不對載入 TIP 的第三方 App 設定 WER。排除不隨程序退出而刪除，以供同名舊版本繼續使用。完全移除安裝目錄時移除排除；仍有在用舊版或待清理檔案時保留，後續檔案清理不以 SYSTEM 的 HKCU 代替原使用者刪除。測試身分使用隔離 backend，不修改實際 WER 政策。
+自有 `featherkey-core.exe` 啟動先套用 HKCU 的 WER 排除，失敗則沿用上游拒絕啟動政策；不對載入 TIP 的第三方 App 設定 WER。排除不隨程序退出而刪除，以供同名舊版本繼續使用。完全移除安裝目錄時移除排除；仍有在用舊版或待清理檔案時保留，後續檔案清理不以 SYSTEM 的 HKCU 代替原使用者刪除。測試身分使用隔離 backend，不修改實際 WER 政策。
 
 原始上游與 shipping overlay 的 CLI／rowstats 以相同 judge、模型、profile 及詞包逐 byte 比對；ACG＋IT 與本 fork 四詞包配置分開比較。模型效能工具分開固定核心換模型、前後版各自核心與配套，以及解碼預熱實驗；hash 驗證不在量測程序內執行，報告實際融合與三檔參數，不強制配對。首次開啟指新程序，OS 檔案快取未清除。
 
@@ -130,8 +130,8 @@ prepare 腳本以確切錨點核對陣列型別、`Fixed` 欄位、初始化、`
 | 中英文之間自動加空格（上游 cjk-spacing，殼層） | `shared/src/spacing.rs`、`tsf/service.rs`、`tsf/keys.rs` |
 | 依 App 自動選聊天／書面（上游 profile-choice） | `shared/src/profile.rs` 的 `ranking`、`tsf/resident.rs` |
 | 語意校正在背景執行（上游 s7c2b 2.1 的 runner） | `windows/src/engine.rs`、`broker/`、`tsf/rerank.rs` |
-| 常駐核心、管道 broker、使用者模型管理 | `windows/src/broker.rs`、`broker/`、`bin/shanjie-core.rs`、`model_store.rs` |
-| 註冊、安裝、更新、解除安裝 | `windows/src/registration.rs`、`installer.rs`、`bin/shanjie-manager.rs` |
+| 常駐核心、管道 broker、使用者模型管理 | `windows/src/broker.rs`、`broker/`、`bin/featherkey-core.rs`、`model_store.rs` |
+| 註冊、安裝、更新、解除安裝 | `windows/src/registration.rs`、`installer.rs`、`bin/featherkey-manager.rs` |
 
 上游的聊天／正式權重（`shanjie_engine_set_profile`）、詞庫、beam decoder 與 bigram scorer 都沒有改。設定只選擇已實作的功能，不會產生新的核心邏輯。
 
@@ -187,9 +187,9 @@ Windows 直接字面、標點與空白插入先結束較早的 Shift 英文暫�
 - 候選窗方向：上游預設橫排，可在設定改直排（`shanjie_engine_set_candidate_vertical`）；Windows 所有範本一律直式，沒有設定也沒有橫向繪製，候選的直式畫法是 Windows 自己的，沒有接上游這個函式。舊設定的 `[candidates] layout` 讀入時丟棄（任何值都無害），下次儲存就消失。`profiles/*.ini` 保留這一行並加註解，相容舊設定。
 - 範本預設：兩個範本的混打方式都是上游判斷（`upstream_english=1`、`mixed_input=0`），上游判斷不支援的配置（倚天、拼音）沒有作用。善解範本改成與上游相同：`space_operates=1`（空白開候選、候選中換頁）、`shift_toggle=1`、`learning=1`、`caps_lock_english=1`、`forget_candidate=1`（上游 ⌘⌫，Windows 是 Ctrl＋Shift＋Backspace）。只影響新設定檔與缺少的鍵，已存的值不改。混打方式是單選（關閉、上游判斷、原鍵混打，`mixed_input` 與 `upstream_english` 最多一個為 1）：0.9.0 到 0.15.x 的「兩者並用」已移除，原鍵混打開著的設定檔讀入時一律把 `upstream_english` 設 0（兩者並用變成原鍵混打，它原本就先判斷；缺少 `upstream_english` 時也不會從範本補成 1）。
 - 善解範本仍與上游不同：`add_word=1`（雙 Ctrl 加詞，上游沒有）；`glass_tint=42`（上游 0，Windows 玻璃視窗有最低濃度，候選窗不讀它）；上游「瀏覽器第一個字不顯示預測」Windows 沒有。
-- 「自動檢查更新」是 Windows 設定頁「關於」的選項，預設開，存在 `%LOCALAPPDATA%\Shanjie\update-auto.txt`，不在 `profile.ini`，上游沒有對應。開啟時由隱藏排程 `ShanjieUpdateCheck` 在登入與之後每 24 小時向 GitHub 查詢，排程同一版一天最多通知一次，開啟設定程式時只要有新版就通知；都不自動下載。
+- 「自動檢查更新」是 Windows 設定頁「關於」的選項，預設開，存在 `%LOCALAPPDATA%\Featherkey\update-auto.txt`，不在 `profile.ini`，上游沒有對應。開啟時由隱藏排程 `FeatherkeyUpdateCheck` 在登入與之後每 24 小時向 GitHub 查詢，排程同一版一天最多通知一次，開啟設定程式時只要有新版就通知；都不自動下載。
 - Windows 的玻璃視窗（設定、安裝、更新卡片）有最低濃度，任何背景最多透出 20%，「玻璃濃度」從這個下限調到不透明，避免深色背景蓋過文字；次要文字也加深。
-- 「更新通道」是 Windows 設定頁「關於」的選項（正式版／測試版），存在 `%LOCALAPPDATA%\Shanjie\update-channel.txt`，不在 `profile.ini`，上游沒有對應。預設是正式版；正在執行測試版（版本號帶 `-beta.N`）且尚未選擇時預設測試版。
+- 「更新通道」是 Windows 設定頁「關於」的選項（正式版／測試版），存在 `%LOCALAPPDATA%\Featherkey\update-channel.txt`，不在 `profile.ini`，上游沒有對應。預設是正式版；正在執行測試版（版本號帶 `-beta.N`）且尚未選擇時預設測試版。
 - 預測列只在第一格標 Tab 符號（上游 header 註解），尚未核對 Windows 候選窗的畫法。
 
 ## 測試

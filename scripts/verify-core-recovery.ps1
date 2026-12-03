@@ -38,12 +38,12 @@ try {
    if($Cases -and $case[0] -notin $selectedCases){continue}
    $label="$arch-$($case[0])-$($case[1])";$folder=Join-Path $ResultRoot $label
    if(Test-Path -LiteralPath $folder){throw 'Use a fresh result directory to isolate this core'}
-   New-Item -ItemType Directory -Path "$folder/profile/Shanjie" -Force | Out-Null
+   New-Item -ItemType Directory -Path "$folder/profile/Featherkey" -Force | Out-Null
    $isPackSwitch=$case[0] -eq 'pack-switch'
    if($isPackSwitch){
     # The resident process preloads its profile. Give both strategies the same starting pack.
-    (Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^acg_pack=.*','acg_pack=0' | Set-Content "$folder/profile/Shanjie/profile.ini" -Encoding utf8NoBOM
-   }else{Copy-Item "$root/profiles/windows.ini" "$folder/profile/Shanjie/profile.ini"}
+    (Get-Content "$root/profiles/windows.ini" -Raw) -replace '(?m)^acg_pack=.*','acg_pack=0' | Set-Content "$folder/profile/Featherkey/profile.ini" -Encoding utf8NoBOM
+   }else{Copy-Item "$root/profiles/windows.ini" "$folder/profile/Featherkey/profile.ini"}
    $env:SHANJIE_CORE_LOCAL=if(($isPackSwitch -and $case[1] -like '*-local') -or ($case[0] -in @('prediction','prediction-learning') -and $case[1] -eq 'local')){'1'}else{$null}
    $env:LOCALAPPDATA="$folder/profile";$env:SHANJIE_TEST_FAULT=if($isPackSwitch){$null}else{$case[1]};$env:SHANJIE_TEST_FAULT_OP=if($case[0] -like 'rerank*'){'rerank'}elseif($case[0] -like 'prediction-*'){'prediction-apply'}else{$null};$env:SHANJIE_TEST_FAULT_SEQUENCE=if($case[0] -eq 'ambiguous'){'8'}else{'5'}
    try {
@@ -52,7 +52,7 @@ try {
     Set-Content "$folder/result.log" $log -Encoding utf8NoBOM
     if($log -notmatch 'PASS '){throw "Missing verification result: $label"}
     $results += [pscustomobject]@{architecture=$arch;case=$case[0];fault=$case[1];passed=$true}
-   } catch {Set-Content "$folder/failure.log" $_.ToString() -Encoding utf8NoBOM;throw} finally {if(!$env:SHANJIE_CORE_LOCAL){Invoke-Owned "$RuntimeRoot/tools/shanjie-core.exe" @('--stop') -AllowFailure | Out-Null}}
+   } catch {Set-Content "$folder/failure.log" $_.ToString() -Encoding utf8NoBOM;throw} finally {if(!$env:SHANJIE_CORE_LOCAL){Invoke-Owned "$RuntimeRoot/tools/featherkey-core.exe" @('--stop') -AllowFailure | Out-Null}}
   }
  }
  $results | ConvertTo-Json | Set-Content "$ResultRoot/results.json" -Encoding utf8NoBOM

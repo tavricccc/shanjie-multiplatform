@@ -9,13 +9,13 @@ $payload=Join-Path $ResultRoot 'payload'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
 foreach($architecture in 'x64','x86') {
     New-Item -ItemType Directory "$payload/$architecture" -Force | Out-Null
-    Copy-Item "$root/dist/$architecture/Shanjie.dll" "$payload/$architecture" -Force
+    Copy-Item "$root/dist/$architecture/Featherkey.dll" "$payload/$architecture" -Force
 }
 Copy-Item "$root/dist/data","$root/dist/tools" $payload -Recurse -Force
 # A portable fixture must expose both layouts independently of the real install.
 Set-Content "$payload/installed.json" '{"version":"test","keyboards":3}' -Encoding utf8NoBOM
 $profile = Join-Path $ResultRoot 'profile'
-New-Item -ItemType Directory -Path "$profile/Shanjie" -Force | Out-Null
+New-Item -ItemType Directory -Path "$profile/Featherkey" -Force | Out-Null
 $previousLocal = $env:LOCALAPPDATA
 $previousHeadless = $env:SHANJIE_HEADLESS
 $previousTest = $env:SHANJIE_TEST_PROFILE
@@ -67,10 +67,10 @@ try {
     $env:SHANJIE_CORE_LOCAL = $null
     . "$PSScriptRoot/test-models.ps1"
     Initialize-TestModels $profile
-    Copy-Item "$root/profiles/windows.ini" "$profile/Shanjie/profile.ini" -Force
-    $content = Get-Content "$profile/Shanjie/profile.ini" -Raw
+    Copy-Item "$root/profiles/windows.ini" "$profile/Featherkey/profile.ini" -Force
+    $content = Get-Content "$profile/Featherkey/profile.ini" -Raw
     $content = $content -replace '(?m)^mixed_input=.*','mixed_input=1' -replace '(?m)^upstream_english=.*','upstream_english=0' -replace '(?m)^learning=.*','learning=0' -replace '(?m)^caps_lock_english=.*','caps_lock_english=0' -replace '(?m)^keyboard=.*','keyboard=1'
-    Set-Content "$profile/Shanjie/profile.ini" $content -Encoding utf8NoBOM
+    Set-Content "$profile/Featherkey/profile.ini" $content -Encoding utf8NoBOM
     $brokerLog = Invoke-Check "$root/windows/target/x86_64-pc-windows-msvc/release/shanjie-core-check.exe" @("$payload/data")
     Set-Content "$ResultRoot/resident.log" $brokerLog -Encoding utf8NoBOM
     foreach ($arch in 'x64','x86') {
@@ -91,15 +91,15 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
           foreach ($case in $cases) {
             $modified = $content -replace '(?m)^caps_lock_english=.*',("caps_lock_english=" + $case[3])
             $modified = $modified -replace '(?m)^keyboard=.*',("keyboard=" + $keyboard)
-            Set-Content "$profile/Shanjie/profile.ini" $modified -Encoding utf8NoBOM
+            Set-Content "$profile/Featherkey/profile.ini" $modified -Encoding utf8NoBOM
             if ($case[0] -eq 'first-keys-immediate') {
-                Invoke-Check "$payload/tools/shanjie-core.exe" @('--stop') | Out-Null
+                Invoke-Check "$payload/tools/featherkey-core.exe" @('--stop') | Out-Null
                 Start-Sleep -Milliseconds 100
                 # Explicit isolated worker also supports elevated test hosts;
                 # the product still refuses elevated automatic core startup.
-                if($ExplicitCore){$fixture=Start-Process "$payload/tools/shanjie-core.exe" -ArgumentList '--serve' -WindowStyle Hidden -PassThru}
+                if($ExplicitCore){$fixture=Start-Process "$payload/tools/featherkey-core.exe" -ArgumentList '--serve' -WindowStyle Hidden -PassThru}
             }
-            $arguments = @("$payload/$arch/Shanjie.dll") + $case[1..($case.Count-1)]
+            $arguments = @("$payload/$arch/Featherkey.dll") + $case[1..($case.Count-1)]
             $log = Invoke-Check "$output/input-probe.exe" $arguments
             Set-Content "$output/keyboard$keyboard-$($case[0]).log" $log -Encoding utf8NoBOM
             $json = (($log -split "`r?`n") | Where-Object { $_ -like 'RESULT *' }) -replace '^RESULT ','' | ConvertFrom-Json
@@ -108,7 +108,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
           }
         }
     }
-    $status = (Invoke-Check "$payload/tools/shanjie-core.exe" @('--status') | ConvertFrom-Json)
+    $status = (Invoke-Check "$payload/tools/featherkey-core.exe" @('--status') | ConvertFrom-Json)
     $process = Get-Process -Id $status.pid
     $status | Add-Member -NotePropertyName working_set_bytes -NotePropertyValue $process.WorkingSet64
     $status | Add-Member -NotePropertyName private_bytes -NotePropertyValue $process.PrivateMemorySize64
@@ -116,7 +116,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     $status | ConvertTo-Json | Set-Content "$ResultRoot/resident-status.json" -Encoding utf8NoBOM
     Write-Output "Passed $($results.Count) native cases. Evidence: $ResultRoot"
 } finally {
-    Invoke-Check "$payload/tools/shanjie-core.exe" @('--stop') -AllowFailure | Out-Null
+    Invoke-Check "$payload/tools/featherkey-core.exe" @('--stop') -AllowFailure | Out-Null
     $env:LOCALAPPDATA=$previousLocal
     $env:SHANJIE_HEADLESS=$previousHeadless
     $env:SHANJIE_TEST_PROFILE=$previousTest

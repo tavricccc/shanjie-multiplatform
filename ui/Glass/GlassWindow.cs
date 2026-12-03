@@ -355,7 +355,7 @@ internal sealed partial class GlassWindow : IDisposable
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct WindowPos { public nint Window, After; public int X, Y, Width, Height; public uint Flags; }
     [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public Rect Monitor, Work; public uint Flags; }
-    const string Rust = "shanjie_windows.dll";
+    const string Rust = "featherkey_windows.dll";
     [DllImport(Rust)] static extern nint sj_glass_create(nint owner);
     [DllImport(Rust)] [return: MarshalAs(UnmanagedType.I1)] static extern bool sj_glass_theme(nint glass, [MarshalAs(UnmanagedType.I1)] bool dark, [MarshalAs(UnmanagedType.I1)] bool solid, float tint);
     [DllImport(Rust)] [return: MarshalAs(UnmanagedType.I1)] static extern bool sj_glass_appearance(nint glass, [MarshalAs(UnmanagedType.I1)] bool dark, [MarshalAs(UnmanagedType.I1)] bool solid, float tint, [MarshalAs(UnmanagedType.I1)] bool pureBlack);

@@ -172,7 +172,7 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
         $affected=@($paths|Where-Object{$_ -match $rule.pattern})
         if($affected.Count){[pscustomobject]@{id=$rule.id;kind='review';status='not-run';command=$null;paths=$affected;reason=$rule.scope}}
     }
-    $managerPaths=@($paths|Where-Object{$_ -eq 'windows/src/bin/shanjie-manager.rs'})
+    $managerPaths=@($paths|Where-Object{$_ -eq 'windows/src/bin/featherkey-manager.rs'})
     if($managerPaths.Count){
         [pscustomobject]@{id='manager-binary-coverage';kind='coverage-review';status='not-run';command=$null;paths=$managerPaths;reason='Cargo --lib does not execute the manager binary. CTest package verification covers verify-package, not after-update notification failure/logging or real installation. Review the changed command and add a targeted regression for new behavior; do not claim FULL proves those branches.'}
     }

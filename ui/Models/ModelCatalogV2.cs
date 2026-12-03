@@ -8,7 +8,7 @@ public sealed record ModelEntry(string Id,string Name,List<string> RequiredCapab
 internal sealed record ModelList(int Format,string Revision,string GeneratedAt,bool ExampleOnly,List<ModelEntry> Models);
 public static partial class ModelCatalog
 {
-    public const string V2Endpoint="https://raw.githubusercontent.com/tavricccc/shanjie-multiplatform/model-catalog/MODEL-CATALOG-V2.json";
+    public const string V2Endpoint="https://raw.githubusercontent.com/tavricccc/featherkey/model-catalog/MODEL-CATALOG-V2.json";
     private static readonly HashSet<string> Capabilities=["lm.sjlm1","lm.classless","classes.sjcl1","map.sjwm2","kn.sjkn2","trigram.sjt30001","semantic.sjtl1","semantic.sjtl2","semantic.sjtl3","semantic.sjtl4","semantic.sjtl5","semantic.sjtl6","colloquial.sjlm1"];
     public static bool Supported(ModelEntry entry)=>entry.RequiredCapabilities.All(Capabilities.Contains)&&entry.Compatibility.Any(c=>c.Target=="windows-x64"&&c.ProfileId=="windows-bundle-v1"&&c.State=="usable");
     /// Taiwan has no daylight saving, so a fixed UTC+8 offset is its local time.

@@ -1,4 +1,4 @@
-//! 安裝善解.exe. Next to an extracted package it opens the WinUI setup window in ui\. As the
+//! 安裝輕羽注音.exe. Next to an extracted package it opens the WinUI setup window in ui\. As the
 //! single-file installer it carries the whole package (see setup_bundle): it extracts the
 //! window's own files to a temporary folder without showing anything and opens the window from
 //! there; the models and data come out only once the window asks for them (the user pressed
@@ -6,7 +6,7 @@
 //! window closes. `--auto-update` (from the settings app's updater) makes the window install without asking
 //! and open the new settings when done.
 #![windows_subsystem = "windows"]
-use shanjie_windows::{setup_bundle, wide};
+use featherkey_windows::{setup_bundle, wide};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -44,7 +44,7 @@ fn run() -> Result<()> {
         let root = exe.parent().ok_or("找不到安裝程式所在的資料夾。")?;
         // The unbundled stub only runs from a complete package folder (development builds).
         return launch(root).map(drop).map_err(|error| {
-            format!("無法開啟安裝程式：{error}\n請改用 Shanjie-Windows-Setup.exe 安裝。").into()
+            format!("無法開啟安裝程式：{error}\n請改用 Featherkey-Windows-Setup.exe 安裝。").into()
         });
     };
     unsafe {
@@ -129,7 +129,7 @@ fn report(status: &Path, text: &str) -> std::io::Result<()> {
 }
 
 fn launch(root: &Path) -> std::io::Result<std::process::Child> {
-    let mut window = std::process::Command::new(root.join("ui").join("Shanjie.UI.exe"));
+    let mut window = std::process::Command::new(root.join("ui").join("Featherkey.UI.exe"));
     window.arg("--setup");
     if std::env::args().skip(1).any(|a| a == "--auto-update") {
         window.arg("--auto-update");

@@ -1,13 +1,13 @@
 善解輸入法 Windows 版 v0.12.1 測試版
 
-1. 雙擊 Shanjie-Windows-Setup.exe；用 zip 時先完整解壓，再雙擊「安裝善解.exe」。
+1. 雙擊 Featherkey-Windows-Setup.exe；用 zip 時先完整解壓，再雙擊「安裝輕羽注音.exe」。
    選擇標準注音或倚天（升級時預選目前配置），按「安裝」後會要求 UAC。
    畫面逐步顯示進度；失敗時顯示回復結果與紀錄位置。只安裝所選配置。
    更換鍵盤時重新執行安裝程式即可；命令列腳本在 scripts 資料夾。
    善解只把自己的輸入法加到清單最後，其他語言與輸入法不動。
    支援 x64 Windows，含 x86 App 輸入法。
 
-2. 登出再登入，選擇已安裝的「善解注音（標準）」或「善解注音（倚天）」。
+2. 登出再登入，選擇已安裝的「輕羽注音（標準）」或「輕羽注音（倚天）」。
    登入時由工作排程器在背景啟動常駐核心，預先載入共用詞庫與模型。
    更新時先校驗與註冊新版，成功後永久清除舊版本與舊安裝紀錄，只保留最新一份；使用中刪不掉的舊檔在重新登入或重新開機後刪除。
    請重新開啟 App 使用新版。
@@ -38,7 +38,7 @@
 
 個人資料：%LOCALAPPDATA%\Shanjie
 安裝目錄：%ProgramFiles%\Shanjie
-安裝紀錄：%ProgramFiles%\Shanjie\.installer-recovery\<本次識別碼>
-早期錯誤：%LOCALAPPDATA%\Shanjie\installer-logs\<本次識別碼>
+安裝紀錄：%ProgramFiles%\Featherkey\.installer-recovery\<本次識別碼>
+早期錯誤：%LOCALAPPDATA%\Featherkey\installer-logs\<本次識別碼>
 error.txt 保存最初原因；events.jsonl 記錄階段及回復；validation.json 保存清單校驗。
 詳細變更見 docs/releases/RELEASE-NOTES-*.md。

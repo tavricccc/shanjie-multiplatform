@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-use shanjie_windows::broker;
+use featherkey_windows::broker;
 fn main() {
     let data = std::env::current_exe()
         .unwrap()
@@ -14,8 +14,8 @@ fn main() {
             Ok(())
         }),
         Some("--stop") => broker::control(&data, true).map(|_| ()),
-        Some("--serve") => shanjie_windows::wer::protect_host().and_then(|_| broker::serve(&data)),
-        Some("--serve-decode-probe") => shanjie_windows::wer::protect_host().and_then(|_| broker::serve_preload_probe(&data, true)),
+        Some("--serve") => featherkey_windows::wer::protect_host().and_then(|_| broker::serve(&data)),
+        Some("--serve-decode-probe") => featherkey_windows::wer::protect_host().and_then(|_| broker::serve_preload_probe(&data, true)),
         _ => Err(std::io::Error::other("Use --serve, --status or --stop")),
     };
     if let Err(e) = result {

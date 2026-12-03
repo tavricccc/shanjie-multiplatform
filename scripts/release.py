@@ -335,7 +335,7 @@ def plan(api, config, verify, event_name='workflow_dispatch', before=None, targe
     )['publish']
 
 def manifest(config, platform, folder):
-    pattern = 'Shanjie-Windows-Setup.exe'
+    pattern = 'Featherkey-Windows-Setup.exe'
     packages = list(folder.glob(pattern))
     if len(packages) != 1:
         raise ValueError('Expected one installer/package')
@@ -366,7 +366,7 @@ def assets_for(config, folder, platform=None):
                 raise ValueError('Artifact content differs from its manifest')
             files[name] = (source, asset)
         # Recheck the relationship, not just two independently valid hashes.
-        pattern = 'Shanjie-Windows-Setup.exe'
+        pattern = 'Featherkey-Windows-Setup.exe'
         packages = list(path.parent.glob(pattern))
         if len(packages) != 1 or set(a['name'] for a in data['assets']) != {packages[0].name, packages[0].name + '.sha256'}:
             raise ValueError('Unexpected release asset names')
