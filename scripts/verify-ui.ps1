@@ -1,7 +1,7 @@
 #Requires -Version 7
 param([switch]$Benchmark,[Alias('Architectures')][ValidateSet('x64','x86')][string[]]$Architecture=@('x64','x86'),
     [Alias('NativeOnly')][switch]$CandidateHostOnly,[Alias('SkipNative')][switch]$SkipCandidateHost,[string]$HarnessPath,[Alias('ResultRoot')][string]$OutputRoot,
-    [ValidateSet('all','general','startup','disabled','punctuation')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
+    [ValidateSet('all','general','startup','disabled','punctuation','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -63,6 +63,13 @@ function Invoke-UiFixture([string[]]$Arguments,[string]$WorkingDirectory="$Runti
         if(!$process.WaitForExit(180000)){$process.Kill($true);$process.WaitForExit(5000)|Out-Null;throw "WinUI fixture timed out: $($Arguments[0])"}
         if($process.ExitCode){throw "WinUI fixture failed: $($Arguments[0]), exit $($process.ExitCode)"}
     } finally {$process.Dispose()}
+}
+if($Scenario -eq 'setup'){
+    Invoke-UiFixture @('--verify-setup',$uiRoot)
+    $result=Get-Content -LiteralPath "$uiRoot/result.txt" -Raw
+    if($result -ne 'PASS'){throw "WinUI setup pages: $result"}
+    Write-Host "WinUI setup page checks passed: $uiRoot"
+    return
 }
 if($Scenario -eq 'punctuation'){
     Invoke-UiFixture @('--verify-ui',$uiRoot,'punctuation') -GlassFailure:$Visual
@@ -177,10 +184,13 @@ Invoke-Timed -Name 'WinUI profile and visual verification' -Category 'ui.verify'
 }
 Write-Host "WinUI profile/capture checks passed: $output"
 # Setup and uninstall pages, rendered offscreen with sample progress; nothing is installed.
+# CTest runs them as their own row (-Scenario setup), so general leaves them out.
+if($Scenario -eq 'all'){
 $setupOutput = Join-Path $uiRoot 'setup-review'
 Invoke-Timed -Name 'WinUI setup pages' -Category 'ui.setup-pages' -Details @{output=$setupOutput} -Action {
     Invoke-UiFixture @('--verify-setup',$setupOutput)
     if ((Get-Content "$setupOutput/result.txt" -Raw) -ne 'PASS') { throw 'WinUI setup pages failed.' }
 }
 Write-Host "WinUI setup page checks passed: $setupOutput"
+}
 } finally {$env:SHANJIE_VERIFY_VISUAL=$previousVisual}

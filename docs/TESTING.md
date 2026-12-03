@@ -23,7 +23,7 @@ pwsh -File scripts/test.ps1 -Level FULL
 pwsh -File scripts/test.ps1 -Level RELEASE
 ```
 
-`FAST` 與 `AFFECTED` 讀取 `origin/main` 到目前 HEAD 的差異，也包含 staged、unstaged 和未追蹤檔案。可以用 `-BaseRef <ref>` 指定比較基準；分支已含廣泛變更時，`-BaseRef HEAD` 可只檢查目前工作樹，正式整合仍須 FULL。只有明確的文件檔可自動略過；程式碼檔不靠行首正則式判斷純註解。FAST 保持快速基線，AFFECTED 才依影響加選或擴大至 FULL。明確指定 FULL／RELEASE 時，一律執行完整集合，不套用文件略過規則。
+`FAST` 與 `AFFECTED` 讀取 `origin/main` 到目前 HEAD 的差異，也包含 staged、unstaged 和未追蹤檔案。可以用 `-BaseRef <ref>` 指定比較基準；分支已含廣泛變更時，`-BaseRef HEAD` 可只檢查目前工作樹，正式整合仍須 FULL。只有明確的文件檔可自動略過；程式碼檔不靠行首正則式判斷純註解。FAST 保持快速基線；AFFECTED 只跑變更對應的項目（含其 fixture），不再附帶 FAST 基線，無法界定影響時才擴大至 FULL。明確指定 FULL／RELEASE 時，一律執行完整集合，不套用文件略過規則。
 
 比較範圍須明確：`-ChangeScope Branch`（預設）使用 `-BaseRef ...HEAD` 的 merge-base 差異，保留上游 `verify-changed` 累積比較；`Commit` 只取 `HEAD^..HEAD`；`Worktree` 不取已提交差異。三者都加上 staged／unstaged／untracked 檔案，報告記錄 `change_scope`／`change_range`，PlanOnly 顯示來源。`-BaseRef` 只用於 Branch，原本 `-BaseRef HEAD` 的用法保留。窄範圍不會自動認列較早的分支提交；找不到基準或無法比較仍保守 FULL。
 
@@ -78,27 +78,29 @@ Windows 的 x64、x86、Core 建置並行。Seal 封存本輪產物、分片計�
 | --- | --- | --- |
 | CI | 固定上游資料、core overlay、shared／windows 單元測試與框架自檢 | 自動／手動輕量 CI；永不擴大，不建置產品 |
 | FAST | 快速基線；明確的純文件變更可略過 | 本機日常快速錯誤檢查 |
-| AFFECTED | FAST 加上變更對應的 Cargo／TSF／UI／Harness 回歸 | 功能完成後的相關驗收；無關 WinUI 的變更略過 UI publish |
+| AFFECTED | 只有變更對應的 Cargo／TSF／UI／Harness 回歸與其 fixture | 功能完成後的相關驗收；無關 WinUI 的變更略過 UI publish |
 | FULL | FULL 標籤的全部 x64 測試案例及產品建置 | PR、整合前完整 x64 驗收 |
-| RELEASE | x64 FULL、x86 TSF／混打／Rust 檢查、兩架構候選 host、輸入互動與 mode harness、WinUI 驗收和安裝包校驗 | 正式版發布前；beta 改由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補 `ctest --preset windows-x64|x86 -L ui -LE ci-safe`（`release.ui.*` 共 12 項） |
+| RELEASE | x64 FULL、x86 TSF／混打／Rust 檢查、兩架構候選 host、輸入互動與 mode harness、WinUI 驗收和安裝包校驗 | 正式版發布前；beta 改由升版合入後的 Actions `RELEASE -CiSafe` 驗收，本機只補 `ctest --preset windows-x64|x86 -L ui -LE ci-safe`（`release.ui.*` 共 13 項） |
 
-影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／runtime log 保持 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
+影響規則集中在 `scripts/test-plan.psm1`。恢復上游已有的細粒度規則：platform／prepare-core 選 Rust、core、混打、英文／提交；英文改動仍含混打；加詞只選 word／popup；原生候選選 candidate-host／tsf-compat；WinUI 選 settings-ui／candidate-host；安裝／解除安裝頁與更新服務（`ui/Setup/Update*`、`SetupRunner` 等、`SetupWindow`、`SetupVerifier`）只選 `release.ui.setup`。新增的標籤只拆分既有案例，不新增或刪除斷言。installer／runtime log／WER 排除／registry snapshot／process wait 只選 Windows 單元測試，CI／選測／發布交易腳本由輕量 framework 自檢負責。
 
 上游未界定影響的 shared／TSF／profile 共用邏輯、模型、資料、依賴與未知路徑仍保守 FULL；保留需要的 UI／interaction 附加集合，避免把原本的未知 fallback 改成漏測。CMake 重構若仍在 Branch 差異內也會合理擴大，不能悄悄忽略；日常用 Worktree 或 Commit 明確限定範圍。CI 固定集合不使用影響規則。
 
-下列是 x64 清冊的 AFFECTED 計畫數，包含固定 FAST 基線與必要 fixture。混打案例數以 `tests/mixed_regression_cases.txt` 為準，表內固定項已包含該組的編譯 fixture。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
+下列是 x64 清冊的 AFFECTED 計畫數，包含必要 fixture，不含 FAST 基線。混打案例數以 `tests/mixed_regression_cases.txt` 為準，表內固定項已包含該組的編譯 fixture。`tests/ctest_integration.ps1` 在已有組態時，使用實際 CTest inventory 與同一選取函式核對，未組態時明示該檢查未執行。
 
 | 變更範例 | 上游自動選測 | 本版 CTest 計畫（含 fixture） |
 | --- | --- | --- |
-| `ui/` | Rust＋settings UI／native host | 16 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
-| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 29 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
-| submission harness | Rust＋提交 | 36 項 |
-| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 63 項與全部混打案例。IPC 延遲另行量測 |
-| 加詞／浮層 | Rust＋add-word＋popup lifecycle | 22 項，不把全部 TSF／WinUI 加進來 |
-| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 51 項 |
+| `ui/` | Rust＋settings UI／native host | 12 項，settings-ui＋candidate-host，不額外跑 mode／TSF 全套 |
+| `ui/Setup/UpdateService.cs` 等安裝頁 | settings UI | 1 項，`release.ui.setup` |
+| `windows/src/wer.rs`／installer | Windows 單元測試 | 2 項，`fast.rust.windows` 與 core overlay fixture |
+| 英文鍵 harness／mixed_regression | Rust＋混打＋英文 | 27 項與全部混打案例，包含雙操作範本的上游混合詞與英文補全 |
+| submission harness | Rust＋提交 | 31 項 |
+| platform／prepare-core | Rust＋core＋混打＋英文／提交＋measure | 61 項與全部混打案例。IPC 延遲另行量測 |
+| 加詞／浮層 | Rust＋add-word＋popup lifecycle | 19 項，不把全部 TSF／WinUI 加進來 |
+| 原生候選 | Rust＋native candidate-host＋TSF compatibility | 48 項 |
 | `shared/src/lib.rs`／未知路徑 | 未知影響，完整 verify | FULL 126 項與全部混打案例。shared input 另含兩項輕羽注音 TSF／interaction |
 | 只有文件 | 不建置、不測試 | 0 項；規則文件更新只提示人工核對 |
-| CI workflow／交易選測規則 | 對應 Rust／交易或規則自檢 | 固定 FAST 基線 5 項；相較原本只跑 Python／選測的情境會多基線檢查，不聲稱每條路徑都更少 |
+| CI workflow／交易選測規則／test planner | 對應 Rust／交易或規則自檢 | 1 項，`fast.infrastructure` |
 
 `verify-changed` 原本會自動執行 platform 的 `measure` 步驟；現在 AFFECTED 清楚列為 `required-extra`，由開發者／Codex 依 Markdown 完成並保留結果，**不自動執行、不把未量測列為 PASS**。一般 AFFECTED 不自動合併歷史報告；Release Actions 的跨 job 彙整只接受本次共同快照的證據。既有成功證據須按上述身分核對，已完成的相同驗證不額外啟動舊 wrapper。
 

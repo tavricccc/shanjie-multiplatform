@@ -43,7 +43,7 @@ function Get-VerificationImpact([string]$Path) {
         '^(scripts/model_catalog/(catalog\.py|test_.*\.py|probe\.ps1)|\.github/workflows/model-catalog-maintenance\.yml)$' {
             $labels=@('test-framework');$reason='Catalog contract, matrix evidence and cache regressions; actual native model probes run in the catalog workflow.';break
         }
-        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci)\.psm1|scripts/release-costs\.json|tests/(verify_selection|release_guard|release_parallel)\.ps1)$' {
+        '^(scripts/(release|release_artifacts|release_ci|release_evidence|test_release)\.py|\.github/workflows/(release(?:-windows)?|ci)\.yml|\.github/actions/release-(?:setup|snapshot)/action\.yml|scripts/(cargo-cache-key|cargo-input-cache|runner-diagnostics|release-pipeline|test|verify-(changed|selection))\.ps1|scripts/(core-shards|release-ci|test-plan)\.psm1|scripts/release-costs\.json|tests/(verify_selection|release_guard|release_parallel)\.ps1)$' {
             $labels=@('test-framework');$reason='Selection and release transaction self-tests; no product build.';break
         }
         '^(platform/(candidates_windows|composition_windows|input_windows|key_options_windows|learning_windows|mapped_array|mapped_lm|map_model|resident_windows|selection_journal_windows|selection_learning_windows|smart_input_windows|word_set_windows)\.rs|scripts/prepare-(core|lm|candidates|keys|smart-input|selection-learning|resident|memory|english)\.ps1)$' {
@@ -60,6 +60,9 @@ function Get-VerificationImpact([string]$Path) {
         }
         '^(windows/src/mixed_regression\.rs|tests/mixed_regression_cases\.txt|scripts/test-mixed\.ps1|tests/english_keys\.cpp|scripts/verify-english-keys\.ps1)$' {
             $labels=@('rust','english');$reason='Preserve upstream Rust/mixed-input and English-key regression selection.';break
+        }
+        '^ui/(Setup/(Update(Service|Notice)|SetupRunner|SetupModels|UninstallCopy|BundleExtraction)\.cs|SetupWindow\.xaml(\.cs)?|Verification/SetupVerifier\.cs)$' {
+            $labels=@('ui-setup');$reason='Setup/uninstall pages and update service: the offscreen setup verifier only.';break
         }
         '^ui/|^scripts/verify-ui\.ps1$|^tests/model_sources_fixture\.py$' {
             $labels=@('settings-ui','candidate-host');$reason='Settings UI and native candidate host, without unrelated mode/TSF suites.';break
@@ -91,8 +94,8 @@ function Get-VerificationImpact([string]$Path) {
         '^windows/src/(word_|dictionary_store|selection_)' {
             $full=$true;$labels=@('windows','tsf','word','ui');$reason='Unbounded dictionary/selection changes preserve FULL plus mapped word/settings checks.';break
         }
-        '^windows/src/installer(\.rs|/)|^windows/src/runtime_log\.rs$' {
-            $labels=@('windows');$reason='Installer and diagnostic logic use the Windows unit suite.';break
+        '^windows/src/installer(\.rs|/)|^windows/src/(runtime_log|wer|registry_snapshot|process_wait)\.rs$' {
+            $labels=@('windows');$reason='Installer, crash-report and diagnostic logic use the Windows unit suite.';break
         }
         '^windows/src/tsf/service\.rs$' {
             $full=$true;$labels=@('windows','tsf','ui','mode');$reason='TSF service lifecycle and appearance cross native and WinUI boundaries.';break
@@ -151,8 +154,9 @@ function Get-AdditionalVerificationPlan([string[]]$Paths,[string[]]$Labels,[swit
     }
     $uiPaths=@($paths|Where-Object{$_ -match '^ui/|^scripts/verify-ui\.ps1$'})
     if($uiPaths.Count){
-        $uiSelected=(!$CiSafe -and (@($Labels|Where-Object{$_ -in 'ui','release'}).Count -gt 0 -or ('settings-ui' -in $Labels -and 'candidate-host' -in $Labels)))
-        [pscustomobject]@{id='ui-acceptance';kind=if($uiSelected){'ctest-planned'}else{'ctest-needed'};status='not-run';command=if($uiSelected){$null}else{'ctest --preset windows-x64 -L "settings-ui|candidate-host" --output-on-failure'};paths=$uiPaths;reason=if($uiSelected){'UI checks are requested through CTest; credit only the actually selected/passing rows and subcases. Do not also run verify-ui.ps1 or its inactive -Benchmark switch.'}else{'The upstream UI requirement is not covered by these labels or CI-safe execution. Prepare the matching product/CMake harnesses; use -R for any remaining subset if some UI cases already passed. FULL alone does not include release.ui.*. Do not rerun the whole legacy UI script.'}}
+        $uiLabels=@($uiPaths|ForEach-Object{(Get-VerificationImpact $_).Labels}|Sort-Object -Unique)
+        $uiSelected=(!$CiSafe -and (@($Labels|Where-Object{$_ -in 'ui','release'}).Count -gt 0 -or !@($uiLabels|Where-Object{$_ -notin $Labels}).Count))
+        [pscustomobject]@{id='ui-acceptance';kind=if($uiSelected){'ctest-planned'}else{'ctest-needed'};status='not-run';command=if($uiSelected){$null}else{"ctest --preset windows-x64 -L `"$($uiLabels -join '|')`" --output-on-failure"};paths=$uiPaths;reason=if($uiSelected){'UI checks are requested through CTest; credit only the actually selected/passing rows and subcases. Do not also run verify-ui.ps1 or its inactive -Benchmark switch.'}else{'The upstream UI requirement is not covered by these labels or CI-safe execution. Prepare the matching product/CMake harnesses; use -R for any remaining subset if some UI cases already passed. FULL alone does not include release.ui.*. Do not rerun the whole legacy UI script.'}}
     }
     $candidatePaths=@($paths|Where-Object{$_ -match '^windows/src/(candidate|glass|appearance|font|bridge)\.rs$|^windows/src/tsf/candidates\.rs$|^tests/candidate_host_smoke\.cpp$'})
     if($candidatePaths.Count){
@@ -191,7 +195,8 @@ function Select-VerificationPlan([string[]]$Paths) {
         foreach($label in $impact.Labels){[void]$labels.Add($label)}
         $reasons+=,[pscustomobject]@{Path=$path;Reason=$impact.Reason}
     }
-    if($code){[void]$labels.Add($(if($full){'full'}else{'fast'}))}
+    # Bounded changes run only their mapped rows; the FAST baseline is its own level.
+    if($full){[void]$labels.Add('full')}
     [pscustomobject]@{Full=$full;Skip=(!$code);Labels=@($labels|Sort-Object);Reasons=$reasons;AdditionalVerification=@(Get-AdditionalVerificationPlan -Paths $Paths -Labels @($labels))}
 }
 

@@ -592,9 +592,8 @@ try {
         if(!$changedPaths.Count -and !$changeSet.Error){$notes.Add('No changed paths were found; running the FAST smoke set.')}
     }
     if ($Level -eq 'AFFECTED' -and !$skipTests) {
+        # Bounded impact runs only the mapped rows (plus their fixtures); FAST is its own level.
         if($forceFull){[void]$requestedLabels.Add('full')}
-        else{[void]$requestedLabels.Add('fast')}
-        if(!$pathReasons.Contains('fast')){$pathReasons['fast']='FAST source coverage and Rust unit smoke checks run before the mapped regressions.'}
     }
     if ($Level -eq 'FULL') { $requestedLabels.Clear();[void]$requestedLabels.Add('full') }
     if ($Level -eq 'CI') { $requestedLabels.Clear();[void]$requestedLabels.Add('ci');$notes.Add('Fixed CI baseline: ignores change impact and never expands to FULL or builds the product.') }
@@ -674,7 +673,7 @@ try {
 
     if ($Level -eq 'AFFECTED' -and !$forceFull) {
         $needsUiOutput = [bool](@($changedPaths | Where-Object { $_ -match '^(ui/|scripts/verify-ui\.ps1$|tests/candidate_host_smoke\.cpp$)' }).Count) -or
-            [bool](@($selectedByPreset.Values | ForEach-Object { $_ } | Where-Object { $_.name -match '^release\.ui\.(candidate\.|verify$)' }).Count)
+            [bool](@($selectedByPreset.Values | ForEach-Object { $_ } | Where-Object { $_.name -match '^release\.ui\.(candidate\.|verify$|setup$)' }).Count)
         $skipSettingsBuild = !$needsUiOutput
         if ($skipSettingsBuild) { $notes.Add('AFFECTED product prerequisites omit WinUI publish because no changed path or selected interactive UI case needs it; FULL and RELEASE still include WinUI publish.') }
     }

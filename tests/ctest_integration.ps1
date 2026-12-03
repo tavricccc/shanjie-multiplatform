@@ -208,11 +208,12 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     # The previous single aggregate row becomes the compile setup plus each test.
     $extraMixedRows=$expectedMixedRows.Count-1
     $scenarios=@(
-        @('ui','ui/View.xaml.cs',16),@('add-word','windows/src/word_helper.rs',22),
-        @('candidate','windows/src/candidate.rs',51),@('english','tests/english_keys.cpp',(29+$extraMixedRows)),
-        @('submission','tests/submission.cpp',36),@('platform','platform/input_windows.rs',(63+$extraMixedRows)),
+        @('ui','ui/View.xaml.cs',12),@('setup','ui/Setup/UpdateService.cs',1),@('crash-report','windows/src/wer.rs',2),
+        @('add-word','windows/src/word_helper.rs',19),
+        @('candidate','windows/src/candidate.rs',48),@('english','tests/english_keys.cpp',(27+$extraMixedRows)),
+        @('submission','tests/submission.cpp',31),@('platform','platform/input_windows.rs',(61+$extraMixedRows)),
         @('shared','shared/src/lib.rs',(126+$extraMixedRows)),@('shared-input','shared/src/input.rs',(128+$extraMixedRows)),
-        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows)),@('ci-workflow','.github/workflows/ci.yml',5)
+        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows)),@('ci-workflow','.github/workflows/ci.yml',1)
     )
     foreach($scenario in $scenarios){
         $policy=Select-VerificationPlan @($scenario[1])
@@ -234,7 +235,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $fixed=Get-SelectedTests $inventory @('ci') 'windows-x64'
     Assert-FixedCiSelection $fixed.Selected
     $full=Get-SelectedTests $inventory @('full') 'windows-x64'
-    Check ($full.Selected.Count -eq (126+$extraMixedRows) -and $inventory.tests.Count -eq (142+$extraMixedRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
+    Check ($full.Selected.Count -eq (126+$extraMixedRows) -and $inventory.tests.Count -eq (143+$extraMixedRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
     $mixedRows=@($inventory.tests | Where-Object name -like 'full.mixed-regression.*')
     Check (@(Compare-Object $expectedMixedRows $mixedRows.name -CaseSensitive).Count -eq 0) 'Register every mixed-input case exactly once'
     $mixedSetup=$mixedRows | Where-Object name -eq 'full.mixed-regression.compile.x64'
