@@ -9,7 +9,6 @@ public sealed partial class MainWindow : UserControl
     public MainWindow()
     {
         InitializeComponent(); Bindings.Initialize();
-        ContentScroll.ViewChanged += (_, _) => ContributorsList.ClosePreviews();
         Host = new Glass.GlassWindow(this, "輕羽注音設定", 840, 680, resizable: true);
         appearance = new(this, Host, Vm); Host.Closed += (_, _) => appearance.Dispose();
         Host.SetCaption(AppTitleBar, Head);
@@ -78,7 +77,7 @@ public sealed partial class MainWindow : UserControl
     private int section;
     internal void ShowSection(int index)
     {
-        ContributorsList.ClosePreviews(); ModelSelector.CloseOptions();
+        ModelSelector.CloseOptions();
         section = index;
         var panels = new StackPanel[] { General, English, Keys, Punctuation, Composition, Candidates, Appearance, Dictionary, About };
         for (int i = 0; i < panels.Length; i++) panels[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
