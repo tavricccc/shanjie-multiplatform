@@ -3,6 +3,8 @@ use std::io;
 use windows::core::{HRESULT, PCWSTR};
 
 const HOST: &str = "featherkey-core.exe";
+/// The core's name before the rename; its exclusion goes when ours is set or removed.
+const LEGACY_HOST: &str = "shanjie-core.exe";
 #[link(name = "wer")]
 unsafe extern "system" {
     fn WerAddExcludedApplication(name: PCWSTR, all_users: i32) -> HRESULT;
@@ -17,7 +19,12 @@ pub fn protect_host() -> io::Result<()> {
         // their fixture host must not change this user's actual WER registry.
         if std::env::var("SHANJIE_TEST_PROFILE").as_deref() == Ok("1") { return Ok(()); }
         unsafe { WerAddExcludedApplication(PCWSTR(crate::wide(name).as_ptr()), 0).ok() }
-            .map_err(|e| io::Error::other(e.to_string()))
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        // Leftover policy of the old name must not keep the core from starting; it is retried each start.
+        if let Err(error) = remove_excluded(LEGACY_HOST) {
+            crate::runtime_log::io("wer.legacy", &error);
+        }
+        Ok(())
     })
 }
 
@@ -32,11 +39,16 @@ fn protect(name: &str, add: impl FnOnce(&str) -> io::Result<()>) -> io::Result<(
 /// rollback, and deferred removal of DLLs which can still start their old host.
 pub(crate) fn uninstall(retained_versions: bool) -> io::Result<()> {
     cleanup(retained_versions, || {
-        let result = unsafe { WerRemoveExcludedApplication(PCWSTR(crate::wide(HOST).as_ptr()), 0) };
-        // An installation that has never started has no exclusion to remove.
-        if result.0 as u32 == 0x80070002 { return Ok(()); }
-        result.ok().map_err(|e| io::Error::other(e.to_string()))
+        remove_excluded(HOST)?;
+        remove_excluded(LEGACY_HOST)
     })
+}
+
+fn remove_excluded(name: &str) -> io::Result<()> {
+    let result = unsafe { WerRemoveExcludedApplication(PCWSTR(crate::wide(name).as_ptr()), 0) };
+    // An installation that has never started has no exclusion to remove.
+    if result.0 as u32 == 0x80070002 { return Ok(()); }
+    result.ok().map_err(|e| io::Error::other(e.to_string()))
 }
 
 fn cleanup(retained_versions: bool, remove: impl FnOnce() -> io::Result<()>) -> io::Result<()> {

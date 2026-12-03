@@ -59,6 +59,7 @@ internal sealed class UpdateService : IDisposable
         if (testSource != null && (testSource.Scheme != "http" || testSource.Host != "127.0.0.1"))
             throw new ArgumentException("測試來源必須是本機 HTTP 服務");
         Channel = LoadChannel();
+        RemoveLegacyDownloads();
         http = new(new HttpClientHandler { UseCookies = false, UseDefaultCredentials = false, AllowAutoRedirect = false });
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Shanjie-Windows/" + version);
         http.Timeout = TimeSpan.FromMinutes(10);
@@ -236,10 +237,22 @@ internal sealed class UpdateService : IDisposable
         return Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false)).Equals(hash, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>更名前的版本下載的安裝程式（Shanjie-Windows-Setup-*.exe）。執行到這裡代表已經更新過，不再需要。</summary>
+    void RemoveLegacyDownloads()
+    {
+        if (!Directory.Exists(directory)) return;
+        foreach (string old in Directory.EnumerateFiles(directory, "Shanjie-Windows-Setup-*.exe"))
+        {
+            // 剛完成的更新可能仍在執行那個安裝程式；下次開啟再刪。
+            try { File.Delete(old); } catch (IOException) { }
+        }
+    }
+
     void Ready(string path)
     {
         // 只留這次下載的安裝程式。
         foreach (string old in Directory.EnumerateFiles(directory, "Featherkey-Windows-Setup-*.exe")) if (old != path) File.Delete(old);
+        RemoveLegacyDownloads();
         readyPath = path; DownloadProgress = 1; Set(UpdateState.Ready);
     }
 
