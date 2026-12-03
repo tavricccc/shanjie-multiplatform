@@ -1,10 +1,10 @@
 #Requires -Version 7
-param([ValidateSet('all','x64','x86')][string]$Architecture = 'all', [switch]$UseExistingCore, [switch]$SkipSettings, [switch]$UseCurrentToolchain, [switch]$CargoVerbose, [switch]$PackageTargetsOnly,[switch]$SkipSharedData)
+param([ValidateSet('all','x64','x86')][string]$Architecture = 'all', [switch]$UseExistingCore, [switch]$SkipSettings, [switch]$UseCurrentToolchain, [switch]$CargoVerbose, [switch]$PackageTargetsOnly,[switch]$SkipSharedData,[switch]$RefreshContributors)
 $ErrorActionPreference = 'Stop'
 if($SkipSharedData -and $Architecture -ne 'x86'){throw 'Only the separate x86 build may defer shared data to the x64 build.'}
 # Default builds both: x86 is the DLL that 32-bit apps on 64-bit Windows load.
 if ($Architecture -eq 'all') {
-    & $PSCommandPath -Architecture x64 -UseExistingCore:$UseExistingCore -SkipSettings:$SkipSettings -UseCurrentToolchain:$UseCurrentToolchain -CargoVerbose:$CargoVerbose -PackageTargetsOnly:$PackageTargetsOnly
+    & $PSCommandPath -Architecture x64 -UseExistingCore:$UseExistingCore -SkipSettings:$SkipSettings -UseCurrentToolchain:$UseCurrentToolchain -CargoVerbose:$CargoVerbose -PackageTargetsOnly:$PackageTargetsOnly -RefreshContributors:$RefreshContributors
     & $PSCommandPath -Architecture x86 -UseExistingCore -UseCurrentToolchain:$UseCurrentToolchain -CargoVerbose:$CargoVerbose -PackageTargetsOnly:$PackageTargetsOnly
     return
 }
@@ -97,7 +97,15 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             $uiSourcePaths = @(Get-ChildItem -LiteralPath "$root/ui" -File -Recurse | Where-Object {
                 $_.FullName -notmatch '[\\/](bin|obj)[\\/]'
             } | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }) + @('profiles/windows.ini','profiles/upstream.ini','MODEL-CATALOG.json','MODEL-SOURCES.json','NuGet.Config','scripts/build.ps1')
-            $uiKey = Get-ContentFingerprint -Root $root -Paths $uiSourcePaths -Values @($dotnetVersion,'Release','x64','dotnet publish')
+            $contributorArgs = @()
+            if ($RefreshContributors) {
+                # Release builds compute the About page contributors from GitHub; the tracked snapshot is the fallback for other builds.
+                $contributorsDir = Join-Path $root 'build/generated/contributors'
+                & "$PSScriptRoot/update-contributors.ps1" -OutDir $contributorsDir
+                $uiSourcePaths += @(Get-ChildItem -LiteralPath $contributorsDir -File -Recurse | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }) + @('scripts/update-contributors.ps1')
+                $contributorArgs = @("-p:ContributorsDir=$contributorsDir")
+            }
+            $uiKey = Get-ContentFingerprint -Root $root -Paths $uiSourcePaths -Values @($dotnetVersion,'Release','x64','dotnet publish',"contributors=$([bool]$RefreshContributors)")
             $uiCacheManifest = Join-Path $root 'build/ui-publish-cache.json'
             $existingUiPaths = @(if (Test-Path -LiteralPath $uiOutput) {
                 Get-ChildItem -LiteralPath $uiOutput -File -Recurse | Where-Object Name -ne 'featherkey_windows.dll' | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
@@ -105,7 +113,7 @@ rc /nologo /I"$root/ui/Assets" /fo "$objects/setup.res.tmp" "$root/windows/setup
             $uiPublishMiss = !(Test-ContentCache -Root $root -ManifestPath $uiCacheManifest -Key $uiKey -Paths $existingUiPaths)
             if ($uiPublishMiss) {
                 Preserve-Output $uiOutput
-                dotnet publish "$root/ui/Shanjie.UI.csproj" -c Release -p:Platform=x64 -o $uiOutput --nologo
+                dotnet publish "$root/ui/Shanjie.UI.csproj" -c Release -p:Platform=x64 -o $uiOutput --nologo @contributorArgs
                 if ($LASTEXITCODE) { throw 'WinUI settings build failed.' }
             } else { Write-Host '.NET publish cache hit: source, SDK, and published file hashes verified.' }
             Complete-TestStage -Stage $uiStage -Details @{ architecture='x64'; configuration='Release'; cache=if($uiPublishMiss){'miss'}else{'hit'};output_files=$existingUiPaths.Count }

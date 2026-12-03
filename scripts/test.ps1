@@ -631,7 +631,7 @@ try {
             if($snapshot.source.commit -cne $sourceStart.commit -or $snapshot.source.version -cne $sourceStart.version){throw 'Verification snapshot belongs to another source.'}
         }else{
             Invoke-Timed -Name 'Build both release architectures' -Category 'build.product' -Details @{architecture='all'} -Action {
-                & "$PSScriptRoot/build.ps1" -Architecture all -PackageTargetsOnly
+                & "$PSScriptRoot/build.ps1" -Architecture all -PackageTargetsOnly -RefreshContributors
                 & "$PSScriptRoot/prepare-licenses.ps1"
             }
             $snapshot=Invoke-Timed -Name 'Seal dual-architecture release snapshot' -Category 'release.snapshot' -Action {New-ReleaseSnapshot $root $runId $sourceStart}

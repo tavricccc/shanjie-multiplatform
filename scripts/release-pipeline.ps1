@@ -27,7 +27,7 @@ function Test-SameRunEvidence($runId,$runAttempt){
 }
 
 if($Phase -eq 'Build'){
-    & "$PSScriptRoot/build.ps1" -Architecture $Architecture -PackageTargetsOnly -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose:$CargoVerbose
+    & "$PSScriptRoot/build.ps1" -Architecture $Architecture -PackageTargetsOnly -RefreshContributors -SkipSharedData:($Architecture -eq 'x86') -CargoVerbose:$CargoVerbose
     if($Architecture -eq 'x64'){& "$PSScriptRoot/prepare-licenses.ps1"}
     $triple=if($Architecture -eq 'x64'){'x86_64-pc-windows-msvc'}else{'i686-pc-windows-msvc'}
     $paths=@(if($Architecture -eq 'x64'){'dist'}else{'dist/x86'})+@("windows/target/$triple/release/featherkey_windows.lib","windows/target/$triple/release/shanjie-reliability-check.exe")
