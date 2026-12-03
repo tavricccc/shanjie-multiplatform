@@ -48,7 +48,7 @@ W／S 為全新 Windows／善解範本的值。在設定中載入操作預設只
 | `engine.model_id` | 一般：內建或已下載的模型 | 內建；保留 |
 | `engine.ranking` | 一般：依 App 自動／聊天／正式權重 | auto／auto；保留 |
 | `engine.chat_apps` | 自動時算聊天的程式；未設定用內建清單 | 未設定；保留 |
-| `engine.acg_pack`／`engine.it_pack`／`engine.quote_pack` | 動漫遊戲／資訊 AI／經典台詞詞包 | 1、1、0；保留 |
+| `engine.acg_pack`／`engine.it_pack`／`engine.quote_pack` | 動漫遊戲／資訊 AI／經典台詞詞包。動漫與遊戲詞說明顯示套件內 `acg.json` 的資料更新日期。[BopoMola #183](https://github.com/Nanako0129/BopoMola/pull/183) | 1、1、0；保留 |
 | `engine.rerank`／`engine.rerank_level` | 語意校正與等級 | 1、standard；保留 |
 | `engine.fuzzy_en_eng`、`fuzzy_zh_z`、`fuzzy_ch_c`、`fuzzy_sh_s`、`fuzzy_adjacent` | 模糊音與鄰鍵打錯 | 全 0；保留 |
 | `engine.prediction` | 未完成讀音的即時預測 | 0／1 |
