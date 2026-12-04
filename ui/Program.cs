@@ -14,9 +14,9 @@ internal static class Program
                     Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
                 SynchronizationContext.SetSynchronizationContext(context);
                 try { _ = new App(); }
-                catch (Exception error) { StartupDiagnostics.Report(error, "application-resources", "善解設定未能開啟"); Environment.Exit(1); }
+                catch (Exception error) { StartupDiagnostics.Report(error, "application-resources", "輕羽注音設定未能開啟"); Environment.Exit(1); }
             });
         }
-        catch (Exception error) { StartupDiagnostics.Report(error, "application-start", "善解設定未能開啟"); }
+        catch (Exception error) { StartupDiagnostics.Report(error, "application-start", "輕羽注音設定未能開啟"); }
     }
 }

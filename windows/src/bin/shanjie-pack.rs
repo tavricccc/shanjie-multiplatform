@@ -11,7 +11,7 @@ fn main() {
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let mut out = fs::File::create(output)?;
         out.write_all(&fs::read(stub)?)?;
-        shanjie_windows::setup_bundle::pack(Path::new(package), &mut out)?;
+        featherkey_windows::setup_bundle::pack(Path::new(package), &mut out)?;
         out.sync_all()?;
         Ok(())
     })();

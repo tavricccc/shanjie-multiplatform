@@ -1,5 +1,5 @@
 //! Deletes what an update or uninstall could not, because open programs still held it
-//! (usually Shanjie.dll). After signing out or restarting nothing holds it any more, so a
+//! (usually Featherkey.dll). After signing out or restarting nothing holds it any more, so a
 //! one-off SYSTEM task runs at the next sign-in or boot, deletes exactly those paths and then
 //! removes itself. Windows' own restart-time deletion is queued as well.
 use super::logon_task::{escape, missing, root};
@@ -10,7 +10,7 @@ use windows::{
     Win32::System::{TaskScheduler::*, Variant::VARIANT},
 };
 
-pub const PATH: &str = "\\ShanjieCleanup";
+pub const PATH: &str = "\\FeatherkeyCleanup";
 const SYSTEM: &str = "S-1-5-18";
 
 fn system32(name: &str) -> PathBuf {
@@ -50,7 +50,7 @@ pub fn definition(remove: &[PathBuf], empty: &[PathBuf]) -> Result<String> {
     let arguments = escape(&command(remove, empty)?);
     Ok(format!(
         r#"<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Author>善解</Author><Description>刪除善解更新或解除安裝時仍在使用中的檔案，完成後自動移除這個排程。</Description><URI>{PATH}</URI></RegistrationInfo>
+  <RegistrationInfo><Author>輕羽注音</Author><Description>刪除輕羽注音更新或解除安裝時仍在使用中的檔案，完成後自動移除這個排程。</Description><URI>{PATH}</URI></RegistrationInfo>
   <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
   <Principals><Principal id="System"><UserId>{SYSTEM}</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>
@@ -109,14 +109,14 @@ mod tests {
     use super::*;
     #[test]
     fn command_deletes_only_the_given_paths_then_itself() {
-        let old = PathBuf::from(r"C:\Program Files\Shanjie\versions\old");
-        let root = PathBuf::from(r"C:\Program Files\Shanjie");
+        let old = PathBuf::from(r"C:\Program Files\Featherkey\versions\old");
+        let root = PathBuf::from(r"C:\Program Files\Featherkey");
         let text = command(&[old], &[root.join("versions"), root]).unwrap();
-        assert!(text.starts_with("/d /s /c \"rd /s /q \"C:\\Program Files\\Shanjie\\versions\\old\" 2>nul & "));
-        assert!(text.contains("& rd \"C:\\Program Files\\Shanjie\\versions\" 2>nul & rd \"C:\\Program Files\\Shanjie\" 2>nul & "));
-        assert!(text.contains("if not exist \"C:\\Program Files\\Shanjie\\versions\\old\" \""));
-        assert!(text.ends_with("schtasks.exe\" /delete /tn ShanjieCleanup /f\""));
-        assert!(!text.contains("rd /s /q \"C:\\Program Files\\Shanjie\" "));
+        assert!(text.starts_with("/d /s /c \"rd /s /q \"C:\\Program Files\\Featherkey\\versions\\old\" 2>nul & "));
+        assert!(text.contains("& rd \"C:\\Program Files\\Featherkey\\versions\" 2>nul & rd \"C:\\Program Files\\Featherkey\" 2>nul & "));
+        assert!(text.contains("if not exist \"C:\\Program Files\\Featherkey\\versions\\old\" \""));
+        assert!(text.ends_with("schtasks.exe\" /delete /tn FeatherkeyCleanup /f\""));
+        assert!(!text.contains("rd /s /q \"C:\\Program Files\\Featherkey\" "));
     }
     #[test]
     fn paths_cmd_would_reinterpret_are_refused() {
@@ -126,7 +126,7 @@ mod tests {
     }
     #[test]
     fn task_scheduler_accepts_the_definition_without_registering_it() {
-        let old = PathBuf::from(r"C:\Program Files\Shanjie\versions\a&b <old>");
+        let old = PathBuf::from(r"C:\Program Files\Featherkey\versions\a&b <old>");
         submit(&definition(&[old], &[]).unwrap(), TASK_VALIDATE_ONLY).unwrap();
     }
 }

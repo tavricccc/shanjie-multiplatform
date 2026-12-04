@@ -2,7 +2,7 @@ using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 namespace Shanjie_UI.Setup;
 
-/// <summary>`shanjie-manager install-status`: read unelevated before anything changes.</summary>
+/// <summary>`featherkey-manager install-status`: read unelevated before anything changes.</summary>
 internal sealed record SetupStatus(string PackageVersion, string? InstalledVersion, uint? Keyboards, uint Registered64, uint Registered32, uint Listed, string Target)
 {
     internal static SetupStatus Parse(string json)

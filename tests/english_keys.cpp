@@ -66,7 +66,7 @@ int wmain(int argc,wchar_t** argv) {
         };
         wchar_t profile[MAX_PATH]{};
         require(GetEnvironmentVariableW(L"LOCALAPPDATA",profile,MAX_PATH)>0,986);
-        const auto learning=std::filesystem::path(profile)/L"Shanjie"/L"learning.tsv";
+        const auto learning=std::filesystem::path(profile)/L"Featherkey"/L"learning.tsv";
 
         press('A',true);const auto a=candidates();
         require(!a.empty()&&std::find(a.begin(),a.end(),L"A片")==a.end(),987);
@@ -248,7 +248,7 @@ int wmain(int argc,wchar_t** argv) {
         require(store->text==L"你",919);
     }else if(scenario==L"shift"){
         wchar_t local[32768];require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768),1016);
-        auto profile=std::wstring(local)+L"/Shanjie/profile.ini";
+        auto profile=std::wstring(local)+L"/Featherkey/profile.ini";
         bool upstream=GetPrivateProfileIntW(L"input",L"upstream_english",0,profile.c_str())!=0;
         press('R',true);press('U');press('S');press('T');press(VK_RETURN);require(store->text==L"Rust",920);
         for(auto ch:std::wstring(L"HELLO"))press(ch,true);
@@ -282,7 +282,7 @@ int wmain(int argc,wchar_t** argv) {
         }
     }else if(scenario==L"shift-caps-zh"){
         wchar_t local[32768];require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768),965);
-        auto profile=std::wstring(local)+L"/Shanjie/profile.ini";
+        auto profile=std::wstring(local)+L"/Featherkey/profile.ini";
         // Upstream English applies official spelling; raw-key mixing applies it by default unless mixed_english_writing=0.
         bool upstream=GetPrivateProfileIntW(L"input",L"upstream_english",0,profile.c_str())!=0;
         bool mixed=GetPrivateProfileIntW(L"input",L"mixed_input",0,profile.c_str())!=0;

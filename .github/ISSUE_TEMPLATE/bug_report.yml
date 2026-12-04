@@ -5,7 +5,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: 善解版本
+      label: 輕羽注音版本
       description: 設定程式的「關於與相容性」頁。
       placeholder: 例如 0.15.2
     validations:

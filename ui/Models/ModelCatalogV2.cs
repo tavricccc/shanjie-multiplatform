@@ -8,7 +8,7 @@ public sealed record ModelEntry(string Id,string Name,List<string> RequiredCapab
 internal sealed record ModelList(int Format,string Revision,string GeneratedAt,bool ExampleOnly,List<ModelEntry> Models);
 public static partial class ModelCatalog
 {
-    public const string V2Endpoint="https://raw.githubusercontent.com/tavricccc/shanjie-multiplatform/model-catalog/MODEL-CATALOG-V2.json";
+    public const string V2Endpoint="https://raw.githubusercontent.com/tavricccc/featherkey/model-catalog/MODEL-CATALOG-V2.json";
     private static readonly HashSet<string> Capabilities=["lm.sjlm1","lm.classless","classes.sjcl1","map.sjwm2","kn.sjkn2","trigram.sjt30001","semantic.sjtl1","semantic.sjtl2","semantic.sjtl3","semantic.sjtl4","semantic.sjtl5","semantic.sjtl6","colloquial.sjlm1"];
     public static bool Supported(ModelEntry entry)=>entry.RequiredCapabilities.All(Capabilities.Contains)&&entry.Compatibility.Any(c=>c.Target=="windows-x64"&&c.ProfileId=="windows-bundle-v1"&&c.State=="usable");
     /// Taiwan has no daylight saving, so a fixed UTC+8 offset is its local time.
@@ -104,9 +104,9 @@ public static partial class ModelCatalog
             bool revised=release.Assets.Any(a=>a.Digest is not null&&known.Any(k=>k.Filename==a.Name&&k.Release==release.TagName)
                 &&known.Where(k=>k.Filename==a.Name&&k.Release==release.TagName).All(k=>a.Digest!="sha256:"+k.Sha256));
             if(!newer&&!revised)continue;
-            rows.Add(new(release.TagName,release.Prerelease?"上游預覽模型・待配套驗證":revised?"上游模型已更新・待配套驗證":"上游新模型・待配套驗證",null,false));pending++;
+            rows.Add(new(release.TagName,release.Prerelease?"預覽模型・待配套驗證":revised?"模型已更新・待配套驗證":"新模型・待配套驗證",null,false));pending++;
         }
-        if(pending>0)status+=$" 另偵測到 {pending} 個上游新模型，配套相容性尚待驗證。";
+        if(pending>0)status+=$" 另偵測到 {pending} 個新模型，配套相容性尚待驗證。";
         return new(rows,status,DateTimeOffset.TryParse(list?.GeneratedAt,CultureInfo.InvariantCulture,DateTimeStyles.None,out var at)?at:null,cached);
     }
     private static async Task<ModelChoice> DownloadBundle(ModelSpec spec,IProgress<string> progress,CancellationToken token)

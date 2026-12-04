@@ -8,7 +8,7 @@ import argparse, copy, datetime, hashlib, json, os, pathlib, re, shutil, subproc
 import urllib.request, urllib.error
 if hasattr(sys.stdout,"reconfigure"):sys.stdout.reconfigure(encoding="utf-8")
 
-REPO = "tavricccc/shanjie-multiplatform"
+REPO = "tavricccc/featherkey"
 UPSTREAM = "Nanako0129/shanjie"
 MIRROR = "tavricccc/shanjie-upstream-backup"
 SOURCES = (UPSTREAM, MIRROR)
@@ -234,7 +234,7 @@ def probe(out,exe,data,target):
     allowed={"SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP","PATH","PATHEXT","USERPROFILE","HOMEDRIVE","HOMEPATH","PROGRAMDATA","PROGRAMFILES","PROGRAMFILES(X86)","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"}
     env={k:v for k,v in os.environ.items() if k.upper() in allowed}
     env.update(LOCALAPPDATA=str(work/"userdata"),SHANJIE_CORE_LOCAL="1",SHANJIE_TEST_PROFILE="1",SHANJIE_NO_WORD_HELPER="1")
-    models=work/"userdata/Shanjie/Models";reports=[];cache=out/"probe-cache"/target;cache.mkdir(parents=True,exist_ok=True)
+    models=work/"userdata/Featherkey/Models";reports=[];cache=out/"probe-cache"/target;cache.mkdir(parents=True,exist_ok=True)
     started=time.monotonic();reused=0;prepared=0
     sample_count=sum(bool(line) and not line.startswith('#') for line in (ROOT/"scripts/model_catalog/evaluation.txt").read_text(encoding="utf-8").splitlines())
     for original in plan["candidates"]:

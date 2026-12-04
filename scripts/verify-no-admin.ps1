@@ -20,8 +20,8 @@ $steps = @(
     @{ Name = 'package';          Args = @('-File', "$PSScriptRoot/package.ps1", '-UseExistingBuild') }
 )
 
-# A test core left running from dist/ locks shanjie-core.exe and breaks the build.
-Get-Process shanjie-core -ErrorAction SilentlyContinue | Where-Object Path -like "$root\dist\*" | Stop-Process -Force
+# A test core left running from dist/ locks featherkey-core.exe and breaks the build.
+Get-Process featherkey-core -ErrorAction SilentlyContinue | Where-Object Path -like "$root\dist\*" | Stop-Process -Force
 
 $results = foreach ($step in $steps) {
     $exe = $step.Exe ?? 'pwsh'

@@ -19,7 +19,7 @@ if(!@($Suites|Where-Object{$_ -in 'tsf_compat','popup_lifecycle'}).Count){return
 # The private-desktop harnesses read an uninstalled payload laid out like the installed folder.
 $payload=[IO.Path]::GetFullPath("$ResultRoot/payload")
 New-Item -ItemType Directory "$payload/$Architecture" -Force|Out-Null
-Copy-Item "$root/dist/$Architecture/Shanjie.dll" "$payload/$Architecture" -Force
+Copy-Item "$root/dist/$Architecture/Featherkey.dll" "$payload/$Architecture" -Force
 New-Item -ItemType Junction -Path "$payload/data" -Target "$root/dist/data"|Out-Null
 Copy-TestTools -Source "$root/dist/tools" -Destination "$payload/tools"
 Set-Content "$payload/installed.json" '{"version":"test","keyboards":3}' -Encoding utf8NoBOM
