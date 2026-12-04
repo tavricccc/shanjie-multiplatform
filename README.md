@@ -14,6 +14,14 @@
 
 在候選窗上滾動滑鼠，「由上往下」逐項移動，選到一欄底部後接下一欄。「由左到右」的選字清單按頁移動。預測詞在兩種排列都能逐項滾動，第一次先反白第一個詞。可按 Enter 確認，或在同一候選上按下並放開左鍵。
 
+## 介紹影片
+
+影片示範原鍵混打、倒序輸入、選字與快速加詞。
+
+https://github.com/user-attachments/assets/f21d28fb-e0ef-48cf-8b38-e57f68e6fddf
+
+手機觀看可開啟[直式版（9:16）](https://github.com/user-attachments/assets/6afc4374-b6f0-4ddb-a718-9c93a4e8c8ad)。
+
 ## Windows 安裝
 
 1. 從 [Release](https://github.com/tavricccc/featherkey/releases/latest) 下載 `Featherkey-Windows-Setup.exe` 並執行。
