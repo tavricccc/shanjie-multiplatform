@@ -1,6 +1,6 @@
 # 輕羽注音
 
-## 與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
+## 非官方移植，與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
 
 輕羽注音是基於 [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)的輸入法。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了部分功能。
 
