@@ -11,15 +11,22 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <thread>
 #include "identity.h"
 using Microsoft::WRL::ComPtr;
+struct ScopeProbe {
+    bool unavailable = false;
+    unsigned failedQueries = 0;
+};
+enum class ScopeAttribute { Value, Empty, Missing };
 class Scope final : public ITfInputScope {
     ULONG refs_ = 1;
     InputScope scope_;
+    std::shared_ptr<ScopeProbe> probe_;
 public:
-    explicit Scope(InputScope scope) : scope_(scope) {}
+    Scope(InputScope scope, const std::shared_ptr<ScopeProbe>& probe) : scope_(scope), probe_(probe) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         *out = nullptr; if(iid != IID_IUnknown && iid != IID_ITfInputScope) return E_NOINTERFACE;
         *out = static_cast<ITfInputScope*>(this); AddRef(); return S_OK;
@@ -27,6 +34,12 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
     ULONG STDMETHODCALLTYPE Release() override { auto refs=--refs_; if(!refs) delete this; return refs; }
     HRESULT STDMETHODCALLTYPE GetInputScopes(InputScope** out,UINT* count) override {
+        *out = nullptr;
+        *count = 0;
+        if (probe_ && probe_->unavailable) {
+            ++probe_->failedQueries;
+            return E_FAIL;
+        }
         *out=static_cast<InputScope*>(CoTaskMemAlloc(sizeof(InputScope))); if(!*out)return E_OUTOFMEMORY;
         **out=scope_; *count=1; return S_OK;
     }
@@ -47,7 +60,9 @@ public:
     bool readOnly = false;
     DWORD staticFlags = 0;
     InputScope inputScope = IS_DEFAULT;
+    ScopeAttribute scopeAttribute = ScopeAttribute::Value;
     bool scopeRequested = false;
+    std::shared_ptr<ScopeProbe> scopeProbe;
     LONG privacyBoundary = 0;
     unsigned prefixReads = 0, prefixReadsBeforeWrite = 0, textWrites = 0, unchangedWrites = 0;
     void setReadOnly(bool value) {
@@ -109,8 +124,15 @@ public:
     HRESULT STDMETHODCALLTYPE FindNextAttrTransition(LONG,LONG halt,ULONG,const TS_ATTRID*,DWORD,LONG* next,BOOL* found,LONG* offset) override { *next = halt; *found = FALSE; *offset = 0; return S_OK; }
     HRESULT STDMETHODCALLTYPE RetrieveRequestedAttrs(ULONG capacity,TS_ATTRVAL* out,ULONG* fetched) override {
         *fetched=0; if(capacity && scopeRequested) {
-            out[0]={}; out[0].idAttr=GUID_PROP_INPUTSCOPE; out[0].varValue.vt=VT_UNKNOWN;
-            out[0].varValue.punkVal=new Scope(inputScope); *fetched=1; scopeRequested=false;
+            scopeRequested = false;
+            if (scopeAttribute == ScopeAttribute::Missing) return S_OK;
+            out[0] = {};
+            out[0].idAttr = GUID_PROP_INPUTSCOPE;
+            if (scopeAttribute == ScopeAttribute::Value) {
+                out[0].varValue.vt = VT_UNKNOWN;
+                out[0].varValue.punkVal = new Scope(inputScope, scopeProbe);
+            }
+            *fetched = 1;
         } return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetEndACP(LONG* out) override { *out = (LONG)text.size(); return S_OK; }
