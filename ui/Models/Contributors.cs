@@ -1,10 +1,8 @@
 using System.Text.Json;
 namespace Shanjie_UI.Models;
 
-internal sealed record Contributor(string Login, string Name, int Contributions, string Type, string Summary, string Avatar, string AvatarSource = "", string Role = "")
+internal sealed record Contributor(string Login, string Name, int Contributions, string Type, string Avatar, string AvatarSource = "", string Role = "", bool Maintainer = false)
 {
-    public Uri Profile => new($"https://github.com/{Login}");
-    public Uri Commits => new($"https://github.com/tavricccc/shanjie-multiplatform/commits?author={Login}");
     public Uri Portrait => new($"ms-appx:///Assets/Contributors/{Avatar}");
 }
 internal sealed record ContributorCatalog(string UpdatedAt, string Repository, string Revision, List<Contributor> Contributors);
@@ -28,6 +26,6 @@ internal static class Contributors
         return catalog with { Contributors = catalog.Contributors
             .Where(person => person.Type == "User" && !person.Login.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
                 && !Automation.Contains(person.Login))
-            .OrderByDescending(person => person.Role.Length > 0).ThenByDescending(person => person.Contributions).ThenBy(person => person.Login, StringComparer.OrdinalIgnoreCase).ToList() };
+            .OrderByDescending(person => person.Maintainer).ThenByDescending(person => person.Contributions).ThenBy(person => person.Login, StringComparer.OrdinalIgnoreCase).ToList() };
     }
 }

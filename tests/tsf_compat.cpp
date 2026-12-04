@@ -255,7 +255,7 @@ int wmain(int argc,wchar_t**argv) {
         require(store->text.starts_with(L"隔離測試前文") && compositions()==0,1110);
         bool paused=store->inputScope!=IS_DEFAULT||scenario==L"privacy-native-password";
         wchar_t profile[MAX_PATH]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",profile,MAX_PATH)>0,1112);
-        auto file=std::wstring(profile)+L"\\Shanjie\\learning.tsv";
+        auto file=std::wstring(profile)+L"\\Featherkey\\learning.tsv";
         std::printf("privacy chosen=%u candidates=%u original_units=%zu final_units=%zu prefix_reads=%u file=%d\n",choice,length,original.size(),store->text.size(),store->prefixReads,GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES);
         if(scenario!=L"privacy-control")require((GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES)!=paused,1113);
         // The context lookup precedes the first composition write. TSF itself

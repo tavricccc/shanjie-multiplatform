@@ -256,7 +256,7 @@ int wmain(int argc,wchar_t** argv) {
    const std::wstring pack=sequence==L"SU3" ? L"QI SU6" : L"PO NE2";
    const auto type=[&](const std::wstring& characters){for(wchar_t key:characters)press(key);};
    wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,216);
-   const auto path=std::wstring(local)+L"\\Shanjie\\profile.ini";
+   const auto path=std::wstring(local)+L"\\Featherkey\\profile.ini";
    auto profile=[&](bool enable, bool rerank, const char* dictionary) {
      std::ifstream in(path,std::ios::binary);std::string content((std::istreambuf_iterator<char>(in)),{});in.close();
      const auto setting=[&](std::string_view name, std::string value){auto at=content.find(name);require(at!=std::string::npos,217);at+=name.size();content.replace(at,content.find_first_of("\r\n",at)-at,value);};
@@ -446,7 +446,7 @@ int wmain(int argc,wchar_t** argv) {
    std::printf("EDIT deferred callback completed: DoEditSession.calls=%u\n",probe->calls);
 
    wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,258);
-   const auto profile=std::wstring(local)+L"\\Shanjie\\profile.ini";
+   const auto profile=std::wstring(local)+L"\\Featherkey\\profile.ini";
    wchar_t interaction[16]{};
    GetPrivateProfileStringW(L"profile",L"interaction",L"windows",interaction,16,profile.c_str());
    const bool windows=std::wstring_view(interaction)==L"windows";
@@ -625,7 +625,7 @@ int wmain(int argc,wchar_t** argv) {
  } else if(mode.starts_with(L"busy")) {
    if(mode==L"busy-pick"||mode==L"busy-mouse")press(VK_DOWN);
    wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,50);
-   std::wstring folder=std::wstring(local)+L"\\Shanjie",name=folder;
+   std::wstring folder=std::wstring(local)+L"\\Featherkey",name=folder;
    std::transform(name.begin(),name.end(),name.begin(),[](wchar_t ch){return (wchar_t)std::towupper(ch);});std::replace(name.begin(),name.end(),L'\\',L'_');name=L"Local\\ShanjieLearning-"+name;
    HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);require(ready!=nullptr,51);
    std::thread holder([&]{HANDLE mutex=CreateMutexW(nullptr,FALSE,name.c_str());require(mutex!=nullptr&&WaitForSingleObject(mutex,1000)==WAIT_OBJECT_0,52);SetEvent(ready);Sleep(mode==L"busy-expire"?6000:900);
@@ -675,12 +675,12 @@ int wmain(int argc,wchar_t** argv) {
    store->text.clear();store->endedText.clear();store->externalCaret(0);
    // Complete a row without another key, then navigate and pick through real TSF callbacks.
    wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,430);
-   const auto profile=std::wstring(local)+L"\\Shanjie\\profile.ini";
+   const auto profile=std::wstring(local)+L"\\Featherkey\\profile.ini";
    const bool blockLearning=mode==L"prediction-local"&&GetPrivateProfileIntW(L"input",L"mixed_input",0,profile.c_str())==0;
    if(blockLearning){MSG message{};while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){TranslateMessage(&message);DispatchMessageW(&message);}}
    press(sequence.front());
    if(blockLearning){
-     std::wstring name=std::wstring(local)+L"\\Shanjie";
+     std::wstring name=std::wstring(local)+L"\\Featherkey";
      std::transform(name.begin(),name.end(),name.begin(),[](wchar_t ch){return (wchar_t)std::towupper(ch);});
      std::replace(name.begin(),name.end(),L'\\',L'_');name=L"Local\\ShanjieLearning-"+name;
      HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr),release=CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -757,7 +757,7 @@ int wmain(int argc,wchar_t** argv) {
    if(mode==L"toggle"||mode==L"return") {press(VK_RSHIFT);BOOL eaten=FALSE;require(SUCCEEDED(keys->OnKeyUp(context.Get(),VK_RSHIFT,0,&eaten))&&eaten,22);}
    if(mode==L"refresh"||mode==L"refresh-twice") {
      wchar_t local[32768]{};require(GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768)>0,23);
-     auto path=std::wstring(local)+L"\\Shanjie\\profile.ini";
+     auto path=std::wstring(local)+L"\\Featherkey\\profile.ini";
      std::ifstream in(path,std::ios::binary);std::string content((std::istreambuf_iterator<char>(in)),{});in.close();
      auto at=content.find("prediction=1");require(at!=std::string::npos,24);content.replace(at,12,"prediction=0");
      std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<content;out.close();localNotify(L"Shanjie.ProfileChanged.v2");

@@ -6,7 +6,7 @@ pub fn profile_root() {
     std::env::remove_var("SHANJIE_TEST_PROFILE");
     let actual=crate::profile::folder();
     assert_eq!(actual,expected,"inherited LOCALAPPDATA and USERPROFILE cannot redirect real data");
-    assert_ne!(actual,PathBuf::from(fixture).join("Shanjie"));
+    assert_ne!(actual,PathBuf::from(fixture).join("Featherkey"));
     println!("PASS trusted user folder ignores inherited packaged/systemprofile environment (no user-data access)");
 }
 pub fn log_failure(data:&Path) {
@@ -41,7 +41,7 @@ pub fn restricted_identity(data:&Path,pid:u32) {unsafe{
     let mut contents=Vec::new();file.read_to_end(&mut contents).unwrap();
     use windows::Win32::{UI::Shell::*,System::Com::CoTaskMemFree};
     let folder=SHGetKnownFolderPath(&FOLDERID_LocalAppData,KF_FLAG_NO_PACKAGE_REDIRECTION|KF_FLAG_DONT_VERIFY,Some(token)).unwrap();
-    let actual_folder=PathBuf::from(folder.to_string().unwrap()).join("Shanjie");CoTaskMemFree(Some(folder.0.cast()));
+    let actual_folder=PathBuf::from(folder.to_string().unwrap()).join("Featherkey");CoTaskMemFree(Some(folder.0.cast()));
     assert_eq!(actual_folder,expected_folder,"known folder is stable under AppContainer token");
     assert_eq!(actual,expected_identity,"restricted and normal tokens resolve identical file identity");
     assert_eq!(Sha256::digest(contents),expected_contents);
@@ -388,7 +388,7 @@ pub fn learning_storage_status(data: &Path, route: &str, verify_ui: bool) {
         use std::os::windows::process::CommandExt;
         let output=crate::profile::folder().join(format!("learning-health-ui-{expected}"));
         std::fs::create_dir_all(&output).unwrap();
-        let status=std::process::Command::new(data.parent().unwrap().join("ui/Shanjie.UI.exe"))
+        let status=std::process::Command::new(data.parent().unwrap().join("ui/Featherkey.UI.exe"))
             .args(["--verify-learning-health",output.to_str().unwrap(),&expected.to_string()])
             .env("SHANJIE_TEST_ROOT",crate::profile::folder().parent().unwrap()).env("SHANJIE_CORE_LOCAL","1")
             .creation_flags(0x08000000).status().unwrap();

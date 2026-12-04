@@ -17,20 +17,20 @@ function Initialize-TestModels([string]$ProfileRoot) {
             }
         }
         $temporary="$project/build/model-variants/fixture-profile"
-        $work='fixture-'+[guid]::NewGuid().ToString('N');$stage="$temporary/Shanjie/Models/.staging/$work"
+        $work='fixture-'+[guid]::NewGuid().ToString('N');$stage="$temporary/Featherkey/Models/.staging/$work"
         New-Item -ItemType Directory $stage -Force|Out-Null
         Copy-Item "$project/build/model/bigram-v6.sjlm" "$stage/bigram.sjlm"
         Copy-Item "$project/build/model/classes-v4.sjc" "$stage/classes.sjc"
         $spec|ConvertTo-Json|Set-Content "$stage/model.json" -Encoding utf8NoBOM
-        $start=[Diagnostics.ProcessStartInfo]::new("$project/dist/tools/shanjie-manager.exe")
+        $start=[Diagnostics.ProcessStartInfo]::new("$project/dist/tools/featherkey-manager.exe")
         $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
         $start.Environment['LOCALAPPDATA']=$temporary;$start.Environment['SHANJIE_TEST_PROFILE']='1'
         $start.ArgumentList.Add('model-prepare');$start.ArgumentList.Add($work)
         $process=[Diagnostics.Process]::Start($start);$stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
         if(!$process.WaitForExit(60000) -or !$stdout.Wait(5000) -or !$stderr.Wait(5000)){throw 'Public fixture mapping did not finish'}
         if($process.ExitCode){throw $stderr.Result};$process.Dispose()
-        Copy-Item "$temporary/Shanjie/Models/$id" $fixture -Recurse
+        Copy-Item "$temporary/Featherkey/Models/$id" $fixture -Recurse
     }
-    $target=Join-Path $resolved "Shanjie/Models/$id"
+    $target=Join-Path $resolved "Featherkey/Models/$id"
     if(!(Test-Path -LiteralPath "$target/model.json")){New-Item -ItemType Directory (Split-Path $target -Parent) -Force|Out-Null;Copy-Item -LiteralPath $fixture -Destination $target -Recurse}
 }

@@ -60,7 +60,7 @@ impl ITfLangBarItem_Impl for Button_Impl {
                 dwStyle: TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY,
                 ..Default::default()
             };
-            let text: Vec<_> = "善解中英切換".encode_utf16().collect();
+            let text: Vec<_> = "輕羽注音中英切換".encode_utf16().collect();
             (&mut (*out).szDescription)[..text.len()].copy_from_slice(&text);
         }
         Ok(())
@@ -83,9 +83,9 @@ impl ITfLangBarItem_Impl for Button_Impl {
     }
     fn GetTooltipString(&self) -> Result<BSTR> {
         if self.owner.upgrade().is_some_and(|o| o.state.borrow().snapshot.learning_unavailable) {
-            return Ok("善解：選字學習暫時無法儲存；輸入仍可使用".into());
+            return Ok("輕羽注音：選字學習暫時無法儲存；輸入仍可使用".into());
         }
-        Ok("善解：點一下切換中英；右鍵開啟設定".into())
+        Ok("輕羽注音：點一下切換中英；右鍵開啟設定".into())
     }
 }
 impl ITfLangBarItemButton_Impl for Button_Impl {
@@ -106,7 +106,7 @@ impl ITfLangBarItemButton_Impl for Button_Impl {
                 0,
                 Default::default(),
                 Default::default(),
-                &"善解設定".encode_utf16().collect::<Vec<_>>(),
+                &"輕羽注音設定".encode_utf16().collect::<Vec<_>>(),
                 std::ptr::null_mut(),
             )
         }

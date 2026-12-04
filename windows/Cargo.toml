@@ -1,6 +1,6 @@
 [package]
 name = "shanjie-windows"
-version = "0.16.1-beta.4"
+version = "0.17.0"
 edition = "2021"
 
 [features]
@@ -13,7 +13,7 @@ path = "src/bin/shanjie-diagnostics.rs"
 required-features = ["input-diagnostics"]
 
 [lib]
-name = "shanjie_windows"
+name = "featherkey_windows"
 crate-type = ["staticlib", "rlib", "cdylib"]
 
 [dependencies]

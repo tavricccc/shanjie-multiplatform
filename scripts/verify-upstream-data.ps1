@@ -41,7 +41,7 @@ foreach ($id in $upstreamPacks | Where-Object { $packs.ContainsKey($_) }) {
     # The id as a quoted list item or a pack file name, so the same word in a comment does not count.
     if ($prepareData -notmatch "'$id'|/$id-add\.tsv") { Fail "prepare-data.ps1 does not ship the '$id' pack." }
     if ($profileRust -notmatch "`"$key`"") { Fail "shared/src/profile.rs has no '$key'." }
-    foreach ($profile in 'windows', 'shanjie') {
+    foreach ($profile in 'windows', 'upstream') {
         $line = Get-Content (Join-Path $root "profiles/$profile.ini") | Where-Object { $_ -match "^$key=" }
         if (!$line) { Fail "profiles/$profile.ini has no $key." }
         elseif ($line -ne "$key=$default") { Fail "profiles/$profile.ini sets $line; upstream's default is $key=$default." }

@@ -1,7 +1,7 @@
 //! Local controller; never installs, registers, restarts hosts or reads document text.
 #![windows_subsystem = "windows"]
 use serde_json::{json, Value};
-use shanjie_windows::{input_diagnostics as capture, wide};
+use featherkey_windows::{input_diagnostics as capture, wide};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -91,7 +91,7 @@ fn run() -> Result<()> {
     let config=TASKDIALOGCONFIG{
         cbSize:std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
         dwFlags:TDF_CALLBACK_TIMER|TDF_ALLOW_DIALOG_CANCELLATION|TDF_SIZE_TO_CONTENT,
-        dwCommonButtons:TDCBF_CLOSE_BUTTON,pszWindowTitle:w!("善解 0.12.1 診斷控制台（第三版）"),
+        dwCommonButtons:TDCBF_CLOSE_BUTTON,pszWindowTitle:w!("輕羽注音 0.12.1 診斷控制台（第三版）"),
         pszMainInstruction:w!("選擇測試，再到目標程式操作"),
         pszContent:w!("目前未開始紀錄。\n\n加詞浮層：在 AyuGram／Win+R／Excel 編輯欄位／記事本，反白已提交的中文字，連按兩下左 Ctrl。\n本輪只需加詞測試；右 Shift／Excel 首鍵模式仍保留。\n\n每次最多 5 分鐘；不按 Enter 送出訊息或執行指令，不按「加入」保存詞條。"),
         pszFooter:w!("僅保存測試按鍵名稱、事件、範圍與長度；不保存文字、剪貼簿、私人詞庫或學習資料。關閉控制台會停止紀錄。"),
@@ -110,7 +110,7 @@ fn start(mode: &str) -> Result<Value> {
     if std::env::var("SHANJIE_TEST_PROFILE").as_deref() != Ok("1")
         && snapshot["installed_matches_package"] != true
     {
-        return Err("目前安裝的 DLL 與這份診斷包不同。請先執行包內「安裝善解.exe」，安裝後重新開啟 AyuGram／Excel，再開始紀錄。此控制台不會自行安裝或重新啟動程式。".into());
+        return Err("目前安裝的 DLL 與這份診斷包不同。請先執行包內「安裝輕羽注音.exe」，安裝後重新開啟 AyuGram／Excel，再開始紀錄。此控制台不會自行安裝或重新啟動程式。".into());
     }
     let session = capture::start(mode)?;
     fs::write(
@@ -159,16 +159,16 @@ fn status() -> Result<Value> {
         .ok_or("控制台路徑無效")?
         .to_owned();
     let expected: [Option<String>; 2] = [
-        hash(&package.join("x64/Shanjie.dll")),
-        hash(&package.join("x86/Shanjie.dll")),
+        hash(&package.join("x64/Featherkey.dll")),
+        hash(&package.join("x86/Featherkey.dll")),
     ];
-    let installed = shanjie_windows::installer::current_binaries()
+    let installed = featherkey_windows::installer::current_binaries()
         .ok()
         .flatten();
     let installed_hashes = installed.as_ref().map(|base| {
         [
-            hash(&base.join("x64/Shanjie.dll")),
-            hash(&base.join("x86/Shanjie.dll")),
+            hash(&base.join("x64/Featherkey.dll")),
+            hash(&base.join("x86/Featherkey.dll")),
         ]
     });
     let matches =
@@ -219,7 +219,7 @@ fn processes(expected: &[Option<String>; 2]) -> Vec<Value> {
                                     .position(|c| *c == 0)
                                     .unwrap_or(m.szModule.len())],
                             );
-                            if module.eq_ignore_ascii_case("Shanjie.dll") {
+                            if module.eq_ignore_ascii_case("Featherkey.dll") {
                                 let path = PathBuf::from(String::from_utf16_lossy(
                                     &m.szExePath[..m
                                         .szExePath
@@ -262,12 +262,12 @@ unsafe extern "system" fn callback(
             STOP=>stop().map(|v|format!("已停止紀錄。事件數：{}\n\n{}\n\n位置：{}",v["events"],v["notice"].as_str().unwrap_or("尚未開始測試。"),v["folder"].as_str().unwrap_or(""))),
             OPEN=>{let path=capture::reports();fs::create_dir_all(&path).map_err(Into::into).map(|_|{unsafe{ShellExecuteW(None,w!("open"),PCWSTR(wide(&path.to_string_lossy()).as_ptr()),None,None,SW_SHOWNORMAL);}"已開啟紀錄資料夾。".to_owned()})},
             STATUS=>status().map(|v|{
-                let mut text=if v["installed_matches_package"]==true{"診斷版已安裝。".to_owned()}else{"尚未安裝這份診斷版；請先執行包內「安裝善解.exe」。".to_owned()};
+                let mut text=if v["installed_matches_package"]==true{"診斷版已安裝。".to_owned()}else{"尚未安裝這份診斷版；請先執行包內「安裝輕羽注音.exe」。".to_owned()};
                 for p in v["processes"].as_array().into_iter().flatten(){
                     let label=if p["inspection_error"].is_number(){"無法檢查（可能以管理員權限開啟）"}
                         else if p["modules"].as_array().is_some_and(|m|m.iter().any(|m|m["diagnostic"]==true)){"已載入診斷 DLL"}
                         else if p["modules"].as_array().is_some_and(|m|!m.is_empty()){"仍載入舊 DLL，請重新開啟／登出登入"}
-                        else{"尚未載入善解，請點進輸入欄位並選善解"};
+                        else{"尚未載入輕羽注音，請點進輸入欄位並選輕羽注音"};
                     text.push_str(&format!("\n{}：{label}",p["process"].as_str().unwrap_or("")));
                 }text}),
             _=>return S_OK,
@@ -306,7 +306,7 @@ fn message(text: &str) {
         MessageBoxW(
             None,
             PCWSTR(wide(text).as_ptr()),
-            w!("善解輸入診斷"),
+            w!("輕羽注音輸入診斷"),
             MB_OK | MB_ICONERROR,
         );
     }

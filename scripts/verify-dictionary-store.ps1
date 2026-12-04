@@ -23,7 +23,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE "$root/tests/dic
 }
 function Start-Probe([string]$Arch,[string]$Folder,[int]$Iterations) {
  $start=[Diagnostics.ProcessStartInfo]::new($executables[$Arch]);$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
- foreach($arg in @("$root/dist/$Arch/Shanjie.dll",$Folder,"$Iterations")){$start.ArgumentList.Add($arg)}
+ foreach($arg in @("$root/dist/$Arch/Featherkey.dll",$Folder,"$Iterations")){$start.ArgumentList.Add($arg)}
  $process=[Diagnostics.Process]::Start($start)
  [pscustomobject]@{process=$process;output=$process.StandardOutput.ReadToEndAsync();error=$process.StandardError.ReadToEndAsync()}
 }

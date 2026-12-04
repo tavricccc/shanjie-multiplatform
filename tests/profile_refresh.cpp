@@ -28,7 +28,7 @@ int wmain(int argc,wchar_t** argv) {
     auto listed=[&] {ComPtr<IEnumTfUIElements> items; ui->EnumUIElements(&items); ComPtr<ITfUIElement> item;ULONG count=0;if(items->Next(1,&item,&count)!=S_OK||!count)return false;ComPtr<ITfCandidateListUIElement> list;UINT total=0;return SUCCEEDED(item.As(&list))&&SUCCEEDED(list->GetCount(&total))&&total>1;};
     auto wait=[&](auto predicate,int check) {auto until=std::chrono::steady_clock::now()+std::chrono::seconds(6);while(!predicate()){require(std::chrono::steady_clock::now()<until,check);MSG m;while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}Sleep(5);}};
     require(!listed(),817);
-    wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);auto profile=std::wstring(local)+L"\\Shanjie\\profile.ini";
+    wchar_t local[32768];GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);auto profile=std::wstring(local)+L"\\Featherkey\\profile.ini";
     require(WritePrivateProfileStringW(L"engine",L"prediction",L"1",profile.c_str()),818);
     auto refreshStart=std::chrono::steady_clock::now();localNotify(L"Shanjie.ProfileChanged.v2");
     wchar_t fault[32]{};GetEnvironmentVariableW(L"SHANJIE_TEST_FAULT",fault,32);
