@@ -36,6 +36,12 @@ impl Engine {
             }
         }
         alternatives.extend(Self::windows_symbol_extras(mark).chars().map(|symbol| symbol.to_string()));
+        let multi_character: &[&str] = match mark {
+            '。' => &["……", "⋯⋯"],
+            '、' | '～' => &["——"],
+            _ => &[],
+        };
+        alternatives.extend(multi_character.iter().copied().map(str::to_owned));
         alternatives
     }
 
@@ -578,7 +584,7 @@ mod windows_candidates {
                 ("｜", "↕"), ("<", "≤"), (">", "≥"), ("＾", "↑"),
                 ("-", "→"), ("-", "…"), ("－", "←"), ("－", "⋯"),
                 ("/", "↗"), ("／", "↙"), ("\\", "↖"), ("＼", "↘"), ("*", "※"), ("＊", "※"),
-                ("＿", "﹏"), ("｀", "`"), ("·", "・")] {
+                ("＿", "﹏"), ("｀", "`"), ("·", "・"), ("。", "……"), ("。", "⋯⋯"), ("、", "——"), ("～", "——")] {
                 e.reset(ResetMode::Discard);
                 let out = e.insert_windows_punctuation(typed).unwrap();
                 assert!(out.commit.is_empty());
@@ -595,9 +601,12 @@ mod windows_candidates {
                 assert_eq!(out.preedit, replacement);
                 assert_eq!(e.key(Key::new(KeyKind::Enter)).unwrap().commit, replacement);
             }
-            assert!(e.set_punctuation("，\t、"));
+            assert!(e.set_punctuation("，\t、\n。\t⋯"));
             e.insert_windows_punctuation("，").unwrap();
             assert_eq!(e.key(Key::new(KeyKind::Down)).unwrap().candidates, vec!["，", "、"]);
+            e.reset(ResetMode::Discard);
+            e.insert_windows_punctuation("。").unwrap();
+            assert_eq!(e.key(Key::new(KeyKind::Down)).unwrap().candidates, vec!["。", "⋯"]);
         }
     }
 

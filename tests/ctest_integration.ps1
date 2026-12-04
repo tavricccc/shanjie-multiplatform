@@ -212,10 +212,10 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $scenarios=@(
         @('ui','ui/View.xaml.cs',12),@('setup','ui/Setup/UpdateService.cs',1),@('crash-report','windows/src/wer.rs',2),
         @('add-word','windows/src/word_helper.rs',19),
-        @('candidate','windows/src/candidate.rs',48),@('english','tests/english_keys.cpp',(27+$extraMixedRows)),
+        @('candidate','windows/src/candidate.rs',55),@('english','tests/english_keys.cpp',(27+$extraMixedRows)),
         @('submission','tests/submission.cpp',(31+$extraSubmissionRows)),@('platform','platform/input_windows.rs',(61+$extraMixedRows+$extraSubmissionRows)),
-        @('shared','shared/src/lib.rs',(126+$extraMixedRows+$extraSubmissionRows)),@('shared-input','shared/src/input.rs',(128+$extraMixedRows+$extraSubmissionRows)),
-        @('docs','README.md',0),@('unknown','tools/unknown.txt',(126+$extraMixedRows+$extraSubmissionRows)),@('ci-workflow','.github/workflows/ci.yml',1)
+        @('shared','shared/src/lib.rs',(133+$extraMixedRows+$extraSubmissionRows)),@('shared-input','shared/src/input.rs',(135+$extraMixedRows+$extraSubmissionRows)),
+        @('docs','README.md',0),@('unknown','tools/unknown.txt',(133+$extraMixedRows+$extraSubmissionRows)),@('ci-workflow','.github/workflows/ci.yml',1)
     )
     foreach($scenario in $scenarios){
         $policy=Select-VerificationPlan @($scenario[1])
@@ -237,7 +237,7 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     $fixed=Get-SelectedTests $inventory @('ci') 'windows-x64'
     Assert-FixedCiSelection $fixed.Selected
     $full=Get-SelectedTests $inventory @('full') 'windows-x64'
-    Check ($full.Selected.Count -eq (126+$extraMixedRows+$extraSubmissionRows) -and $inventory.tests.Count -eq (143+$extraMixedRows+$extraSubmissionRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
+    Check ($full.Selected.Count -eq (133+$extraMixedRows+$extraSubmissionRows) -and $inventory.tests.Count -eq (150+$extraMixedRows+$extraSubmissionRows) -and 'full.submission.async-keys.x64' -in $full.Selected.name -and 'full.submission.rebuild-local.x64' -in $full.Selected.name -and 'full.submission.rebuild-pipe.x64' -in $full.Selected.name -and 'full.submission.segment.x64' -in $full.Selected.name) 'Keep the FULL inventory and cover deferred edit locks, both rebuild modes and composition styling'
     foreach($name in $candidateOptionRows){
         Check ($name -in $full.Selected.name) "FULL exercises ten-item candidate navigation in $name"
     }
@@ -261,7 +261,8 @@ if((Test-Path "$inventoryDirectory/CTestTestfile.cmake") -and (Get-Command ctest
     foreach($name in 'full.core.learning-status.x64','full.core.privacy.x64','full.core.prediction.x64','full.submission.prediction-local.x64','full.submission.prediction-pipe.x64'){
         Check ($name -in $full.Selected.name) "FULL retains historical-gap regression $name"
     }
-    foreach($scenario in 'shift-retain-windows','shift-retain-shanjie','shift-finish-eten','modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition'){
+    foreach($scenario in 'shift-retain-windows','shift-retain-shanjie','shift-finish-eten','modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition',
+        'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-local','privacy-pin-set-pipe','privacy-query-failed-local','privacy-query-failed-pipe','privacy-richedit-unlabelled'){
         Check ("full.private.tsf-compat.$scenario.x64" -in $full.Selected.name) "FULL retains native boundary $scenario"
     }
     $uiPolicy=Select-VerificationPlan @('ui/MainWindow.xaml.cs')

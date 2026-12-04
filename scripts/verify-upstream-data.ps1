@@ -94,11 +94,11 @@ if ($Dist) {
     # Compare with the pinned Git blobs: the shipped data comes from them, and the checkout may have other line endings.
     function Same-AsUpstream([string]$built, [string]$path) { (git -C (Join-Path $root 'upstream/shanjie') rev-parse "HEAD:data/$path") -eq (git hash-object --no-filters $built) }
     # Selected lexicon updates match their recorded BopoMola blobs. The drop
-    # list composes the pinned metadata with the five submitted reading fixes.
+    # list also retains the Windows reading fixes and the manual 濕濕 entry.
     $backportedLexicon = @{
-        'overlay-add.tsv' = '210ac8a1c6caafd146877f330ccf10a91ec4fe60'
-        'overlay-drop.tsv' = '035eccd2ab9302ec07445664ff743e4bfa2c99ed'
-        'overlay-manual.tsv' = '19e5111bece59a9ce4f9c417822d9eddb7dbb5f5'
+        'overlay-add.tsv' = '4fb79c0f4bf4daab4d537faf4bcccd1fd9e1308c'
+        'overlay-drop.tsv' = 'bc33635440a571d62eb02c3ed060735c3f52a655'
+        'overlay-manual.tsv' = 'cc6f59069a4e6ed019647cd71262d132ddc4d9cc'
         'slang-add.tsv' = '4c1822690dcf38810e58a40165df049e176ffb48'
         'names-add.tsv' = '8035f157b2de9512314586899764c3d31f470182'
         'names-sources.tsv' = '0e595b01596d6fe9c2efa23dfe3ab24a945a4a85'

@@ -251,7 +251,7 @@
                         </controls:SettingCard>
                         <TextBlock Text="詞包" Style="{StaticResource SjGroupTitle}"/>
                         <controls:SettingCard>
-                            <controls:SettingToggle Label="動漫與遊戲詞" Description="約四萬五千個作品名與角色名，來自中文維基百科（CC BY-SA 4.0）。關閉後選字結果與沒有詞包時相同；變更會重新載入核心。" IsOn="{x:Bind Vm.AcgPack, Mode=TwoWay}"/>
+                            <controls:SettingToggle x:Name="AcgPackToggle" Label="動漫與遊戲詞" Description="{x:Bind Vm.AcgPackDescription, Mode=OneTime}" IsOn="{x:Bind Vm.AcgPack, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="經典台詞" Description="經典電影台詞，預設關閉；變更會重新載入核心。" IsOn="{x:Bind Vm.QuotePack, Mode=TwoWay}"/>
                             <controls:SettingToggle Label="資訊與 AI 詞" Description="約一千個程式、軟體與 AI 相關的詞；變更會重新載入核心。" IsOn="{x:Bind Vm.ItPack, Mode=TwoWay}"/>
                             <controls:SettingToggle x:Name="BeautyPackToggle" Label="美妝與保養詞" Description="539 個保養、彩妝、香水與美髮相關詞，預設開啟；變更會重新載入核心。" IsOn="{x:Bind Vm.BeautyPack, Mode=TwoWay}"/>
