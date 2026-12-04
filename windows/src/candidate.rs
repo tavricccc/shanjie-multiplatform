@@ -685,19 +685,34 @@ impl Host {
             else { logical_columns.min(self.end - self.start) };
         let minimum = if self.state.columns == 0 && vertical { 112.0 * ratio } else { 0.0 };
         let mut widths = vec![minimum; columns];
+        // Number, Tab hint and padding keep their width; only the words shrink.
+        let mut fixed = vec![0.0f32; columns];
         for i in self.start..self.end {
             if !self.visible_index(i) { continue; }
             let col = self.cell(i).0;
-            widths[col] = widths[col].max(self.items[i].natural);
+            let item = &self.items[i];
+            widths[col] = widths[col].max(item.natural);
+            fixed[col] = fixed[col].max(item.natural - item.word_width);
         }
         let gaps = (columns - 1) as f32 * gap;
         let natural = widths.iter().sum::<f32>();
-        let scale = ((self.work_width - 10.0 * ratio - gaps).max(1.0) / natural).min(1.0);
+        let available = (self.work_width - 10.0 * ratio - gaps).max(1.0);
+        let fixed_total = fixed.iter().sum::<f32>();
+        let column_widths: Vec<f32> = if natural <= available {
+            widths
+        } else if fixed_total < available {
+            let words = (natural - fixed_total).max(1.0);
+            let scale = (available - fixed_total) / words;
+            widths.iter().zip(&fixed).map(|(width, fixed)| fixed + (width - fixed).max(0.0) * scale).collect()
+        } else {
+            // Not even the numbers fit: shrink everything evenly, as before.
+            widths.iter().map(|width| width * available / natural).collect()
+        };
         for i in self.start..self.end {
             if !self.visible_index(i) { continue; }
-            self.items[i].width = widths[self.cell(i).0] * scale;
+            self.items[i].width = column_widths[self.cell(i).0];
         }
-        (natural * scale + gaps + 10.0 * ratio).min(self.work_width)
+        (column_widths.iter().sum::<f32>() + gaps + 10.0 * ratio).min(self.work_width)
     }
     /// Left edge, top and width of candidate `i` inside the panel.
     fn slot(&self, i: usize) -> (f32, f32, f32) {
