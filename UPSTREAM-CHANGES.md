@@ -6,7 +6,7 @@
 
 回補 #171 與 #175 的 SJLX 主詞庫，以出貨的五個文字來源產生 `lexicon-core.sjlx`，並保留相同文字資料供缺少映像的舊版資料夾使用。載入器會拒絕已存在但損毀、超過 64 MiB 或來源不同的映像。Windows 持有唯讀檔案控制代碼直到最後一個共用核心或背景工作釋放，更新程式會保留仍在使用的舊版本目錄。個人詞典的分數覆寫沿用原有流程，語言模型仍以 `.winmap` 載入。來源為上游合併提交 `d90a8ed0`、`1e1600ec`。[原作者 #171](https://github.com/Nanako0129/BopoMola/pull/171) · [原作者 #175](https://github.com/Nanako0129/BopoMola/pull/175)
 
-回補 #205 與 #213 的主詞庫來源變更。移除 19,608 列「萌典補詞」，以手動列保留「濕濕」和「臺灣科技大學」的讀音，加入最終合併的 29,133 列「補詞」（CC-CEDICT 和中文維基標題）。使用上游既有補詞的打分政策與 CC-CEDICT／MDBG 署名；出貨時用新資料重建 SJLX。來源為 `7332fade`、`851a365b`。[原作者 #205](https://github.com/Nanako0129/BopoMola/pull/205) · [原作者 #213](https://github.com/Nanako0129/BopoMola/pull/213)
+同步 #218／#219 後的主詞庫，包含 19,607 列「萌典補詞」與去重後的 27,974 列「補詞」（CC-CEDICT 和中文維基標題）。「濕濕」沿用手動詞條與異體排序，「臺灣科技大學」由恢復的詞庫提供。出貨時用同步後的資料重建 SJLX，保留教育部《重編國語辭典修訂本》的 CC BY-ND 3.0 臺灣版署名，以及 CC-CEDICT／MDBG 和維基來源紀錄。執行期沿用原有計分。來源為 `d0cd20c1`、`46fb736e`。[原作者 #218](https://github.com/Nanako0129/BopoMola/pull/218) · [原作者 #219](https://github.com/Nanako0129/BopoMola/pull/219)
 
 已接入 #162 的 install_lm 串流／詞包位元索引與 #168 的共用唯讀 Core／個別 Pack Layer。不同詞包 Engine 共用主詞庫、主預測索引及相同模型，個人詞典保留覆寫分數、手動保護與獨立 Core；聯想、口語、混合詞及數字表依相符詞庫建立或共用。快取以 Weak 持有資源，最後一個 Engine 關閉後可釋放，再開啟時重建。使用者模型依實際來源獨立載入，傳入共享模型時另核對 .winmap 標頭的來源 SHA-256。上游來源提交為 `0acae605`、`5f323896`、`bb32c5fb`。 [原作者 #162](https://github.com/Nanako0129/BopoMola/pull/162) · [原作者 #168](https://github.com/Nanako0129/BopoMola/pull/168)
 

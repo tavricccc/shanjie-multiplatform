@@ -8,9 +8,9 @@ $upstreamLexiconBackports = @(
     'data/user-submitted-lexicon.patch'
     'data/user-submitted-cli-goldens.patch'
     'data/user-submitted-digit-goldens.patch'
+    'data/word-boost.patch'
     'data/overlay-supplement.patch'
     'data/overlay-supplement-cli-goldens.patch'
-    'data/word-boost.patch'
 )
 $upstreamCoreBackports = @(
     'platform/upstream/rerank-confident.patch'
@@ -23,8 +23,6 @@ $upstreamCoreBackports = @(
     'platform/upstream/prefix-kv.patch'
     'platform/upstream/pred-async.patch'
     'platform/upstream/sjlx-lexicon.patch'
-    'platform/upstream/retire-overlay-score-tag.patch'
-    'platform/upstream/retire-overlay-lm-tests.patch'
     'platform/upstream/supplement-prediction-tests.patch'
     'platform/upstream/word-boost.patch'
 )
