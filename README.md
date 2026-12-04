@@ -1,12 +1,12 @@
 # 輕羽注音
 
-**非官方移植，與善解輸入法（BopoMola）及其作者無關。** 問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
+## 與善解輸入法（BopoMola）及其作者無關。問題請回報到[本專案](https://github.com/tavricccc/featherkey/issues)，不要回報給上游。
 
-輕羽注音是 [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)的非官方 Windows 移植。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了微軟注音鍵位、中英混打、雙 Ctrl 加詞與線上模型管理。
+輕羽注音是基於 [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)的輸入法。輸入核心、詞庫與模型都來自上游，本專案負責平台整合，另外加了部分功能。
 
 - **Windows**：原生 Rust TSF 輸入法，設定程式為 WinUI 3，支援 x64 Windows（含 32 位元 App），尚不支援 ARM。此分支的原始碼版本見 [RELEASE-CHANNEL.json](RELEASE-CHANNEL.json)；下載已發布的正式版或測試版請到 [Releases](https://github.com/tavricccc/featherkey/releases)。
-- **上游核心**使用善解輸入法 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，選擇性回補與 Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
-- **Linux**：IBus 版停在 0.12.1，原始碼已移除，不再維護。
+- **核心**使用善解輸入法 `v0.9.1` 之後的主線提交 `de7d69c5`，出貨完整詞庫、詞包與上游指定的模型配套。固定提交見 [UPSTREAM.json](UPSTREAM.json)，選擇性回補與 Windows 差異見 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md)。
+- **Linux**：不再維護。
 
 版本歷程見 [Changelog](Changelog.md)，各版說明在 [docs/releases/](docs/releases/)。
 
@@ -84,20 +84,15 @@
 
 個人設定在 `%LOCALAPPDATA%\Featherkey\profile.ini`。直接改檔後，按設定頁的「重新啟動輸入法」或重新啟用輕羽注音才會讀取；這個按鈕不會終止 App，也換不掉 App 已載入的舊版 DLL。
 
-美妝與保養、迷因與直播詞包預設開啟，可在「選字」關閉；原鍵混打、純注音、右側候選與分段提交等 Windows 擴充保留。
+部分詞包可在「選字」關閉。
 
-程式版本更新維持由 `tavricccc/featherkey` 提供；模型清單與附件優先原作者 `Nanako0129/BopoMola`，讀取失敗才用 `tavricccc/shanjie-upstream-backup`。
-
-已下載配套與內建同版或較新時，設定不再提示改用內建。相容配套索引落後時，清單保留通過原生驗證的已安裝模型，並直接依上游發布資料顯示新版本或同標籤的檔案更新；尚待確認的配套會明確標示。
-
-模型建議以標題與內文分明的卡片顯示，設定頁、下載及選用確認共用排版；下載視窗的內容可完整捲動閱讀。
 
 ## 開發
 
 需要 PowerShell 7、Git、Rust MSVC、CMake 4.2 以上、Visual Studio 2026（MSVC、Windows SDK resource compiler）與 .NET 10 SDK。
 
 ```powershell
-pwsh -File scripts/sync-upstream.ps1  # 優先官方，無法讀取才改用鏡像
+pwsh -File scripts/sync-upstream.ps1  
 pwsh -File scripts/package.ps1      # 建置測試用候選包，位於 build/release-candidates/
 pwsh -File scripts/release.ps1      # 完整 RELEASE 或重用有效紀錄，再產出正式安裝包
 pwsh -File scripts/build.ps1        # 只編譯；-Architecture x64|x86 只建單一架構
@@ -120,7 +115,7 @@ CTest 測試分類、案例清冊、報告與基準比較方法見 [Windows 驗�
 
 ## 致謝
 
-- [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)（Nanako0129，Apache-2.0）：輸入核心、詞庫與模型，本專案是它的 Windows 移植。程式碼與模型 Release 優先讀取原倉庫，無法讀取時才使用鏡像 [tavricccc/shanjie-upstream-backup](https://github.com/tavricccc/shanjie-upstream-backup)；附件仍核對大小與 SHA-256，著作權與授權不變。
+- [善解輸入法（BopoMola）](https://github.com/Nanako0129/BopoMola)（Nanako0129，Apache-2.0）：輸入核心、詞庫與模型，本專案基於它。
 - [Pane](https://github.com/LBEILC/Pane)（LBEILC）：介面的視覺風格參考了它。
 - [Lucide](https://lucide.dev)：圖示。其他詞庫與演算法的授權見 `LICENSES/`。
 
