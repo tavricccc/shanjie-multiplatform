@@ -15,11 +15,11 @@ use windows::{
 pub fn shift(vk: WPARAM) -> bool {
     [16, 160, 161].contains(&vk.0)
 }
-/// Keypad characters are literal, except 1–9 when they select an open candidate.
+/// Keypad characters are literal, except 1–9 and 0 when selecting an open candidate.
 pub fn numpad_literal(vk: WPARAM, key: ShanjieKey, s: &Snapshot) -> bool {
     (0x60..=0x6f).contains(&vk.0)
         && key.modifiers & 14 == 0
-        && !((0x61..=0x69).contains(&vk.0)
+        && !((0x60..=0x69).contains(&vk.0)
             && !s.candidates.is_empty()
             && (!s.prediction || s.selected.is_some()))
 }
@@ -431,18 +431,7 @@ impl Data {
             self.apply(context, cookie, out, false)?;
         }
         if let Some(forward) = page_key(vk) {
-            let wrap = p.flag("candidates", "wrap_pages", true);
-            let out = {
-                let mut s = self.state.borrow_mut();
-                if s.special.mode != 0 {
-                    s.special.page(forward, wrap)
-                } else if s.associated.active() {
-                    s.associated.page(forward, wrap)
-                } else {
-                    output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
-                }
-            };
-            self.apply(context, cookie, out, false)?;
+            self.page_at(context, cookie, forward)?;
             return Ok(true);
         }
         let mut key = translate(vk, flags).ok_or(E_FAIL)?;
@@ -553,14 +542,14 @@ impl Data {
             if key.kind == 2
                 && (!p.flag("candidates", "space_pages", true)
                     || (!p.flag("candidates", "wrap_pages", true)
-                        && state.first + 9 >= state.total))
+                        && state.first + input::CANDIDATE_PAGE_SIZE as u32 >= state.total))
             {
                 return Ok(true);
             }
             let out = {
                 let mut s = self.state.borrow_mut();
                 if key.kind == 1 {
-                    pick_associated(&mut s, key.ch - 49)?
+                    pick_associated(&mut s, input::candidate_digit(key.ch).unwrap() as u32)?
                 } else {
                     s.associated.key(key)
                 }
@@ -620,7 +609,7 @@ impl Data {
         let selected = !state.candidates.is_empty()
             && state.selected.is_some()
             && key.modifiers == 0
-            && (key.kind == 3 || (key.kind == 1 && (49..=57).contains(&key.ch)));
+            && (key.kind == 3 || (key.kind == 1 && input::candidate_digit(key.ch).is_some()));
         let right = input::right_action_key(&key, &state, p.get("profile", "interaction", "windows") == "windows");
         let action = p.get("candidates", "right_action", "none");
         let page_right = right && action == "page";
@@ -698,7 +687,7 @@ impl Data {
             && !state.candidates.is_empty()
             && ((!page_right && !p.flag("candidates", "space_pages", true))
                 || (!p.flag("candidates", "wrap_pages", true)
-                    && state.first + (state.selected.unwrap_or(0) / 9 + 1) as u32 * 9
+                    && state.first + (state.selected.unwrap_or(0) / input::CANDIDATE_PAGE_SIZE + 1) as u32 * input::CANDIDATE_PAGE_SIZE as u32
                         >= state.total))
         {
             return Ok(true);
@@ -976,8 +965,8 @@ mod tests {
         for vk in 0x60..=0x6f { assert!(numpad_literal(WPARAM(vk), key, &state)); }
         for vk in [0x30, 0x39, 0x5f, 0x70, 0x20] { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
         state.candidates = vec!["你".into()]; state.selected = Some(0);
-        for vk in 0x61..=0x69 { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
-        for vk in [0x60, 0x6a, 0x6b, 0x6d, 0x6e, 0x6f] { assert!(numpad_literal(WPARAM(vk), key, &state)); }
+        for vk in 0x60..=0x69 { assert!(!numpad_literal(WPARAM(vk), key, &state)); }
+        for vk in [0x6a, 0x6b, 0x6d, 0x6e, 0x6f] { assert!(numpad_literal(WPARAM(vk), key, &state)); }
         state.prediction = true; state.selected = None;
         assert!(numpad_literal(WPARAM(0x61), key, &state));
         for modifiers in [2, 4, 8] { key.modifiers = modifiers; assert!(!numpad_literal(WPARAM(0x61), key, &state)); }

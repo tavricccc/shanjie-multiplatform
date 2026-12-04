@@ -82,11 +82,17 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
     if($case[0] -eq 'async-keys'){
      $testContent=$testContent -replace '(?m)^interaction=.*',"interaction=$interaction" -replace '(?m)^right_action=.*','right_action=none' -replace '(?m)^prediction=.*','prediction=0'
     }
+    if($case[0] -like 'candidate-options-*' -or $case[0] -eq 'candidate-mouse'){
+     $testContent=$testContent -replace '(?m)^prediction=.*','prediction=0' -replace '(?m)^rerank=.*','rerank=0' -replace '(?m)^context=.*','context=0' -replace '(?m)^enter_commits=.*','enter_commits=1' -replace '(?m)^space_operates=.*','space_operates=1' -replace '(?m)^space_pages=.*','space_pages=1' -replace '(?m)^wrap_pages=.*','wrap_pages=1'
+    }
+    if($case[0] -eq 'candidate-mouse'){
+     $testContent=$testContent -replace '(?m)^reading_panel=.*','reading_panel=0' -replace '(?m)^font_size=.*','font_size=16'
+    }
     if($case[0] -eq 'segment'){
      $testContent=$testContent -replace '(?m)^mixed_input=.*','mixed_input=0' -replace '(?m)^prediction=.*','prediction=0'
      if($keyboard -eq 2){$testContent=$testContent -replace '(?m)^anchor=.*','anchor=left'}
     }
-    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','prediction-pipe'
+    $pipe=$case[0] -in 'rebuild-pipe','abbreviation-pipe','prediction-pipe','candidate-options-pipe' -or ($case[0] -eq 'candidate-mouse' -and $arch -eq 'x86')
     $env:SHANJIE_CORE_LOCAL=if($pipe){$null}else{'1'}
     $name="keyboard$keyboard-$($case[0])-$($case[1].Length)-$($results.Count)"
     $taskProfileRoot=Join-Path $out "$name/profile"
@@ -139,6 +145,10 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I"$r
       }
       $log=$stdout.GetAwaiter().GetResult();$errorLog=$stderr.GetAwaiter().GetResult();$code=$process.ExitCode
       Set-Content "$out/$name.log" "$log`n--- stderr ---`n$errorLog" -Encoding utf8NoBOM
+      if($case[0] -like 'candidate-options-*' -and $code -eq 0){
+       $completed=@([regex]::Matches($log,'(?m)^CANDIDATE_OPTIONS PASS layout=(vertical|horizontal) action=(none|page|expand)\r?$') | ForEach-Object {$_.Value.Trim()} | Sort-Object -Unique)
+       if($completed.Count -ne 6){throw "Incomplete candidate option matrix in $out/$name.log"}
+      }
       if($digitBatch){
        $confirmations=[regex]::Matches($log,'(?m)^INPUT PASS index=(\d+) elapsed_ms=([\d.]+)\r?$')
        for($index=0;$index -lt $confirmations.Count;$index++){

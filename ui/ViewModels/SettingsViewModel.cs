@@ -9,6 +9,7 @@ public partial class SettingsViewModel : ObservableObject
     public string RightActionLabel => Interaction == 0 ? "Tab 與 → 右方向鍵" : "→ 右方向鍵";
     [ObservableProperty] public partial int Trigger { get; set; }
     [ObservableProperty] public partial int Anchor { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CandidateHelp))] public partial int CandidateLayout { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(RankingByApp))] public partial int Ranking { get; set; }
     public bool RankingByApp => Ranking == 0;
     /// `[engine] chat_apps`, one executable name per line.
@@ -202,9 +203,11 @@ public partial class SettingsViewModel : ObservableObject
     public string DraftHelp => HasChanges ? "尚未儲存" : "已載入設定";
     public string CandidateHelp => (RightAction switch {
         1 => Interaction == 0 ? "↑／↓ 或 ← 選字；Tab 或 → 換下一頁。" : "← 或 ↑／↓ 選字；→ 換下一頁。Tab 關閉候選並交給 App。",
-        2 => Interaction == 0 ? "↑／↓ 逐項選字；Tab 或 → 展開三欄候選。" : "← 選字、→ 展開三欄候選；↑／↓ 逐項移動。Tab 關閉候選並交給 App。",
+        2 => Interaction == 0 ? "↑／↓ 逐項選字；Tab 或 → 展開候選清單。" : "← 選字、→ 展開候選清單；↑／↓ 逐項移動。Tab 關閉候選並交給 App。",
         _ => Interaction == 0 ? "↑／↓ 或 ←／→ 選字，Tab 移到下一候選。" : "←／→ 或 ↑／↓ 選字。Tab 關閉候選並交給 App。"
     })
+        + (CandidateLayout == 0 ? "展開後每欄十項，由上往下排列，左右切換直欄。" : "展開後每列五項，由左到右排列，上下移動橫列。")
+        + "編號跨頁接續；數字鍵 1～9 選當頁對應項目，0 選當頁第十項。"
         + (SpaceOperates ? "空白依下方設定操作候選。" : "空白不操作候選。")
         + (EnterCommits ? (EnterToCursor ? "Enter 選字並提交游標前的組字。" : "Enter 選字並提交整句。") : "Enter 選字後保留組字。");
     public string ModelHelp => AvailableModels.Any(m=>m.Id==ModelId)

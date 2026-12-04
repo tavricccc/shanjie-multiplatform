@@ -106,12 +106,6 @@ impl Document {
             }
             out.set(&section, key.trim(), value.trim());
         }
-        // The candidate window is vertical only on Windows: a line left in an old profile is dropped unread.
-        if cfg!(windows) {
-            if let Some(candidates) = out.0.get_mut("candidates") {
-                candidates.remove("layout");
-            }
-        }
         Ok(out)
     }
     pub fn get<'a>(&'a self, section: &str, key: &str, default: &'a str) -> &'a str {
@@ -271,8 +265,8 @@ impl Document {
             self.set("input", "upstream_english", 0);
         }
         self.set("profile", "schema", SCHEMA);
-        if cfg!(not(windows)) && !matches!(self.get("candidates", "layout", ""), "horizontal" | "vertical") {
-            self.set("candidates", "layout", "horizontal");
+        if !matches!(self.get("candidates", "layout", ""), "horizontal" | "vertical") {
+            self.set("candidates", "layout", if cfg!(windows) { "vertical" } else { "horizontal" });
         }
         // `reading` is an old switch from before the panel merged with the candidates; `reading_panel` is not it.
         for key in [
@@ -344,7 +338,12 @@ impl Document {
         flags |= (self.flag("input", "punctuation_keeps_reading", false) as u32) << 22;
         flags |= (self.zhuyin_only() as u32) << 25;
         flags |= (self.mcbopomofo_punctuation() as u32) << 26;
+        flags |= (self.vertical_candidates() as u32) << 27;
+        flags |= (u32::from(cfg!(windows))) << 28;
         flags
+    }
+    pub fn vertical_candidates(&self) -> bool {
+        self.get("candidates", "layout", if cfg!(windows) { "vertical" } else { "horizontal" }) == "vertical"
     }
 }
 pub fn dictionary_content(text: &str) -> Result<String> {
@@ -656,22 +655,31 @@ mod tests {
         assert!(!import_preset(stale, stale).unwrap().contains("big5"));
     }
     #[test]
-    fn stale_layout_lines_load_harmlessly_on_windows() {
-        // Any old value, even one that is not valid, goes without touching the keys around it.
+    fn candidate_layout_preserves_explicit_choices_and_migrates_old_profiles() {
         for value in ["horizontal", "vertical", "sideways"] {
             let stale = format!("[profile]\nschema=9\ninteraction=windows\n[candidates]\nlayout={value}\nanchor=left\n[appearance]\nglass_tint=70\n");
             let mut doc = Document::parse(&stale).unwrap();
             doc.migrate();
             assert_eq!(doc.get("candidates", "anchor", ""), "left");
             assert_eq!(doc.number("appearance", "glass_tint", 0), 70);
-            if cfg!(windows) {
-                assert!(!doc.0["candidates"].contains_key("layout"));
-                assert!(!template(true).0["candidates"].contains_key("layout"));
-                assert!(!template(false).0["candidates"].contains_key("layout"));
-                assert!(!import_preset(&stale, &stale).unwrap().contains("layout"));
-                assert!(!preset(&stale, false).unwrap().contains("layout"));
+            if value != "sideways" {
+                assert_eq!(doc.get("candidates", "layout", ""), value);
+                assert_eq!(doc.vertical_candidates(), value == "vertical");
+                assert_eq!(doc.input_options() & (1 << 27) != 0, value == "vertical");
+                for serialized in [import_preset(&stale, &stale).unwrap(), export_preset(&stale, "layout").unwrap()] {
+                    assert_eq!(Document::parse(&serialized).unwrap().get("candidates", "layout", ""), value);
+                }
+            } else {
+                assert_eq!(doc.vertical_candidates(), cfg!(windows));
+                let imported = Document::parse(&import_preset(&stale, &stale).unwrap()).unwrap();
+                assert_eq!(imported.vertical_candidates(), cfg!(windows), "legacy invalid layout values retain migration compatibility");
             }
         }
+        let mut old = Document::parse("[profile]\nschema=9\ninteraction=windows\n").unwrap();
+        old.migrate();
+        assert_eq!(old.vertical_candidates(), cfg!(windows), "a missing key retains the old Windows vertical appearance");
+        assert!(template(true).vertical_candidates());
+        assert!(!template(false).vertical_candidates());
     }
     #[test]
     fn raw_key_mixing_forces_the_reading_panel_without_rewriting_it() {
@@ -826,7 +834,7 @@ mod tests {
         assert!(!doc.0["input"].contains_key("plain_punctuation"));
         assert!(SHIFT_KEYS.iter().all(|(c, _)| doc.shift_punctuation(*c)));
         // Existing profiles retain whole-line Enter and the kept unfinished reading.
-        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22);
+        assert_eq!(doc.input_options(), 1 | 0x1fff << 1 | 1 << 22 | (u32::from(cfg!(windows)) << 27) | (u32::from(cfg!(windows)) << 28));
         // Each mark is now independent: 「 on, 、 (backslash) still off.
         doc.set("punctuation", "plain_lbracket", 1);
         assert_eq!(doc.input_options() >> 14 & 0x3f, 1);

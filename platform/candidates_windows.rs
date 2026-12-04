@@ -1,5 +1,17 @@
 // Appended inside engine.rs in the generated Windows build only.
 impl Engine {
+    fn windows_candidates(&self, list: Vec<(String, usize)>, vertical: bool, ms: bool) -> Cands {
+        let mut c = Cands::new(list, vertical, ms);
+        c.page_size = self.candidate_page_size;
+        c
+    }
+    fn windows_candidate_digit(ch: char, page_size: usize) -> Option<usize> {
+        match ch {
+            '1'..='9' => Some(ch as usize - '1' as usize),
+            '0' if page_size == 10 => Some(9),
+            _ => None,
+        }
+    }
     fn windows_punctuation_alternatives(&self, typed: &str) -> Vec<String> {
         let mut chars = typed.chars();
         let Some(mark) = chars.next() else { return Vec::new() };
@@ -113,7 +125,7 @@ impl Engine {
                     .into_iter().map(|w| (w, 1)).collect();
                 let zh = f.and_then(|f| f.zh.clone())
                     .and_then(|syl| self.lex.entries(std::slice::from_ref(&syl)).first().map(|(w, _)| (w.to_string(), syl)));
-                let mut c = Cands::new(Vec::new(), self.cand_vertical, self.key_scheme == 1);
+                let mut c = self.windows_candidates(Vec::new(), self.cand_vertical, self.key_scheme == 1);
                 if let Some((word, syl)) = zh {
                     list.push((word, 1));
                     c.zh = Some(syl);
@@ -145,7 +157,7 @@ impl Engine {
         }
         if !rows.is_empty() || digits.is_some() || short.is_some() {
             if !list.is_empty() {
-                let mut c = Cands::new(list, self.cand_vertical, self.key_scheme == 1);
+                let mut c = self.windows_candidates(list, self.cand_vertical, self.key_scheme == 1);
                 c.alt = alt;
                 c.rows = rows;
                 c.dalt = digits.map(DigitAlt::Digits);
@@ -200,7 +212,7 @@ impl Engine {
     fn open_digit_candidates(&mut self, mark: char, target: usize, reading: Option<char>, rows: Vec<Pred>) {
         let mut list: Vec<_> = rows.iter().map(|p| (p.word.clone(), p.reading.len())).collect();
         list.extend([(mark.to_string(), 1), (digit_layer::full_width(mark).to_string(), 1)]);
-        let mut cands = Cands::new(Vec::new(), self.cand_vertical, self.key_scheme == 1);
+        let mut cands = self.windows_candidates(Vec::new(), self.cand_vertical, self.key_scheme == 1);
         if let Some(symbol) = reading {
             list.push((symbol.to_string(), 1));
             cands.digit_zhuyin = Some((target, symbol));
@@ -263,7 +275,7 @@ impl Engine {
         self.handled()
     }
 
-    /// Page Up／Page Down in an open window, as in Microsoft Bopomofo: whole nine-item pages. Collapsed, the
+    /// Page Up／Page Down in an open window moves by whole pages. Collapsed, the
     /// selection goes to the first item of the next or previous page; expanded, it keeps its place in the page.
     /// With `wrap`, the ends cycle (Page Up on the first page goes to the last one); otherwise they stay.
     /// A vertical window keeps upstream's rule 5p.
@@ -273,8 +285,8 @@ impl Engine {
             return self.key(Key::new(if forward { KeyKind::PageDown } else { KeyKind::PageUp }));
         }
         let sel = c.sel;
-        if let Some(start) = shanjie_page_target(sel, c.list.len(), forward, wrap) {
-            let offset = if c.expanded { sel % PAGE_SIZE } else { 0 };
+        if let Some(start) = shanjie_page_target(sel, c.list.len(), forward, wrap, c.page_size) {
+            let offset = if c.expanded { sel % c.page_size } else { 0 };
             c.sel = (start + offset).min(c.list.len() - 1);
             if c.expanded { c.scroll(); }
         }
@@ -283,8 +295,8 @@ impl Engine {
 }
 
 /// The first item of the page Page Up／Page Down goes to from `sel`, or `None` when it stays on its page.
-fn shanjie_page_target(sel: usize, len: usize, forward: bool, wrap: bool) -> Option<usize> {
-    let (page, last) = (sel / PAGE_SIZE, len.max(1).div_ceil(PAGE_SIZE) - 1);
+fn shanjie_page_target(sel: usize, len: usize, forward: bool, wrap: bool, page_size: usize) -> Option<usize> {
+    let (page, last) = (sel / page_size, len.max(1).div_ceil(page_size) - 1);
     let target = match forward {
         true if page < last => page + 1,
         false if page > 0 => page - 1,
@@ -292,7 +304,7 @@ fn shanjie_page_target(sel: usize, len: usize, forward: bool, wrap: bool) -> Opt
         false if wrap => last,
         _ => page,
     };
-    (target != page).then_some(target * PAGE_SIZE)
+    (target != page).then_some(target * page_size)
 }
 
 #[cfg(test)]
@@ -403,27 +415,27 @@ mod windows_history_candidates {
 mod windows_grid_tests {
     use super::*;
 
-    fn expanded() -> Engine {
+    fn expanded(flags: u32) -> Engine {
         let data: String = (0..53).map(|i| format!("ㄋㄧˇ {} -{}\n", char::from_u32(0x4e00 + i).unwrap(), i + 1)).collect();
         let mut e = Engine::with_lexicon(Arc::new(Lexicon::parse(&data).unwrap()), Layout::Standard);
-        e.set_windows_input_options(0);
+        e.set_windows_input_options(flags);
         for ch in "su3".chars() { e.key(Key::ch(ch, 0)).unwrap(); }
         e.key(Key::new(KeyKind::Down)).unwrap();
         let out = e.key(Key::new(KeyKind::Down)).unwrap();
-        assert_eq!(out.columns, 3);
+        assert_eq!(out.columns, if flags & (1 << 27) != 0 { 1 } else if flags & (1 << 28) != 0 { 5 } else { 3 });
         e
     }
 
     #[test]
     fn arrows_stay_in_the_visual_column_and_collapse_only_at_the_top() {
-        let mut e = expanded();
+        let mut e = expanded(0);
         for (kind, expected) in [(KeyKind::Right, 1), (KeyKind::Down, 4), (KeyKind::Down, 7),
             (KeyKind::Up, 4), (KeyKind::Up, 1)] {
             e.key(Key::new(kind)).unwrap();
             assert_eq!(e.cands.as_ref().unwrap().sel, expected);
         }
         assert_eq!(e.key(Key::new(KeyKind::Up)).unwrap().columns, 0);
-        let mut e = expanded();
+        let mut e = expanded(0);
         let c = e.cands.as_mut().unwrap();
         c.sel = c.list.len() - 1;
         let last = c.sel;
@@ -433,9 +445,55 @@ mod windows_grid_tests {
     }
 
     #[test]
+    fn vertical_order_moves_down_the_column_and_right_by_one_page() {
+        let mut e = expanded((1 << 27) | (1 << 28));
+        for (kind, expected) in [(KeyKind::Down, 1), (KeyKind::Down, 2), (KeyKind::Right, 12),
+            (KeyKind::Down, 13), (KeyKind::Left, 3), (KeyKind::Up, 2), (KeyKind::Left, 2)] {
+            let out = e.key(Key::new(kind)).unwrap();
+            assert_eq!(e.cands.as_ref().unwrap().sel, expected, "key={}", kind as u32);
+            assert_eq!(out.columns, 1);
+        }
+        e.page_windows_candidates(true, false).unwrap();
+        assert_eq!(e.cands.as_ref().unwrap().sel, 12, "Page Down retains the offset in a ten-item page");
+        e.page_windows_candidates(false, false).unwrap();
+        assert_eq!(e.cands.as_ref().unwrap().sel, 2);
+        e.key(Key::new(KeyKind::Up)).unwrap();
+        e.key(Key::new(KeyKind::Up)).unwrap();
+        assert_eq!(e.key(Key::new(KeyKind::Up)).unwrap().columns, 0);
+    }
+
+    #[test]
+    fn windows_ten_item_pages_pick_zero_and_keep_the_legacy_nine_item_contract() {
+        for flags in [1 << 28, (1 << 27) | (1 << 28)] {
+            for expanded_view in [false, true] {
+                for (pages, digit, target) in [(0, '0', 9), (1, '0', 19), (2, '1', 20), (4, '9', 48)] {
+                    let mut e = expanded(flags);
+                    let expected = e.cands.as_ref().unwrap().list[target].0.clone();
+                    if !expanded_view { e.key(Key::new(KeyKind::Up)).unwrap(); }
+                    assert_eq!(e.view(true, String::new()).candidates.len(), if expanded_view { 50 } else { 10 });
+                    for _ in 0..pages { e.page_windows_candidates(true, false).unwrap(); }
+                    assert_eq!(e.key(Key::ch(digit, 0)).unwrap().preedit, expected);
+                }
+            }
+            let mut e = expanded(flags);
+            e.key(Key::new(KeyKind::Space)).unwrap();
+            assert_eq!(e.cands.as_ref().unwrap().sel, 10, "Space advances a complete Windows page");
+            let mut e = expanded(flags);
+            for _ in 0..5 { e.page_windows_candidates(true, false).unwrap(); }
+            let out = e.view(true, String::new());
+            assert_eq!(out.first, 10);
+            let expected = e.cands.as_ref().unwrap().list[10].0.clone();
+            assert_eq!(e.pick(0).unwrap().unwrap().preedit, expected, "mouse index is relative to the emitted window");
+        }
+        let mut legacy = expanded(0);
+        legacy.key(Key::new(KeyKind::Up)).unwrap();
+        assert_eq!(legacy.view(true, String::new()).candidates.len(), 9);
+    }
+
+    #[test]
     fn page_keys_move_whole_pages_and_wrap_only_when_asked() {
         // 53 items: pages 0..=5, the last one has eight.
-        let mut e = expanded();
+        let mut e = expanded(0);
         e.key(Key::new(KeyKind::Up)).unwrap();
         let sel = |e: &Engine| e.cands.as_ref().unwrap().sel;
         assert!(!e.cands.as_ref().unwrap().expanded);
@@ -447,7 +505,7 @@ mod windows_grid_tests {
             assert_eq!(sel(&e), expected, "forward={forward} wrap={wrap}");
             assert_eq!(out.first as usize, expected / 9 * 9);
         }
-        let mut e = expanded();
+        let mut e = expanded(0);
         e.cands.as_mut().unwrap().sel = 7;
         e.page_windows_candidates(true, true).unwrap();
         assert_eq!(sel(&e), 16, "expanded keeps the place in the page");
@@ -456,7 +514,7 @@ mod windows_grid_tests {
         assert_eq!(sel(&e), 52, "a short last page clamps to its last item");
         let out = e.page_windows_candidates(true, true).unwrap();
         assert_eq!((sel(&e), out.columns), (7, 3));
-        let mut single = expanded();
+        let mut single = expanded(0);
         single.cands.as_mut().unwrap().list.truncate(5);
         single.cands.as_mut().unwrap().sel = 2;
         single.page_windows_candidates(false, true).unwrap();
@@ -466,7 +524,7 @@ mod windows_grid_tests {
     #[test]
     fn scrolled_grid_keeps_number_keys_in_nine_item_groups() {
         for (selected, digit, target) in [(10, '1', 9), (10, '9', 17), (47, '2', 46)] {
-            let mut e = expanded();
+            let mut e = expanded(0);
             let c = e.cands.as_mut().unwrap();
             c.sel = selected;
             let expected = c.list[target].0.clone();

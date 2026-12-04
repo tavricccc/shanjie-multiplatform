@@ -225,6 +225,11 @@ function Get-SubmissionCases([int]$Keyboard) {
     $cases += @(@('async-keys',$prefix,'你'),@('async-keys',$prefix,'你',0,'shanjie'),@('rebuild-local',$prefix,'波尼'),@('rebuild-pipe',$prefix,'波尼'),@('segment',$prefix,('你'*8)))
     foreach($transport in 'local','pipe') {
         foreach($mix in 1,2) {
+            foreach($interaction in 'windows','shanjie') {
+                $cases+=,@("candidate-options-$transport",$(if($Keyboard -eq 1){'XU4'}else{'LE4'}),'10',$mix,$interaction)
+            }
+        }
+        foreach($mix in 1,2) {
             foreach($ranking in 'chat','formal') {
                 $cases+=,@("prediction-$transport",$prefix,'你',$mix,'windows',$ranking)
             }
@@ -256,6 +261,7 @@ function Get-SubmissionCases([int]$Keyboard) {
             }
         }
     }
+    if($Keyboard -eq 1) { $cases+=,@('candidate-mouse','XU4','10',0,'windows') }
     return ,$cases
 }
 
@@ -298,7 +304,7 @@ function Get-HarnessCasePlan([object[]]$Rows) {
                     $index++
                     if($case[0] -ne $mode){continue}
                     $parameters=@{architecture=$architecture;keyboard=$keyboard;mode=$mode;mix=if($case.Count -gt 3){$case[3]}else{1};keys=$case[1];expected=$case[2]}
-                    if($mode -eq 'async-keys'){$parameters.interaction=if($case.Count -gt 4){$case[4]}else{'windows'}}
+                    if($mode -eq 'async-keys' -or $mode -like 'candidate-options-*'){$parameters.interaction=if($case.Count -gt 4){$case[4]}else{'windows'}}
                     if($mode -like 'abbreviation-*' -or $mode -like 'prediction-*'){$parameters.interaction=$case[4];$parameters.ranking=$case[5]}
                     if($mode -like 'prediction-*'){$parameters.learning=$true}
                     [pscustomobject]@{

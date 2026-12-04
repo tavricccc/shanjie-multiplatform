@@ -1,8 +1,17 @@
 use crate::{protocol::Snapshot, profile::Document};
 use shanjie_core::ffi::ShanjieKey;
 use std::{collections::HashMap, fs, path::Path};
-/// Visual grid columns; the core still selects digits in groups of nine.
+/// Visible columns in a top-to-bottom expanded grid.
 pub const GRID_COLUMNS: usize = 3;
+pub const CANDIDATE_PAGE_SIZE: usize = 10;
+pub const HORIZONTAL_COLUMNS: usize = 5;
+pub fn candidate_digit(ch: u32) -> Option<usize> {
+    match ch {
+        49..=57 => Some((ch - 49) as usize),
+        48 => Some(CANDIDATE_PAGE_SIZE - 1),
+        _ => None,
+    }
+}
 /// The two core calls the phonetic helpers need; the platform engine implements it.
 pub trait Core { fn key(&mut self, key: ShanjieKey) -> Option<Snapshot>; fn reset(&mut self, discard: bool) -> Option<Snapshot>; }
 pub fn punctuation(key: ShanjieKey) -> &'static str {
@@ -147,7 +156,7 @@ pub fn pages_candidates(s: &Snapshot, modifiers: u32) -> bool {
 /// The first item of the page Page Up／Page Down goes to from `selected`, or `None` when it stays.
 /// With `wrap` the ends cycle, as Microsoft Bopomofo's Page Up does on the first page.
 pub fn page_target(selected: usize, len: usize, forward: bool, wrap: bool) -> Option<usize> {
-    let (page, last) = (selected / 9, len.max(1).div_ceil(9) - 1);
+    let (page, last) = (selected / CANDIDATE_PAGE_SIZE, len.max(1).div_ceil(CANDIDATE_PAGE_SIZE) - 1);
     let target = match forward {
         true if page < last => page + 1,
         false if page > 0 => page - 1,
@@ -155,7 +164,7 @@ pub fn page_target(selected: usize, len: usize, forward: bool, wrap: bool) -> Op
         false if wrap => last,
         _ => page,
     };
-    (target != page).then_some(target * 9)
+    (target != page).then_some(target * CANDIDATE_PAGE_SIZE)
 }
 pub fn candidate_key(mut k: ShanjieKey, s: &Snapshot, windows: bool) -> ShanjieKey {
     if s.candidates.is_empty() || k.modifiers != 0 || (s.prediction && s.selected.is_none()) {
@@ -225,11 +234,34 @@ mod candidate_tests {
         assert!(!pages_candidates(&list, 1) && !pages_candidates(&list, 2), "modified keys go to the App");
         assert!(!pages_candidates(&Snapshot { prediction: true, ..list.clone() }, 0));
         assert!(!pages_candidates(&Snapshot::default(), 0));
-        for (selected, len, forward, wrap, expected) in [(4, 20, true, true, Some(9)), (13, 20, true, true, Some(18)),
-            (19, 20, true, true, Some(0)), (19, 20, true, false, None), (4, 20, false, true, Some(18)),
-            (4, 20, false, false, None), (13, 20, false, false, Some(0)), (3, 9, true, true, None), (3, 9, false, true, None)] {
+        for (selected, len, forward, wrap, expected) in [(4, 23, true, true, Some(10)), (13, 23, true, true, Some(20)),
+            (22, 23, true, true, Some(0)), (22, 23, true, false, None), (4, 23, false, true, Some(20)),
+            (4, 23, false, false, None), (13, 23, false, false, Some(0)), (3, 9, true, true, None), (3, 9, false, true, None),
+            (3, 10, true, true, None), (3, 10, false, true, None)] {
             assert_eq!(page_target(selected, len, forward, wrap), expected, "{selected}/{len} forward={forward} wrap={wrap}");
         }
+    }
+    #[test]
+    fn zero_selects_the_tenth_symbol_and_shift_zero_the_tenth_association() {
+        let p = Document::parse("").unwrap();
+        let zero = ShanjieKey { kind: 1, ch: '0' as u32, modifiers: 0 };
+        let mut symbols = Special::default();
+        symbols.mode = 4;
+        assert_eq!(symbols.view().candidates.len(), 10);
+        let expected = symbols.view().candidates[9].clone();
+        assert_eq!(symbols.key(zero, &p).commit, expected);
+        symbols.mode = 4;
+        let page = symbols.page(true, false);
+        assert_eq!(page.first, 10);
+        assert_eq!(symbols.key(zero, &p).commit, page.candidates[9]);
+        let mut associated = Associated::default();
+        associated.open((1..=20).map(|i| format!("詞{i}")).collect(), Snapshot::default());
+        assert_eq!(associated.view().candidates.len(), 10);
+        assert!(!associated.handles(zero), "unmodified zero keeps its ordinary input meaning");
+        let shifted = ShanjieKey { modifiers: 1, ..zero };
+        assert!(associated.handles(shifted));
+        associated.page(true, false);
+        assert_eq!(associated.key(shifted).commit, "詞20");
     }
     #[test]
     fn both_interactions_preserve_expanded_arrows_and_step_collapsed_items() {
@@ -288,12 +320,12 @@ impl Special {
         if self.mode == 4 {
             s.preedit = "符號".into();
             s.cursor = 2;
-            s.first = (self.selected / 9 * 9) as u32;
+            s.first = (self.selected / CANDIDATE_PAGE_SIZE * CANDIDATE_PAGE_SIZE) as u32;
             s.total = SYMBOLS.chars().count() as u32;
             s.candidates = SYMBOLS
                 .chars()
                 .skip(s.first as usize)
-                .take(9)
+                .take(CANDIDATE_PAGE_SIZE)
                 .map(|c| c.to_string())
                 .collect();
             s.selected = Some(self.selected - s.first as usize);
@@ -338,14 +370,14 @@ impl Special {
         if self.mode == 4 {
             if k.modifiers == 0 {
                 match k.kind {
-                    1 if (49..=57).contains(&k.ch) => return self.pick((k.ch - 49) as usize),
-                    3 => return self.pick(self.selected % 9),
+                    1 => { if let Some(index) = candidate_digit(k.ch) { return self.pick(index); } }
+                    3 => return self.pick(self.selected % CANDIDATE_PAGE_SIZE),
                     10 | 8 | 13 => {
                         self.selected = (self.selected + 1).min(SYMBOLS.chars().count() - 1)
                     }
                     9 | 7 => self.selected = self.selected.saturating_sub(1),
                     2 if p.flag("candidates", "space_pages", true) => {
-                        let next = self.selected / 9 * 9 + 9;
+                        let next = self.selected / CANDIDATE_PAGE_SIZE * CANDIDATE_PAGE_SIZE + CANDIDATE_PAGE_SIZE;
                         if next < SYMBOLS.chars().count() {
                             self.selected = next;
                         } else if p.flag("candidates", "wrap_pages", true) {
@@ -454,13 +486,13 @@ impl Associated {
         s.handled = true;
         s.associated = true;
         if self.active() {
-            s.first = (self.selected / 9 * 9) as u32;
+            s.first = (self.selected / CANDIDATE_PAGE_SIZE * CANDIDATE_PAGE_SIZE) as u32;
             s.total = self.words.len() as u32;
             s.candidates = self
                 .words
                 .iter()
                 .skip(s.first as usize)
-                .take(9)
+                .take(CANDIDATE_PAGE_SIZE)
                 .cloned()
                 .collect();
             s.selected = Some(self.selected - s.first as usize);
@@ -471,7 +503,7 @@ impl Associated {
     pub fn handles(&self, k: ShanjieKey) -> bool {
         self.active()
             && if k.kind == 1 {
-                k.modifiers == 1 && (49..=57).contains(&k.ch)
+                k.modifiers == 1 && candidate_digit(k.ch).is_some()
             } else {
                 k.modifiers == 0 && [2, 6].contains(&k.kind)
             }
@@ -498,8 +530,8 @@ impl Associated {
     }
     pub fn key(&mut self, k: ShanjieKey) -> Snapshot {
         match k.kind {
-            1 => return self.pick((k.ch - 49) as usize),
-            3 => return self.pick(self.selected % 9),
+            1 => { if let Some(index) = candidate_digit(k.ch) { return self.pick(index); } }
+            3 => return self.pick(self.selected % CANDIDATE_PAGE_SIZE),
             6 => {
                 let mut s = self.base.clone();
                 s.handled = true;
@@ -507,7 +539,7 @@ impl Associated {
                 return s;
             }
             2 => {
-                self.selected = self.selected / 9 * 9 + 9;
+                self.selected = self.selected / CANDIDATE_PAGE_SIZE * CANDIDATE_PAGE_SIZE + CANDIDATE_PAGE_SIZE;
                 if self.selected >= self.words.len() {
                     self.selected = 0;
                 }

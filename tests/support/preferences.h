@@ -6,6 +6,7 @@ struct Preferences {
     bool windowsKeys = true;
     CandidateTrigger trigger = CandidateTrigger::Down;
     bool rightAnchor = true;
+    bool verticalCandidates = true;
     bool shiftToggle = true;
     bool ctrlSpaceToggle = false;
     bool widthToggle = true;

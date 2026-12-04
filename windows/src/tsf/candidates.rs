@@ -1,5 +1,5 @@
 use super::{service::Data, Count};
-use crate::{candidate::Host, engine::Snapshot};
+use crate::{candidate::{Host, PICK_MESSAGE, SCROLL_MESSAGE}, engine::Snapshot};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -12,6 +12,12 @@ use windows::{
     },
 };
 const TF_INVALID_UIELEMENTID: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+pub(super) enum CandidateAction {
+    Pick(u32),
+    Scroll { forward: bool, by_item: bool },
+}
 
 pub struct Candidates {
     interface: Cell<*mut std::ffi::c_void>,
@@ -30,6 +36,7 @@ pub struct Candidates {
     pub anchor_right: Cell<bool>,
     pub reading_panel: Cell<bool>,
     pub english_hint: Cell<bool>,
+    pub vertical: Cell<bool>,
     owner: Weak<Data>,
     view: Cell<HWND>,
     _count: Count,
@@ -65,6 +72,7 @@ pub unsafe fn new(
         anchor_right: Cell::new(true),
         reading_panel: Cell::new(false),
         english_hint: Cell::new(true),
+        vertical: Cell::new(true),
         owner,
         view: Cell::new(HWND::default()),
         _count: Count::new(),
@@ -225,16 +233,17 @@ impl Candidates {
                 self.snapshot.borrow().clone(),
                 self.theme.get(),
                 self.size.get(),
+                self.vertical.get(),
                 self.caret.get(),
                 visible && self.native.get(),
             )?;
         }
         Ok(())
     }
-    fn pick(&self, index: u32) -> Result<()> {
+    fn action(&self, action: CandidateAction) -> Result<()> {
         if self.snapshot.borrow().prediction_pending { return Ok(()); }
         if let Some(owner) = self.owner.upgrade() {
-            owner.pick(index, self.revision.get())?;
+            owner.candidate_action(action, self.revision.get())?;
         }
         Ok(())
     }
@@ -254,15 +263,23 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wp: WPARAM, lp: 
         p = (*(lp.0 as *const CREATESTRUCTW)).lpCreateParams.cast();
         SetWindowLongPtrW(window, GWLP_USERDATA, p as _);
     }
-    if !p.is_null() && message == WM_APP + 42 {
+    if !p.is_null() && matches!(message, PICK_MESSAGE | SCROLL_MESSAGE) {
         let c = &*p;
-        let current = c
-            .host
-            .borrow()
-            .as_ref()
-            .is_some_and(|h| h.sequence == lp.0 as i32 && h.shown());
-        if current && wp.0 < c.snapshot.borrow().candidates.len() {
-            let _ = c.pick(wp.0 as u32);
+        let action = {
+            let host = c.host.borrow();
+            host.as_ref().filter(|h| h.sequence == lp.0 as i32 && h.shown())
+                .and_then(|h| match message {
+                    PICK_MESSAGE if wp.0 < c.snapshot.borrow().candidates.len() => {
+                        Some(CandidateAction::Pick(wp.0 as u32))
+                    }
+                    SCROLL_MESSAGE if wp.0 <= 1 && h.can_scroll() => {
+                        Some(CandidateAction::Scroll { forward: wp.0 == 1, by_item: h.scroll_by_item() })
+                    }
+                    _ => None,
+                })
+        };
+        if let Some(action) = action {
+            let _ = c.action(action);
         }
         return LRESULT(0);
     }
@@ -316,10 +333,10 @@ impl ITfCandidateListUIElement_Impl for Element_Impl {
     }
     fn GetPageIndex(&self, index: *mut u32, size: u32, count: *mut u32) -> Result<()> {
         unsafe {
-            let pages = (self.data.snapshot.borrow().candidates.len() as u32 + 8) / 9;
+            let pages = self.data.snapshot.borrow().candidates.len().div_ceil(crate::input::CANDIDATE_PAGE_SIZE) as u32;
             *count = pages;
             for i in 0..pages.min(size) {
-                *index.add(i as usize) = i * 9;
+                *index.add(i as usize) = i * crate::input::CANDIDATE_PAGE_SIZE as u32;
             }
             if size < pages {
                 return Err(S_FALSE.into());
@@ -331,7 +348,7 @@ impl ITfCandidateListUIElement_Impl for Element_Impl {
         Err(E_NOTIMPL.into())
     }
     fn GetCurrentPage(&self) -> Result<u32> {
-        Ok(self.data.snapshot.borrow().selected.unwrap_or(0) as u32 / 9)
+        Ok((self.data.snapshot.borrow().selected.unwrap_or(0) / crate::input::CANDIDATE_PAGE_SIZE) as u32)
     }
 }
 impl ITfCandidateListUIElementBehavior_Impl for Element_Impl {
@@ -349,7 +366,7 @@ impl ITfCandidateListUIElementBehavior_Impl for Element_Impl {
     fn Finalize(&self) -> Result<()> {
         let selection = self.data.snapshot.borrow().selected;
         if let Some(index) = selection {
-            self.data.pick(index as u32)?;
+            self.data.action(CandidateAction::Pick(index as u32))?;
         }
         Ok(())
     }

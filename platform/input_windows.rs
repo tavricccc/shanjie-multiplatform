@@ -127,7 +127,7 @@ impl Engine {
         let (_,length) = list.first()?.clone();
         let keep: Vec<bool> = list.iter().map(|(word,_)| self.space_inputs_zhuyin || !windows_reading_text(word)).collect();
         let (start,end) = self.candidate_span(length, false);
-        let mut cands = Cands::new(list, self.cand_vertical, self.key_scheme == 1);
+        let mut cands = self.windows_candidates(list, self.cand_vertical, self.key_scheme == 1);
         cands.alt = alt;
         retain_with_alt(&mut cands, &keep);
         if end <= self.syls.len() && !(start..end).any(|index| self.is_punct(index)) {

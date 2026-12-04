@@ -38,7 +38,7 @@ PowerPoint 等宿主可拒絕同步編輯鎖。TSF 分開處理 `RequestEditSess
 
 ## 候選窗
 
-Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及上游範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。收合清單的 ↑↓ 映射為逐項移動，展開後沿三欄的直排移動；候選、聯想與符號表開著時 PageUp／PageDown 以 `shanjie_windows_page_candidates` 整頁翻（兩端循環跟 `wrap_pages`），其餘情況交給 App；空白或 `right_action=page` 也可換頁。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
+Windows 的兩份操作範本由 `shared/src/input.rs` 與 TSF caller 實作，不呼叫上游 `set_key_scheme(1)`。Windows 範本的未開窗 ↑ 循環字詞、Tab／→ 展開與 Enter 確認後提交，以及上游範本的 Tab 提交後交給 App、左錨點與繼續組字，均保留各自的設定。展開清單的方向鍵依目前排列方向移動。候選、聯想與符號表開著時 PageUp／PageDown 整頁翻（一般候選走 `shanjie_windows_page_candidates`，兩端循環跟 `wrap_pages`），其餘情況交給 App。空白或 `right_action=page` 也可換頁。上游 scheme1 的特定第二／第三候選 ↑ 規則沒有接到 Windows，這是既定操作政策的差異。
 
 Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在一般核心輸入之前分流 Alt、AltGr／Ctrl+Alt 及 Windows 鍵；`Ctrl+Alt+,` 保留符號鍵盤入口。這不表示 macOS Option 與 Windows Alt 的操作契約相同；核心 `engine_option` 只驗證抽象鍵，Windows harness 的 `SetKeyboardState` 也只代表合成鍵盤狀態。
 
@@ -48,14 +48,14 @@ Alt 在按鍵翻譯中使用與核心抽象 Option 相同的 bit 4，但 TSF 在
 
 單一 Win32 layered popup，由 Rust 以 Direct2D software DC render target／DirectWrite 繪製，在 TSF 同程序內，不啟動子程序或載入 WinUI。視窗 `WS_EX_NOACTIVATE`，不搶焦點；以 premultiplied alpha 合成接近不透明的底面、細邊線、上緣亮邊與柔和陰影，不使用系統背景模糊。開啟時淡入並微幅縮放，選取高亮滑動，顯示中大小或位置改變時滑到新位置；隱藏立即完成，動畫政策關閉或跨螢幕 DPI 改變時直接定位。高對比改用不透明系統色並移除陰影。外觀來源與細節見 [DESIGN.md](DESIGN.md)。
 
-- **排列**：所有範本一律直式，一列一個候選，收合時每頁最多 9 項；舊設定的 `[candidates] layout` 讀入時丟棄，下次儲存就消失（範本保留這一行以相容舊設定）。右方向鍵選「展開」時顯示三欄多列候選；↑↓ 沿同一直排移動，頂列 ↑ 收回。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。核心與數字標籤仍以九項為一組；1–9 選取反白所在群組的候選。
+- **排列**由 `[candidates] layout` 決定。直向每欄十項，橫向每列五項，收合清單最多顯示十項。展開後保留相同方向與候選順序。格狀欄寬依內容取最大值，超過工作區時縮欄並省略。編號跨頁接續，數字鍵 1～9、0 選取反白所在十項群組內的對應候選。
 - **尺寸與字型**：字詞預設 16 DIP、序號 9 DIP，依個人字級（14–32）等比縮放；候選列至少 24 DIP，上下各留 5 DIP，與 caret 間距 6 DIP。已安裝時優先用 Noto Sans 家族；否則候選字用 Microsoft JhengHei UI，序號用 Segoe UI（`windows/src/font.rs`）。
 - **配色**：一般主題預設霧藍 `#5874C9`，可跟隨 Windows 強調色或選自訂 HEX；預設藍的選取文字為白色，其他強調色依對比選黑或白。淺色底為 `#F8F8FA`、深色底為 `#1C1C20`，底面 alpha 均為 0.97，字、邊線與標記另有透明度。深色可選不透明純黑，其他底面維持原色。共用政策在 `shared/src/appearance.rs`，Windows 系統色在 `windows/src/appearance.rs`，色值由 `candidate.rs::Palette` 管理；主題偏好與設定程式共用，跟隨 Windows 時讀 `AppsUseLightTheme`，高對比優先使用系統色。
 - **組字面板**（`[candidates] reading_panel`，預設關閉）：關閉時與上游相同，組字只在 App 內，沒有候選也沒有提示就不顯示面板，有候選時也不畫整句列（`shanjie_shell::input::panel_view`）。開啟後在候選窗位置顯示整句組字，游標移進句子時標出游標所在的字，使用者可依需要開啟（游標在句尾時不標；原鍵混打標的是正在打的注音）。原鍵混打需要它，`Document::reading_panel()` 在這個模式下讀出為開，不改寫設定值；舊 `[candidates] reading` 仍由遷移刪除，與它無關。
 - **混打提示**：原鍵混打時，原始按鍵（如 `gj`）留在 App 組字區，組字面板以霧藍字與淡色底標出 `ㄕㄨ`，沒有序號、不能點選。顯示名稱集中在 `SettingsViewModel.RawKeyMixingName`；儲存的鍵仍是 `[input] mixed_input`。
 - **英文段與目前詞段**：英文緩衝在整句面板內以底線標示；面板關閉時可獨立顯示英文提示。已解碼長句中的目前詞段使用 TSF 顯示屬性，由宿主在對應組字範圍畫粗實線，不另外打開面板。詞段從候選與游標範圍取得，在同一寫入鎖下更新。
-- **預測**：被動預測沒有序號與反白，按 Tab 進入後才出現。
-- **滑鼠**：點擊帶 sequence，TSF 拒絕過期點擊；失焦、取消與 layout 銷毀都會關閉候選。
+- **預測**：被動預測顯示編號，第一個詞後顯示 Tab 提示。按 Tab 或第一次滾輪操作會反白首項，後續滾輪可逐項移動。預測尚在計算時暫停滾輪操作。
+- **滑鼠**在同一個候選畫面及同一項上按下、放開左鍵才會選字。直向滾輪逐項移動，收合時可接續下一頁，展開時可接續下一欄。橫向選字清單沿用 PageUp／PageDown 的翻頁與循環設定。點擊和滾動操作都帶候選畫面序號，TSF 只處理當前畫面的操作。
 
 中英模式提示是另一個 NOACTIVATE 視窗，以 tiny-skia 繪製 `assets/mode/` 的圖示，顯示 1400 ms 或到下一次輸入。
 

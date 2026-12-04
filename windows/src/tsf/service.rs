@@ -1,11 +1,11 @@
-use super::{candidates, mode, resident, Count};
+use super::{candidates::{self, CandidateAction}, mode, resident, Count};
 use crate::{
     engine::{Engine, Snapshot},
     input::{Associated, Pinyin, Special},
     native::{ControlChannel, Indicator},
     profile::{self, Document},
 };
-use shanjie_core::ffi::*;
+use shanjie_core::{engine::KeyKind, ffi::*};
 use std::{
     cell::{Cell, RefCell},
     ffi::{c_void, CString},
@@ -485,7 +485,7 @@ impl Data {
         }
         Ok(())
     }
-    pub fn pick(self: &Rc<Self>, index: u32, revision: u64) -> Result<()> {
+    pub(super) fn candidate_action(self: &Rc<Self>, action: CandidateAction, revision: u64) -> Result<()> {
         let Some(context) = self.state.borrow().context.clone() else {
             return Ok(());
         };
@@ -498,7 +498,6 @@ impl Data {
                 {
                     let s = data.state.borrow();
                     if s.snapshot.reading_hint
-                        || s.context.as_ref() != Some(&current)
                         || s.candidates
                             .as_ref()
                             .is_none_or(|c| c.data.revision.get() != revision)
@@ -506,9 +505,67 @@ impl Data {
                         return Ok(());
                     }
                 }
-                data.dispatch_pick(&current, cookie, index)
+                data.dispatch_candidate(&current, cookie, action)
             },
         )
+    }
+
+    pub(super) fn page_at(
+        self: &Rc<Self>,
+        context: &ITfContext,
+        cookie: u32,
+        forward: bool,
+    ) -> Result<()> {
+        let out = {
+            let mut s = self.state.borrow_mut();
+            let wrap = s.prefs.flag("candidates", "wrap_pages", true);
+            if s.special.mode != 0 {
+                s.special.page(forward, wrap)
+            } else if s.associated.active() {
+                s.associated.page(forward, wrap)
+            } else {
+                output(s.engine.perform(crate::broker::Op::Page { forward, wrap }))?
+            }
+        };
+        self.apply(context, cookie, out, false)
+    }
+    pub(super) fn step_candidate_at(
+        self: &Rc<Self>,
+        context: &ITfContext,
+        cookie: u32,
+        forward: bool,
+    ) -> Result<()> {
+        let out = {
+            let mut s = self.state.borrow_mut();
+            let kind = match s.snapshot.selected {
+                None if s.snapshot.prediction => KeyKind::Tab,
+                Some(selected) => {
+                    let position = s.snapshot.first as usize + selected;
+                    // Up at the start of an expanded list would collapse it.
+                    if (forward && position + 1 >= s.snapshot.total as usize) || (!forward && position == 0) {
+                        return Ok(());
+                    }
+                    // Prediction uses Left/Right. In a collapsed list, Down would expand it.
+                    match (s.snapshot.prediction, forward, s.snapshot.columns) {
+                        (true, false, _) => KeyKind::Left,
+                        (true, true, _) | (false, true, 0) => KeyKind::Right,
+                        (false, false, _) => KeyKind::Up,
+                        (false, true, _) => KeyKind::Down,
+                    }
+                }
+                None => return Ok(()),
+            };
+            let key = ShanjieKey { kind: kind as u32, ch: 0, modifiers: 0 };
+            let State { special, associated, engine, prefs, .. } = &mut *s;
+            if special.mode != 0 {
+                special.key(key, prefs)
+            } else if associated.active() {
+                associated.key(key)
+            } else {
+                output(engine.key(key))?
+            }
+        };
+        self.apply(context, cookie, out, false)
     }
     pub(super) fn pick_at(
         self: &Rc<Self>,
@@ -988,6 +1045,7 @@ impl Data {
                     .set(current.get("candidates", "anchor", "right") == "right");
                 c.data.reading_panel.set(current.reading_panel());
                 c.data.english_hint.set(current.flag("candidates", "english_hint", true));
+                c.data.vertical.set(current.vertical_candidates());
             }
         }
         if let Some(engine) = retired { resident::retire(engine); }
@@ -1225,6 +1283,7 @@ impl ITfTextInputProcessorEx_Impl for Service_Impl {
                 .set(preferences.get("candidates", "anchor", "right") == "right");
             candidates.data.reading_panel.set(preferences.reading_panel());
             candidates.data.english_hint.set(preferences.flag("candidates", "english_hint", true));
+            candidates.data.vertical.set(preferences.vertical_candidates());
             candidates.data.appearance.set(crate::appearance::Appearance::from_document(&preferences));
             self.data.state.borrow_mut().candidates = Some(candidates);
             let keys: ITfKeystrokeMgr = thread.cast()?;

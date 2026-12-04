@@ -10,8 +10,12 @@ long objects = 0;
 unsigned picks = 0;
 LONG pickedSequence = 0;
 WPARAM pickedIndex = 0;
+unsigned scrolls = 0;
+bool scrollForward = false;
+LONG scrollSequence = 0;
 LRESULT CALLBACK receive(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     if (message == WM_APP+42) { ++picks; pickedSequence = (LONG)lp; pickedIndex = wp; return 0; }
+    if (message == WM_APP+43) { ++scrolls; scrollForward = wp != 0; scrollSequence = (LONG)lp; return 0; }
     return DefWindowProcW(window,message,wp,lp);
 }
 double clockMs() { LARGE_INTEGER value{},frequency{}; QueryPerformanceCounter(&value); QueryPerformanceFrequency(&frequency); return value.QuadPart*1000.0/frequency.QuadPart; }
@@ -37,18 +41,60 @@ int wmain(int argc,wchar_t** argv) {
         // The window carries a shadow margin around the panel (candidate.rs TOP and BOTTOM: 34 DIPs).
         LONG margin = MulDiv(34,GetDpiForWindow(presenter.window()),96);
         assert(client.bottom-margin > MulDiv(9*24,GetDpiForWindow(presenter.window()),96));
-        SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(client.right/2,(LONG)(client.bottom*(2.5/9.0)))); MSG message;
-        while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
+        auto pump = [] {
+            MSG message{};
+            while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
+        };
+        const auto third = MAKELPARAM(client.right/2,(LONG)(client.bottom*(2.5/9.0)));
+        const auto fourth = MAKELPARAM(client.right/2,(LONG)(client.bottom*(3.5/9.0)));
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,third);
+        pump();
+        assert(picks == 0 && "Releasing the mouse alone must not pick a candidate");
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,third);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,fourth);
+        pump();
+        assert(picks == 0 && "Dragging to another candidate must not pick it");
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,third);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,third);
+        MSG message;
+        pump();
         assert(picks == 1 && pickedIndex == 2 && pickedSequence == presenter.sequence());
-        // Three visual columns retain the core indices, including clicks in later rows.
-        frame.columns = 9; frame.total = 27;
+        auto wheel = [&](short delta) {
+            SendMessageW(presenter.window(),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),0);
+            pump();
+        };
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 1 && scrollForward && scrollSequence == presenter.sequence());
+        preferences.verticalCandidates = false;
+        presenter.publish(frame,preferences,caret,96,true);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 1 && "A single horizontal page cannot scroll");
+        // Five horizontal columns retain the core indices, including clicks in later rows.
+        frame.columns = 5; frame.total = 27;
         for(int i=9;i<27;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
         frame.selected = 10; presenter.publish(frame,preferences,caret,96,true);
         RECT grid{}; GetClientRect(presenter.window(),&grid);
         assert(grid.right > client.right);
-        SendMessageW(presenter.window(),WM_LBUTTONUP,0,MAKELPARAM(MulDiv(35,GetDpiForWindow(presenter.window()),96),grid.bottom/2));
-        while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&message);
-        assert(picks == 2 && pickedIndex == 12);
+        const auto cell = MAKELPARAM(MulDiv(35,GetDpiForWindow(presenter.window()),96),grid.bottom/2);
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
+        pump();
+        assert(picks == 2 && pickedIndex == 15);
+        wheel(-WHEEL_DELTA/2);
+        assert(scrolls == 1);
+        wheel(-WHEEL_DELTA/2);
+        assert(scrolls == 2 && scrollForward && scrollSequence == presenter.sequence());
+        wheel(2*WHEEL_DELTA);
+        assert(scrolls == 3 && !scrollForward && scrollSequence == presenter.sequence());
+        SendMessageW(presenter.window(),WM_LBUTTONDOWN,MK_LBUTTON,cell);
+        presenter.publish(frame,preferences,caret,96,true);
+        SendMessageW(presenter.window(),WM_LBUTTONUP,0,cell);
+        pump();
+        assert(picks == 2 && "A replaced frame ends the previous click");
+        presenter.hide();
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 3);
+        preferences.verticalCandidates = true;
         shanjie::Snapshot englishHint;
         englishHint.englishRunLen = 5;
         presenter.publish(englishHint,preferences,caret,96,true);
@@ -70,14 +116,21 @@ int wmain(int argc,wchar_t** argv) {
         presenter.publish(englishRow,preferences,caret,96,true);
         RECT runRow{}; GetClientRect(presenter.window(),&runRow);
         assert(presenter.shown() && runRow.bottom == plainRow.bottom && runRow.right > plainRow.right);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 4 && scrollForward && scrollSequence == presenter.sequence());
+        englishRow.predictionPending = true;
+        presenter.publish(englishRow,preferences,caret,96,true);
+        wheel(-WHEEL_DELTA);
+        assert(scrolls == 4 && "A pending prediction cannot be scrolled");
         frame.candidates.resize(9); frame.columns = 0; frame.total = 9; frame.selected = 1;
         {
             auto width=[&](const shanjie::Snapshot& s) { presenter.hide();presenter.publish(s,preferences,caret,96,true);RECT r{};GetClientRect(presenter.window(),&r);return r.right; };
             shanjie::Snapshot passive;passive.candidates={L"測試被動預測提示"};passive.total=1;
             auto bare=width(passive);passive.prediction=true;auto tab=width(passive);
             assert(tab>bare); // first passive prediction has a visible Tab label
-            passive.associated=true;assert(width(passive)==bare);
-            passive.associated=false;passive.selected=0;assert(width(passive)<tab); // number label replaces Tab
+            passive.associated=true;auto associated=width(passive);
+            passive.prediction=false;assert(width(passive)==associated); // associated items keep just their Shift-number label
+            passive.associated=false;passive.prediction=true;passive.selected=0;assert(width(passive)==bare); // entering the prediction removes Tab
             shanjie::Snapshot health;health.preedit=L"你";health.cursor=1;
             auto normal=width(health);health.learningUnavailable=true;assert(width(health)>normal);
             health.learningUnavailable=false;assert(width(health)==normal); // successful save removes the warning
@@ -183,7 +236,7 @@ int wmain(int argc,wchar_t** argv) {
                 frame.columns = 0; presenter.publish(frame,preferences,caret,96,true);
                 captureNative(presenter.window(),output/(L"candidates-"+std::to_wstring(theme)+L"-vertical.bmp"));
                 for(int i=9;i<36;i++)frame.candidates.push_back(L"候選"+std::to_wstring(i+1));
-                frame.columns = 9; frame.total = 36; frame.selected = 10;
+                frame.columns = preferences.verticalCandidates ? 1 : 5; frame.total = 36; frame.selected = 10;
                 presenter.publish(frame,preferences,caret,96,true);
                 captureNative(presenter.window(),output/(L"candidates-"+std::to_wstring(theme)+L"-grid.bmp"));
                 SetEnvironmentVariableW(L"SHANJIE_VERIFY_WORK_WIDTH",L"720");

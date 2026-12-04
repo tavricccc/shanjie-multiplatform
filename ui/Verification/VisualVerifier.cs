@@ -431,7 +431,16 @@ internal static class VisualVerifier
                 throw new InvalidDataException("The preset and saved profile must keep the English overwrite choice");
         }
         settings.LoadProfile(true);
-        settings.Vm.Save(); settings.Vm.Load(); if (settings.Vm.Model != 5 || File.ReadAllText(Models.ProfileStore.Path).Contains("layout=")) throw new InvalidDataException("Latest model/Windows template failed");
+        settings.Vm.Save(); settings.Vm.Load(); if (settings.Vm.Model != 5 || settings.Vm.CandidateLayout != 0) throw new InvalidDataException("Latest model/Windows template failed");
+        var candidateLayout = (Controls.Segmented)settings.FindName("CandidateLayoutChoice");
+        foreach (int choice in new[] { 1, 0 }) {
+            candidateLayout.SelectedIndex = choice;
+            if (settings.Vm.CandidateLayout != choice) throw new InvalidDataException("Candidate layout binding failed");
+            settings.Vm.Save(); settings.Vm.Load();
+            string expectedLayout = choice == 0 ? "vertical" : "horizontal";
+            if (settings.Vm.CandidateLayout != choice || !File.ReadAllText(Models.ProfileStore.Path).Contains("layout=" + expectedLayout))
+                throw new InvalidDataException("Candidate layout round-trip failed");
+        }
         foreach (var pack in new[] { (Name: "BeautyPackToggle", Key: "beauty_pack"), (Name: "MemePackToggle", Key: "meme_pack") }) {
             var toggle = (Controls.SettingToggle)settings.FindName(pack.Name);
             bool enabled = pack.Key == "beauty_pack" ? settings.Vm.BeautyPack : settings.Vm.MemePack;
