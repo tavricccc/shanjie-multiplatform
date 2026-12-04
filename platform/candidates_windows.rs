@@ -517,10 +517,8 @@ mod windows_grid_tests {
 
     #[test]
     fn scrolled_grid_keeps_number_keys_in_nine_item_groups() {
-        for flags in [0] {
         for (selected, digit, target) in [(10, '1', 9), (10, '9', 17), (47, '2', 46)] {
             let mut e = expanded(0);
-            e.set_windows_input_options(flags);
             let c = e.cands.as_mut().unwrap();
             c.sel = selected;
             let expected = c.list[target].0.clone();
@@ -530,7 +528,6 @@ mod windows_grid_tests {
             assert_eq!(out.first as usize + out.selected.unwrap(), selected);
             let out = e.key(Key::ch(digit, 0)).unwrap();
             assert_eq!(out.preedit, expected);
-        }
         }
     }
 }
