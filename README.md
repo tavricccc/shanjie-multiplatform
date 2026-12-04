@@ -20,7 +20,7 @@
 
 https://github.com/user-attachments/assets/f21d28fb-e0ef-48cf-8b38-e57f68e6fddf
 
-[手機直式版（9:16）](https://github.com/user-attachments/assets/6afc4374-b6f0-4ddb-a718-9c93a4e8c8ad)
+手機觀看可開啟[直式版（9:16）](https://github.com/user-attachments/assets/6afc4374-b6f0-4ddb-a718-9c93a4e8c8ad)。
 
 ## Windows 安裝
 
