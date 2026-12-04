@@ -2,6 +2,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Shanjie_UI.Interop;
+using Shanjie_UI.ViewModels;
+using System.Text.Json;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -320,12 +322,39 @@ internal static class VisualVerifier
         settings.ShowSection(MainWindow.Pages.General);
     }
 
+    private static void VerifyAcgSourceDate(MainWindow settings, string output)
+    {
+        string installedPath = Path.Combine(AppContext.BaseDirectory, "..", "data", "packs", "acg.json");
+        using var metadata = JsonDocument.Parse(File.ReadAllText(installedPath));
+        string revision = metadata.RootElement.GetProperty("latest_source_revision").GetString()!;
+        var toggle = (Controls.SettingToggle)settings.FindName("AcgPackToggle");
+        string missingPath = Path.Combine(output, "missing-acg.json");
+        string originalDescription = SettingsViewModel.DescribeAcgPack(missingPath);
+        string invalidPath = Path.Combine(output, "invalid-acg.json");
+        File.WriteAllText(invalidPath, """{"latest_source_revision":"2026-99-99T12:00:00Z"}""");
+        if (SettingsViewModel.DescribeAcgPack(invalidPath) != originalDescription || originalDescription.Contains("資料更新至"))
+            throw new InvalidDataException("Unavailable ACG metadata must omit the date");
+
+        string expected = originalDescription + " 資料更新至 " + revision[..10] + "（維基百科）。";
+        if (toggle.Description != expected)
+            throw new InvalidDataException("The ACG setting did not display the shipped pack date");
+        bool enabled = settings.Vm.AcgPack;
+        bool changed = settings.Vm.HasChanges;
+        settings.Vm.AcgPack = false;
+        if (toggle.Description != expected)
+            throw new InvalidDataException("The ACG date disappeared when the pack was disabled");
+        settings.Vm.AcgPack = enabled;
+        settings.Vm.HasChanges = changed;
+    }
+
     public static async Task Run(MainWindow settings, string output, string? feature = null)
     {
         // Keep verification away from the user's windows and never activate the test surfaces.
         settings.AppWindow.Move(new PointInt32(-12000, -12000)); settings.AppWindow.Show(false);
         await Task.Delay(500);
         Directory.CreateDirectory(Path.GetDirectoryName(Models.ProfileStore.Path)!);
+        if (feature is null or "acg-source-date") VerifyAcgSourceDate(settings, output);
+        if (feature == "acg-source-date") { settings.Close(); return; }
         if (feature is null or "punctuation") await VerifyPunctuationPage(settings, output);
         if (feature == "punctuation") { settings.Close(); return; }
         if (feature is null or "disabled-settings") await VerifyDisabledSettings(settings, output);
