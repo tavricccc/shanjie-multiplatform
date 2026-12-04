@@ -1,7 +1,7 @@
 using System.Text.Json;
 namespace Shanjie_UI.Models;
 
-internal sealed record Contributor(string Login, string Name, int Contributions, string Type, string Avatar, string AvatarSource = "", string Role = "", bool Maintainer = false)
+internal sealed record Contributor(string Login, string Name, int Contributions, string Type, string Avatar, string AvatarSource = "", string Role = "", bool Maintainer = false, string Summary = "")
 {
     public Uri Portrait => new($"ms-appx:///Assets/Contributors/{Avatar}");
 }
