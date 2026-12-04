@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Shanjie_UI.Interop;
@@ -163,7 +164,8 @@ internal static class VisualVerifier
         // The maintainer stays first even with fewer commits; everyone else, the upstream author included, follows by commit count.
         var ranked = Models.Contributors.Parse(System.Text.Json.JsonSerializer.Serialize(catalog with { Contributors = catalog.Contributors.Select(p => p.Maintainer ? p with { Contributions = 1 } : p).Reverse().ToList() }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
         if (!ranked.Contributors[0].Maintainer || ranked.Contributors.Skip(1).Zip(ranked.Contributors.Skip(2)).Any(pair => pair.First.Contributions < pair.Second.Contributions)
-            || !ranked.Contributors.Any(p => p.Login == "Nanako0129" && p.Role == "原作者")) throw new InvalidDataException("Contributor order or upstream author credit failed");
+            || !ranked.Contributors.Any(p => p.Login == "Nanako0129" && p.Role.Length == 0 && p.Summary.Contains("BopoMola")))
+            throw new InvalidDataException("Contributor order or BopoMola credit failed");
         var credits = (Controls.ContributorsView)settings.FindName("ContributorsList");
         if (credits.Faces.Count != catalog.Contributors.Count) throw new InvalidDataException("Contributor list is incomplete");
         var picker = (Controls.ModelPicker)settings.FindName("ModelSelector");
@@ -178,10 +180,39 @@ internal static class VisualVerifier
             settings.ShowSection(MainWindow.Pages.About); await Task.Delay(250);
             for (int i = 0; i < (feature == "model-picker" ? 0 : credits.Faces.Count); i++)
             {
-                var portrait = (BitmapImage)((Microsoft.UI.Xaml.Media.ImageBrush)credits.Faces[i].Fill).ImageSource;
+                var face = credits.Faces[i];
+                var person = catalog.Contributors[i];
+                var portrait = (BitmapImage)((Microsoft.UI.Xaml.Media.ImageBrush)face.Fill).ImageSource;
                 for (int attempt = 0; portrait.PixelWidth == 0 && attempt < 50; attempt++) await Task.Delay(100);
-                if (portrait.PixelWidth == 0 || portrait.UriSource != catalog.Contributors[i].Portrait)
-                    throw new InvalidDataException("Bundled contributor portrait failed: " + catalog.Contributors[i].Login);
+                if (portrait.PixelWidth == 0 || portrait.UriSource != person.Portrait)
+                    throw new InvalidDataException("Bundled contributor portrait failed: " + person.Login);
+                if (ToolTipService.GetToolTip(face) is not ToolTip tip || tip.Content is not StackPanel details)
+                    throw new InvalidDataException("Contributor portrait has no tooltip: " + person.Login);
+                var identity = details.Children.OfType<Grid>().Single();
+                var avatar = identity.Children.OfType<Microsoft.UI.Xaml.Shapes.Ellipse>().Single();
+                if (avatar.Width <= face.Width || ((Microsoft.UI.Xaml.Media.ImageBrush)avatar.Fill).ImageSource != portrait)
+                    throw new InvalidDataException("Contributor tooltip portrait is incorrect: " + person.Login);
+                var name = person.Role.Length > 0 ? $"{person.Name}（{person.Role}）" : person.Name;
+                var expected = new List<string> { name, $"@{person.Login}" };
+                if (person.Summary.Length > 0) expected.Add(person.Summary);
+                var caption = identity.Children.OfType<StackPanel>().Single();
+                var text = caption.Children.OfType<TextBlock>().Concat(details.Children.OfType<TextBlock>());
+                if (!text.Select(line => line.Text).SequenceEqual(expected)
+                    || AutomationProperties.GetName(face) != name
+                    || (person.Summary.Length > 0 && AutomationProperties.GetHelpText(face) != person.Summary))
+                    throw new InvalidDataException("Contributor tooltip or automation text is incorrect: " + person.Login);
+                if (feature == "contributors" && Environment.GetEnvironmentVariable("SHANJIE_VERIFY_VISUAL") == "1")
+                {
+                    tip.XamlRoot = face.XamlRoot;
+                    tip.PlacementTarget = face;
+                    tip.IsOpen = true;
+                    await Task.Delay(200);
+                    if (tip.ActualWidth <= 0 || tip.ActualHeight <= 0 || tip.ActualTheme != face.ActualTheme)
+                        throw new InvalidDataException($"Contributor tooltip did not render in the window theme: {person.Login}, {tip.ActualWidth}×{tip.ActualHeight}, {tip.ActualTheme}/{face.ActualTheme}");
+                    var presenter = (FrameworkElement)Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(details);
+                    await Capture(presenter, Path.Combine(output, $"contributor-tooltip-{theme}-{person.Login}.png"));
+                    tip.IsOpen = false;
+                }
             }
             if (feature != "model-picker") await Capture(settings.CaptureElement, Path.Combine(output, $"contributors-{theme}.png"));
             foreach (int width in feature == "contributors" ? Array.Empty<int>() : new[] { 840, 1000 })
@@ -353,6 +384,13 @@ internal static class VisualVerifier
         settings.AppWindow.Move(new PointInt32(-12000, -12000)); settings.AppWindow.Show(false);
         await Task.Delay(500);
         Directory.CreateDirectory(Path.GetDirectoryName(Models.ProfileStore.Path)!);
+        if (feature is "about-models" or "contributors" or "model-picker")
+        {
+            settings.Vm.Save();
+            if (feature == "about-models") await VerifyModelRescans(settings);
+            await VerifyAboutModels(settings, output, feature);
+            settings.Close(); return;
+        }
         if (feature is null or "acg-source-date") VerifyAcgSourceDate(settings, output);
         if (feature == "acg-source-date") { settings.Close(); return; }
         if (feature is null or "punctuation") await VerifyPunctuationPage(settings, output);
@@ -404,13 +442,6 @@ internal static class VisualVerifier
             if (!mixedSelector.IsEnabled || settings.Vm.MixedMode != 1)
                 throw new InvalidDataException("Disabling abbreviation must restore the selected mixing mode");
             settings.Vm.Save();
-        }
-        if (feature is "about-models" or "contributors" or "model-picker")
-        {
-            settings.Vm.Save();
-            if (feature == "about-models") await VerifyModelRescans(settings);
-            await VerifyAboutModels(settings, output, feature);
-            settings.Close(); return;
         }
         string legacy = "[profile]\nschema=2\ninteraction=windows\n[engine]\nmodel=2\nranking=formal\n[input]\nlearning=1\nassociations=0\nescape_clears=0\n[appearance]\nfont_size=22\n";
         File.WriteAllText(Models.ProfileStore.Path, legacy); settings.Vm.Load();

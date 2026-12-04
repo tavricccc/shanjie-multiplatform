@@ -49,6 +49,7 @@ $rows = foreach ($account in $people) {
     }
     $row = [ordered]@{ login = $account.login; name = $name; contributions = [int]$account.contributions; type = 'User'; avatar = $avatar
         avatarSource = if ($previous) { $previous.avatarSource } else { "$($account.avatar_url)" } }
+    if ($previous -and $previous.summary) { $row.summary = $previous.summary }
     if ($previous -and $previous.role) { $row.role = $previous.role }
     if ($previous -and $previous.maintainer) { $row.maintainer = $true }
     $row

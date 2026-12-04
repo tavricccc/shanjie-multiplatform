@@ -153,6 +153,12 @@
         <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
     </Style>
 
+    <Style x:Key="SjContributorToolTip" TargetType="ToolTip">
+        <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}"/>
+        <Setter Property="Foreground" Value="{ThemeResource SjText1Brush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource SjStrokeBrush}"/>
+    </Style>
+
     <!-- Group title above a card; note text under it -->
     <Style x:Key="SjGroupTitle" TargetType="TextBlock">
         <Setter Property="Margin" Value="2,20,0,8"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/>

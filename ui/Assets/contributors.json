@@ -8,6 +8,7 @@
       "name": "Tavric",
       "contributions": 721,
       "type": "User",
+      "summary": "建立 Windows TSF 移植、候選窗與設定介面，維護模型管理、安裝與更新流程，也推進隱私保護和輕羽注音更名。",
       "avatar": "tavricccc.jpg",
       "avatarSource": "https://avatars.githubusercontent.com/u/177928699?s=128&v=4",
       "role": "維護者",
@@ -18,15 +19,16 @@
       "name": "Nyanako",
       "contributions": 315,
       "type": "User",
+      "summary": "開發善解輸入法（BopoMola）的注音解碼、選字、詞庫與語言模型，建立評測和核心測試。這些成果是輕羽注音的上游基礎。",
       "avatar": "Nanako0129.png",
-      "avatarSource": "https://avatars.githubusercontent.com/u/44753291?s=128&v=4",
-      "role": "原作者"
+      "avatarSource": "https://avatars.githubusercontent.com/u/44753291?s=128&v=4"
     },
     {
       "login": "HolyBearTW",
       "name": "聖小熊",
       "contributions": 252,
       "type": "User",
+      "summary": "同步上游核心、語言模型與萌典補詞，改進原鍵混打、候選排列、滾輪操作與多字元標點，並整合 CTest 與雙架構發布驗證。",
       "avatar": "HolyBearTW.png",
       "avatarSource": "https://avatars.githubusercontent.com/u/50009618?s=128&v=4"
     },
@@ -35,6 +37,7 @@
       "name": "Jackboy001",
       "contributions": 71,
       "type": "User",
+      "summary": "接入 SJLX、投稿詞彙與詞彙加權，修正 PowerPoint 中文輸入、TSF 欄位判斷和舊模型相容性，並維護外觀設定與發布驗證。",
       "avatar": "Jackboy001.jpg",
       "avatarSource": "https://avatars.githubusercontent.com/u/48660972?s=128&v=4"
     },
@@ -43,6 +46,7 @@
       "name": "qqeet",
       "contributions": 2,
       "type": "User",
+      "summary": "加入「原鍵混打套用英文正式拼寫」選項，修正上游英文模式下由 Shift 起頭的單字未套用正式大小寫。",
       "avatar": "qqeet.png",
       "avatarSource": "https://avatars.githubusercontent.com/u/80714570?s=128&v=4"
     }

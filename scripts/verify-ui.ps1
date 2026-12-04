@@ -1,7 +1,7 @@
 #Requires -Version 7
 param([switch]$Benchmark,[Alias('Architectures')][ValidateSet('x64','x86')][string[]]$Architecture=@('x64','x86'),
     [Alias('NativeOnly')][switch]$CandidateHostOnly,[Alias('SkipNative')][switch]$SkipCandidateHost,[string]$HarnessPath,[Alias('ResultRoot')][string]$OutputRoot,
-    [ValidateSet('all','general','startup','disabled','punctuation','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
+    [ValidateSet('all','general','startup','disabled','punctuation','contributors','setup')][string]$Scenario='all',[string[]]$Phases,[ValidateSet(1,2,3)][int[]]$Keyboards=@(1,3,2),[string[]]$ModelFixtures=@(),[switch]$Visual,[string]$RuntimeRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if(!$RuntimeRoot){$RuntimeRoot=Join-Path $root 'dist'}
@@ -71,11 +71,11 @@ if($Scenario -eq 'setup'){
     Write-Host "WinUI setup page checks passed: $uiRoot"
     return
 }
-if($Scenario -eq 'punctuation'){
-    Invoke-UiFixture @('--verify-ui',$uiRoot,'punctuation') -GlassFailure:$Visual
+if($Scenario -in 'punctuation','contributors'){
+    Invoke-UiFixture @('--verify-ui',$uiRoot,$Scenario) -GlassFailure:$Visual
     $result=Get-Content -LiteralPath "$uiRoot/result.txt" -Raw
-    if($result -ne 'PASS'){throw "WinUI punctuation page: $result"}
-    Write-Host "WinUI punctuation page passed: $uiRoot"
+    if($result -ne 'PASS'){throw "WinUI $Scenario page: $result"}
+    Write-Host "WinUI $Scenario page passed: $uiRoot"
     return
 }
 if($Scenario -in 'all','startup'){
