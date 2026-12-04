@@ -53,13 +53,34 @@ impl Data {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum FocusKind { Password, RichEdit, Other }
+
+fn classify_focus(class: &str, style: u32) -> FocusKind {
+    let rich_edit = class.starts_with("richedit");
+    if (class == "edit" || rich_edit) && style & ES_PASSWORD as u32 != 0 {
+        FocusKind::Password
+    } else if rich_edit && style != 0 {
+        FocusKind::RichEdit
+    } else {
+        FocusKind::Other
+    }
+}
+
+/// Whether a failed first `GetValue` means the field has no scope. Windows 11 Notepad
+/// (`RichEditD2DPT`) answers `E_FAIL` for an unlabelled field, as measured upstream (BopoMola #190);
+/// any other host's failure leaves the field unknown.
+fn unset_scope_failure(code: HRESULT, focus: FocusKind) -> bool {
+    code == E_NOTIMPL || (code == E_FAIL && focus == FocusKind::RichEdit)
+}
+
 pub(super) unsafe fn private_scope(context: &ITfContext, cookie: u32) -> Result<bool> {
     let focus = GetFocus();
     let mut class = [0u16; 128];
     let length = GetClassNameW(focus, &mut class);
     let class = String::from_utf16_lossy(&class[..length as usize]).to_ascii_lowercase();
-    if (class == "edit" || class.starts_with("richedit"))
-        && GetWindowLongW(focus, GWL_STYLE) as u32 & ES_PASSWORD as u32 != 0 { return Ok(true); }
+    let focus = classify_focus(&class, GetWindowLongW(focus, GWL_STYLE) as u32);
+    if focus == FocusKind::Password { return Ok(true); }
     let selected = range(selection(context, cookie)?);
     // The projected method discards S_FALSE when there is no interface to return.
     let mut property = std::ptr::null_mut();
@@ -71,10 +92,17 @@ pub(super) unsafe fn private_scope(context: &ITfContext, cookie: u32) -> Result<
     }
     status.ok()?;
     let property: ITfReadOnlyProperty = Type::from_abi(property)?;
-    let value = property.GetValue(cookie, &selected)?;
-    // VT_EMPTY across a selection can also mean that the range spans different scopes.
+    let value = match property.GetValue(cookie, &selected) {
+        Ok(value) => value,
+        Err(error) if unset_scope_failure(error.code(), focus) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    // VT_EMPTY across a selection can also mean that the range spans different scopes:
+    // ask again at its start, and treat any failure of that second query as unknown.
     if value.is_empty() && !selected.IsEmpty(cookie)?.as_bool() {
-        return Err(E_FAIL.into());
+        let start = selected.Clone()?;
+        start.Collapse(cookie, TF_ANCHOR_START)?;
+        return scope_value_is_private(&property.GetValue(cookie, &start)?);
     }
     scope_value_is_private(&value)
 }
@@ -109,6 +137,23 @@ mod tests {
     fn missing_scope_is_distinct_from_an_invalid_scope() {
         assert!(matches!(scope_value_is_private(&VARIANT::default()), Ok(false)));
         assert!(scope_value_is_private(&VARIANT::from(IS_DEFAULT.0)).is_err());
+    }
+
+    #[test]
+    fn only_a_plain_rich_edit_reads_a_failed_scope_query_as_unset() {
+        let password = ES_PASSWORD as u32;
+        assert_eq!(classify_focus("richeditd2dpt", 0x5001_0004), FocusKind::RichEdit);
+        assert_eq!(classify_focus("richedit50w", 0x5001_0004 | password), FocusKind::Password);
+        assert_eq!(classify_focus("edit", password), FocusKind::Password);
+        assert_eq!(classify_focus("edit", 0x5001_0004), FocusKind::Other);
+        assert_eq!(classify_focus("richedit50w", 0), FocusKind::Other);
+        assert_eq!(classify_focus("chrome_widgetwin_1", 0x5001_0004), FocusKind::Other);
+        assert!(unset_scope_failure(E_FAIL, FocusKind::RichEdit));
+        for focus in [FocusKind::Other, FocusKind::Password] {
+            assert!(!unset_scope_failure(E_FAIL, focus));
+            assert!(unset_scope_failure(E_NOTIMPL, focus));
+        }
+        assert!(!unset_scope_failure(E_UNEXPECTED, FocusKind::RichEdit));
     }
 
     #[test]

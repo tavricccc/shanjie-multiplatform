@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Harn
  'status-writable-disjoint','status-writable-regions','status-readonly','status-readonly-disjoint',
  'word-deferred','word-natural','word-disjoint','word-stale','word-readonly','word-password','word-invalid','word-empty',
  'modifiers-empty','modifiers-composing','modifiers-candidates','modifiers-english','spacing-english','spacing-english-off','punctuation-mcbopomofo','half-punctuation-local','half-punctuation-pipe','half-punctuation-eten','range-refresh','privacy-normal','privacy-private','privacy-password','privacy-pin','privacy-native-password','privacy-disabled','privacy-transition',
- 'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-local','privacy-pin-set-pipe','privacy-query-failed-local','privacy-query-failed-pipe'))
+ 'privacy-no-scope','privacy-property-unavailable','privacy-pin-set-local','privacy-pin-set-pipe','privacy-query-failed-local','privacy-query-failed-pipe','privacy-richedit-unlabelled'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Import-Module "$PSScriptRoot/test-support.psm1" -ErrorAction Stop

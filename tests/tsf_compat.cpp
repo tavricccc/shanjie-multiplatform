@@ -32,7 +32,7 @@ int wmain(int argc,wchar_t**argv) {
         if(scenario==L"privacy-pin")store->inputScope=IS_NUMERIC_PIN;
         if (scenario.starts_with(L"privacy-pin-set-")) store->inputScope = IS_ALPHANUMERIC_PIN_SET;
         if (scenario == L"privacy-no-scope") store->scopeAttribute = ScopeAttribute::Empty;
-        if (scenario == L"privacy-property-unavailable") store->scopeAttribute = ScopeAttribute::Missing;
+        if (scenario == L"privacy-property-unavailable" || scenario == L"privacy-richedit-unlabelled") store->scopeAttribute = ScopeAttribute::Missing;
         if (scenario.starts_with(L"privacy-query-failed-")) store->scopeProbe = std::make_shared<ScopeProbe>();
     }
     store->readOnly=scenario==L"word-readonly"||scenario.starts_with(L"status-readonly");
@@ -49,6 +49,13 @@ int wmain(int argc,wchar_t**argv) {
         passwordOwner=store->window;
         store->window=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_PASSWORD,0,0,100,24,passwordOwner,nullptr,wc.hInstance,nullptr);
         require(store->window!=nullptr,1130);SetFocus(store->window);require(GetFocus()==store->window,1131);
+    }
+    if(scenario==L"privacy-richedit-unlabelled"){
+        // Windows 11 Notepad hosts its text in a RichEdit window that reports no input scope.
+        require(LoadLibraryW(L"msftedit.dll")!=nullptr,1132);
+        passwordOwner=store->window;
+        store->window=CreateWindowW(L"RICHEDIT50W",L"",WS_CHILD|WS_VISIBLE|ES_MULTILINE,0,0,100,24,passwordOwner,nullptr,wc.hInstance,nullptr);
+        require(store->window!=nullptr,1133);SetFocus(store->window);require(GetFocus()==store->window,1134);
     }
     ComPtr<ITfContext> context;TfEditCookie cookie;
     require(SUCCEEDED(doc->CreateContext(client,0,store.Get(),&context,&cookie))&&SUCCEEDED(doc->Push(context.Get()))&&SUCCEEDED(thread->SetFocus(doc.Get())),911);
@@ -310,7 +317,7 @@ int wmain(int argc,wchar_t**argv) {
         // reads the text store while applying edits, and those reads can vary.
         std::printf("privacy prefix_reads=%u prewrite_prefix_reads=%u (dummy text, isolated profile)\n",
             store->prefixReads, store->prefixReadsBeforeWrite);
-        if (scenario == L"privacy-normal" || scenario == L"privacy-no-scope") require(store->prefixReadsBeforeWrite > 0, 1123);
+        if (scenario == L"privacy-normal" || scenario == L"privacy-no-scope" || scenario == L"privacy-richedit-unlabelled") require(store->prefixReadsBeforeWrite > 0, 1123);
         else if (!store->scopeProbe && scenario != L"privacy-transition") require(store->prefixReadsBeforeWrite == 0, 1124);
     } else if(scenario==L"range-refresh") {
         keyboard(0);for(int key:{'S','U','3'})down(key);auto text=store->text;
